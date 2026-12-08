@@ -4,7 +4,7 @@
 
 **Project state (2026-12-07):** Phases 0 (seed), 1 (tenant foundation) and
 **2 (tenant settings and branding)** are done and pushed to `main`
-(Phases 0–1: `9f6ecf7`, `f5e2e1b`; Phase 2 in the commit after them).
+(Phases 0–1: `9f6ecf7`, `f5e2e1b`; Phase 2: `181f98e`).
 Phase 1: API key → tenant, tables per tenant, `tenant_id` stamped and
 checked on every record (and visible on the models). Phase 2: business
 values are per-tenant settings, per-tenant email sender and branding,

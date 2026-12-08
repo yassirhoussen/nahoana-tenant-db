@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Done** 2026-12-07 (committed and pushed to `main`, not deployed). Follow-ups from the admin console request and 2.Q8 still open. |
+| Status | **Done** 2026-12-07 (committed `181f98e`, pushed to `main`, not deployed). Follow-ups from the admin console request and 2.Q8 still open. |
 | Scope | [Roadmap, Phase 2](../MULTI_TENANCY_ROADMAP.md#phase-2-tenant-settings-and-branding) |
 | Previous / next | [Phase 1](PHASE_01_TENANT_FOUNDATION.md) / [Phase 3](PHASE_03_PROVISIONING_AND_TEST_ENV.md) |
 
