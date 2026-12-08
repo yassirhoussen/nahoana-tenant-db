@@ -14,7 +14,7 @@ history was dropped (it stays in `sw-db-lambda`).
 
 Phases come from `docs/MULTI_TENANCY_ROADMAP.md`, which holds the scope and exit criteria; only status is tracked here.
 
-- `[missing]` Phase 2 follow-ups (admin console request): feature-flag enforcement, `TenantSlugs` + `Tenant.slug`, `Tenant.config_version`, `GET /api/tenants/current`; question 2.Q8 open. Details: Phase 2 record, Follow-ups.
+- `[missing]` Phase 2 follow-ups (admin console request): feature-flag enforcement, `TenantSlugs` + `Tenant.slug`, `Tenant.config_version`, `GET /api/tenants/current`. Details: Phase 2 record, Follow-ups.
 - `[missing]` Phase 3: provisioning and test environment (`provision_tenant.py`, test Lambda, IAM)
 - `[missing]` Phase 4: staff auth for the shared admin console (console key, tenant-scoped staff session, server-side roles)
 - `[missing]` Phase 5: localization (locales, currency, time zone, multi-component tax)

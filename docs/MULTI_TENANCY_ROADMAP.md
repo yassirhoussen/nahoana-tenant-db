@@ -1,6 +1,6 @@
 # Multi-Tenancy Roadmap: every phase to true multi-tenancy
 
-> Status (2026-12-07): **Phases 0, 1 and 2 done** and pushed to `main`; nothing deployed. Phase 2 has open follow-ups (admin console request, 2.Q8). Phases 3–10 are not started.
+> Status (2026-12-07): **Phases 0, 1 and 2 done** and pushed to `main`; nothing deployed. Phase 2 has open follow-ups (admin console request). Phases 3–10 are not started.
 > Core design and rationale: [MULTI_TENANCY_REQUEST.md](MULTI_TENANCY_REQUEST.md).
 > Current state and next action: the "Resume here" block in [../WORK_STATE.md](../WORK_STATE.md).
 > **Per-phase records** (questions, answers, decisions, resolution): [multi-tenancy/](multi-tenancy/README.md).
@@ -256,7 +256,7 @@ only ever act in tenant A, with roles enforced by the backend.
   admin console). On its own it can call only the login, OTP,
   forgot/reset-password and logout routes.
 - **Tenant-aware login:** `/api/users/login` takes a tenant identifier
-  (slug field or subdomain; see Open decisions) plus email and password. The
+  (slug from the console route `/t/<slug>/…`, Phase 4 record 4.2) plus email and password. The
   OTP flow is unchanged. On success the backend returns a signed **staff
   session**:
   - claims: `tenant_id`, `user_id`, `role`, `exp`, `session_version`
@@ -469,7 +469,7 @@ cross-phase decisions.
 | Decision | Needed by | Notes |
 |---|---|---|
 | ~~Same AWS account as Sweet Vanilla, or separate?~~ **Decided 2026-12-07: same account** (the owner created the prod function there) | Phase 3 | Consequences: shared account limits; IAM must never grant Sweet Vanilla's unprefixed tables before Phase 10; every deployment of this repo must use a non-empty `TABLE_PREFIX` until Phase 1 lands; Phase 10 needs no cross-account copy. |
-| Staff login tenant identifier: slug field or subdomain | Phase 4 | A subdomain needs per-tenant DNS and console routing. A slug is simpler. |
+| ~~Staff login tenant identifier: slug field or subdomain~~ **Decided 2026-12-07: slug in the route** (`/t/<slug>/…`) on one shared domain or sub-domain (Phase 4 record 4.2). Console built in `nahoana-tenant-admin` once the backend work is finalized (4.3). | Phase 4 | |
 | Data residency | Phase 3 | Everything is `ca-central-1` today. A tenant needing another region needs a regional deployment. |
 | Rate limits and email caps | Phase 6 | Platform defaults, overridable per tenant. |
 | Offboarding retention period | Phase 7 | How long exported data and tables are kept before deletion. |

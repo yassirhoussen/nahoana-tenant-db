@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Done** 2026-12-07 (committed `181f98e`, pushed to `main`, not deployed). Follow-ups from the admin console request and 2.Q8 still open. |
+| Status | **Done** 2026-12-07 (committed `181f98e`, pushed to `main`, not deployed). Follow-ups from the admin console request still open. |
 | Scope | [Roadmap, Phase 2](../MULTI_TENANCY_ROADMAP.md#phase-2-tenant-settings-and-branding) |
 | Previous / next | [Phase 1](PHASE_01_TENANT_FOUNDATION.md) / [Phase 3](PHASE_03_PROVISIONING_AND_TEST_ENV.md) |
 
@@ -25,10 +25,11 @@
 | 2.13 | 2026-12-07 | (Owner) Some tenants want their records cached longer than 60 s, or for the life of the container. | Done (2.D18): `settings.cache` TTLs per table, seconds or `"container"`. |
 | 2.14 | 2026-12-07 | (Owner) Default cache TTL 60 s; a tenant asking for longer at onboarding has to accept the consequences. | Done (2.D19): explicit 60 s default; TTLs over 60 s need a recorded acceptance. |
 | 2.15 | 2026-12-07 | (Was 2.Q7) Gateway secrets (Helcim, Square): Parameter Store or Secrets Manager? | **SSM Parameter Store, SecureString, one parameter per tenant and gateway: `/nh/<env>/tenants/<tenant_id>/<gateway>`** (`<gateway>` = `helcim` / `square`). Never in DynamoDB, tenant settings, env vars or the repo. `PaymentSettings` keeps only non-secret values. Today the gateway calls are made by the storefront, not this backend; whichever service makes them reads its tenant's parameter, and its IAM role is scoped to `/nh/<env>/tenants/*` (Phase 3). |
+| 2.16 | 2026-12-07 | (Was 2.Q8) Confirm the Phase 4 answers the admin console request cites (slug in the URL path; console built in `nahoana-tenant-admin` now)? | **Slug: confirmed** — in the route, on one given domain or sub-domain (Phase 4 record 4.2). **Console: `nahoana-tenant-admin`, but only once all the backend work is finalized**, not now (4.3). The request's author should update its "now". |
 
 ## Open questions
 
-See [Open questions](#open-questions-1) at the end (2.Q8).
+None open.
 
 ## Prerequisites
 
@@ -92,9 +93,7 @@ All six suites pass, last run 2026-12-07:
 
 ## Open questions
 
-| # | Question |
-|---|---|
-| 2.Q8 | (From the request) Confirm the Phase 4 answers it cites: tenant chosen by a slug in the URL path (4.Q1), console built in `nahoana-tenant-admin` now (4.Q4). |
+None.
 
 ## Follow-ups
 

@@ -71,8 +71,8 @@ IAM should grant `nh_*` (prod, with a deny on `nh_test_*`) and `nh_test_*`
 answers before that work.
 
 **Next action:**
-0. Phase 2 follow-ups, when the owner picks them up: 2.Q8, then the admin
-   console request items (feature flags, `TenantSlugs`, `config_version`,
+0. Phase 2 follow-ups, when the owner picks them up: the admin console
+   request items (feature flags, `TenantSlugs`, `config_version`,
    `GET /api/tenants/current`).
 1. Set everything up first (owner, 2026-12-07). Next: AWS setup and a first
    deploy to the test function (Phase 3), blocked on 3.Q2–Q5. Phase 2's
@@ -279,3 +279,9 @@ answers before that work.
 - Tests: `test_typed_models_and_dao.py`, `test_email_escaping.py` (new);
   all six suites pass.
 - Committed and pushed to `main`.
+
+### 2026-12-07: 2.Q8 answered
+- Slug in the console route (`/t/<slug>/…`) on one given domain or
+  sub-domain (Phase 4 record 4.2, Phase 2 record 2.16).
+- Shared console built in `nahoana-tenant-admin` once all backend work is
+  finalized, not now (4.3). Supersedes the console request's "now".
