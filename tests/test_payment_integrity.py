@@ -30,7 +30,7 @@ from src.models.tenant import Tenant
 from src.utils.tenant_context import tenant_scope
 
 # Every check runs as one tenant: tenant tables need a tenant context.
-TEST_TENANT = Tenant(tenant_id="t1", name="Test tenant", table_prefix="t1_")
+TEST_TENANT = Tenant(tenant_id="t1", name="Test tenant")
 
 PaymentLogic = pl.PaymentLogic
 
@@ -57,9 +57,10 @@ def check_transact_request():
     client.meta.events.register(event, ok)
     assert ds.transact_put(puts) is None
     first, second = (a["Put"] for a in sent[-1]["TransactItems"])
-    assert first["TableName"] == PaymentClaim.get_table_name() == "t1_PaymentClaims"
+    # one table shared by all tenants (no TABLE_PREFIX here); tenant_id is the partition key
+    assert first["TableName"] == PaymentClaim.get_table_name() == "PaymentClaims"
     assert first["Item"]["claim_key"] == {"S": "txn#T1"}
-    assert first["Item"]["tenant_id"] == {"S": "t1"}, "transactional writes must be tenant-stamped"
+    assert first["Item"]["tenant_id"] == {"S": "t1"}, "transactional writes must be tenant-stamped (and keyed)"
     assert second["Item"]["tenant_id"] == {"S": "t1"}
     assert first["ConditionExpression"] == "attribute_not_exists(claim_key)"
     assert second["Item"]["total"] == {"N": "3.50"}

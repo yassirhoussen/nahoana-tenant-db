@@ -16,7 +16,10 @@ class ClientCreditDAO(BaseDAO):
         Get all credit entries for a client, ordered by creation date (oldest first).
         """
         cls.require_tenant_id()
-        return cls.get_by_secondary_key("ClientIdIndex", "client_id", client_id) or []
+        entries = cls.get_by_secondary_key("ClientIdIndex", "client_id", client_id) or []
+        # The physical index is tenant_id + client_id (Phase 3 record P2), so
+        # its order is no longer created_at: sort here.
+        return sorted(entries, key=lambda e: str(getattr(e, "created_at", "") or ""))
 
     @classmethod
     def get_credit_balance(cls, client_id):

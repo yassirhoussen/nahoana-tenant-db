@@ -1,4 +1,12 @@
-# Multi-Tenancy: One Shared Lambda, Tables per Tenant (Request & Design)
+# Multi-Tenancy: One Shared Lambda, Shared Tables (Request & Design)
+
+> **Superseded in part (2026-12-07):** this doc was written for one set of tables
+> per tenant. The owner clarified that **all tenants share each table** and records
+> are told apart by `tenant_id`, which is now part of every table and index key.
+> Wherever this doc says "tables per tenant", "`table_prefix`" or
+> "`allow_untagged_records`", read the [Phase 3 record](multi-tenancy/PHASE_03_PROVISIONING_AND_TEST_ENV.md)
+> (3.8, 3.D5) instead. The rest of the design (credential → tenant, fail closed,
+> settings, record check) is unchanged.
 
 > Status: **Design for review, not implemented.** This repo (`nahoana-tenant-db`) was seeded
 > from Sweet Vanilla's `sw-db-lambda` at commit `e180593`. Multi-tenancy is built **here**;

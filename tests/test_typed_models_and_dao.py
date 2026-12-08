@@ -63,7 +63,7 @@ from src.models.pay_link_consumption import PayLinkConsumption  # noqa: E402
 from src.models.payment_claim import PaymentClaim  # noqa: E402
 from src.models.tenant import Tenant  # noqa: E402
 from src.services import dynamodb_service as ds  # noqa: E402
-from src.utils.db_setup import setup_all_tables, setup_platform_tables  # noqa: E402
+from src.utils.db_setup import setup_all_tables  # noqa: E402
 from src.utils.tenant_context import tenant_scope  # noqa: E402
 
 TENANTS = {}
@@ -75,13 +75,11 @@ TENANT_DAOS = [
 
 
 def setup():
-    assert not setup_platform_tables()["errors"]
+    assert not setup_all_tables()["errors"]  # once per environment, no tenant needed
     for tid in ("a", "b"):
-        tenant = Tenant(tenant_id=tid, name=f"Tenant {tid.upper()}", table_prefix=f"{tid}_")
+        tenant = Tenant(tenant_id=tid, name=f"Tenant {tid.upper()}")
         TenantDAO.create(tenant)
         TENANTS[tid] = tenant
-        with tenant_scope(tenant):
-            assert not setup_all_tables()["errors"]
         KEYS[tid], _ = TenantApiKeyDAO.issue(tid, "admin", label="test")
 
 
@@ -191,17 +189,17 @@ def Category_new(name):
 
 
 def check_delete_barrier():
-    planted = {"category_id": "categories_planted", "name": "A's", "status": "active", "tenant_id": "a"}
-    ds.get_dynamodb().Table("nh_test_b_Categories").put_item(Item=planted)
+    """A hard delete only ever reaches the current tenant's record (tenant_id is part of the key)."""
+    planted = {"category_id": "categories_shared", "name": "A's", "status": "active", "tenant_id": "a"}
+    ds.get_dynamodb().Table("nh_test_Categories").put_item(Item=planted)
     with tenant_scope(TENANTS["b"]):
-        expect(TenantMismatchError, lambda: CategoryDAO.hard_delete({"category_id": "categories_planted"}),
-               "hard delete of A's record from B")
+        assert CategoryDAO.hard_delete({"category_id": "categories_shared"}) is True, "B's (missing) key: no-op"
         assert CategoryDAO.hard_delete({"category_id": "categories_missing"}) is True, "missing key is a no-op"
         own = Category_new("B's own")
         CategoryDAO.create(own)
         assert CategoryDAO.hard_delete({"category_id": own.category_id}) is True
         assert CategoryDAO.get(own.category_id) is None, "deleted (and not served from cache)"
-    raw = ds.get_dynamodb().Table("nh_test_b_Categories").get_item(Key={"category_id": "categories_planted"})
+    raw = ds.get_dynamodb().Table("nh_test_Categories").get_item(Key={"tenant_id": "a", "category_id": "categories_shared"})
     assert "Item" in raw, "A's record is still there"
     print("PASS check_delete_barrier")
 
@@ -223,38 +221,46 @@ def check_cache_behaviour():
             assert again is not CategoryDAO.get(cat.category_id)
             assert _cache.size("a") == 1
 
-        # A tenant-A model sitting under tenant B's key (as if the key barrier
+        # A tenant-A model sitting in tenant B's cache (as if the key barrier
         # failed) is refused on the hit and dropped.
-        ns_b = "nh_test_b_Categories"
-        _cache.set(ns_b, cat.category_id, first, owner="b")
+        ns = "nh_test_Categories"
+        _cache.set("b", ns, cat.category_id, first)
         with tenant_scope(TENANTS["b"]):
             expect(TenantMismatchError, lambda: CategoryDAO.get(cat.category_id), "foreign cached model")
-        assert _cache.get(ns_b, cat.category_id) is None, "entry dropped"
+        assert _cache.get("b", ns, cat.category_id) is None, "entry dropped"
+
+        # One dictionary per tenant: the same table and ID never collide (P5).
+        _cache.clear()
+        _cache.set("a", ns, "same_id", "A's")
+        _cache.set("b", ns, "same_id", "B's")
+        assert _cache.get("a", ns, "same_id") == "A's" and _cache.get("b", ns, "same_id") == "B's"
+        _cache.invalidate("a", ns, "same_id")
+        assert _cache.get("b", ns, "same_id") == "B's", "invalidating A's entry leaves B's"
 
         # Per-tenant cap: A filling the cache evicts only A's oldest entries.
         _cache.clear()
         config["CACHE"].update(MAX_ENTRIES=100, MAX_ENTRIES_PER_OWNER=3)
-        _cache.set("nh_test_b_Items", "b1", "B", owner="b")
+        _cache.set("b", "nh_test_Items", "b1", "B")
         for i in range(10):
-            _cache.set("nh_test_a_Items", f"a{i}", i, owner="a")
-        assert _cache.size("a") == 3 and _cache.get("nh_test_a_Items", "a9") == 9
-        assert _cache.get("nh_test_a_Items", "a0") is None, "A's oldest evicted"
-        assert _cache.get("nh_test_b_Items", "b1") == "B", "B untouched by A"
+            _cache.set("a", "nh_test_Items", f"a{i}", i)
+        assert _cache.size("a") == 3 and _cache.get("a", "nh_test_Items", "a9") == 9
+        assert _cache.get("a", "nh_test_Items", "a0") is None, "A's oldest evicted"
+        assert _cache.get("b", "nh_test_Items", "b1") == "B", "B untouched by A"
 
-        # Global cap: least recently used goes first.
+        # Global cap: the least recently used tenant's oldest entry goes first.
         _cache.clear()
         config["CACHE"].update(MAX_ENTRIES=4, MAX_ENTRIES_PER_OWNER=100)
         for i in range(4):
-            _cache.set("ns", f"k{i}", i, owner="a" if i % 2 else "b")
-        _cache.get("ns", "k0")                                  # k0 now most recent
-        _cache.set("ns", "k4", 4, owner="a")
-        assert _cache.size() == 4 and _cache.get("ns", "k1") is None and _cache.get("ns", "k0") == 0
+            _cache.set("a" if i % 2 else "b", "ns", f"k{i}", i)
+        _cache.get("b", "ns", "k0")                             # B is now the most recent tenant
+        _cache.set("a", "ns", "k4", 4)
+        assert _cache.size() == 4 and _cache.get("a", "ns", "k1") is None and _cache.get("b", "ns", "k0") == 0
 
         # Expired entries are removed when read.
         _cache.clear()
         config["CACHE"].update(TTL_SECONDS=0)
-        _cache.set("ns", "old", 1, owner="a")
-        assert _cache.get("ns", "old") is None and _cache.size() == 0
+        _cache.set("a", "ns", "old", 1)
+        assert _cache.get("a", "ns", "old") is None and _cache.size() == 0
     finally:
         config["CACHE"].clear()
         config["CACHE"].update(saved)
@@ -411,30 +417,70 @@ def check_consistent_and_composite_get():
         cat = Category_new("Before")
         CategoryDAO.create(cat)
         assert CategoryDAO.get(cat.category_id).name == "Before"  # now cached
-        ds.get_dynamodb().Table("nh_test_a_Categories").update_item(
-            Key={"category_id": cat.category_id},
+        ds.get_dynamodb().Table("nh_test_Categories").update_item(
+            Key={"tenant_id": "a", "category_id": cat.category_id},
             UpdateExpression="SET #n = :n", ExpressionAttributeNames={"#n": "name"},
             ExpressionAttributeValues={":n": "After"},
         )
         assert CategoryDAO.get(cat.category_id).name == "Before", "default read is served from the cache"
         assert CategoryDAO.get(cat.category_id, consistent=True).name == "After", "consistent read skips the cache"
 
-        # PayLinkConsumption: a (invoice_id, exp) key is a direct read through BaseDAO.get.
+        # PayLinkConsumption: one key, "<invoice_id>#<exp>", read through BaseDAO.get.
+        key = PayLinkConsumption.key_for("invoices_1", 1900000000)
+        assert key == "invoices_1#1900000000"
         assert PayLinkConsumptionDAO.create_if_absent(
             PayLinkConsumption(invoice_id="invoices_1", exp=1900000000, payment_id="payments_1"),
-            "attribute_not_exists(invoice_id)",
+            "attribute_not_exists(consumption_key)",
         ) is True
-        row = PayLinkConsumptionDAO.get({"invoice_id": "invoices_1", "exp": 1900000000})
-        assert row is not None and row.payment_id == "payments_1", row
-        assert PayLinkConsumptionDAO.get({"invoice_id": "invoices_1", "exp": 1900000001}) is None
+        assert PayLinkConsumptionDAO.create_if_absent(
+            PayLinkConsumption(invoice_id="invoices_1", exp=1900000000), "attribute_not_exists(consumption_key)",
+        ) is False, "single use within the tenant"
+        row = PayLinkConsumptionDAO.get({"consumption_key": key})
+        assert row is not None and row.payment_id == "payments_1" and row.exp == 1900000000, row
+        assert PayLinkConsumptionDAO.get({"consumption_key": PayLinkConsumption.key_for("invoices_1", 1900000001)}) is None
 
-    # Another tenant's row, planted in B's table, is refused on read.
-    ds.get_dynamodb().Table("nh_test_b_PayLinkConsumption").put_item(
-        Item={"invoice_id": "invoices_x", "exp": 1900000000, "tenant_id": "a"})
+    # The same token key in another tenant is a separate record (P2).
     with tenant_scope(TENANTS["b"]):
-        expect(TenantMismatchError, lambda: PayLinkConsumptionDAO.get({"invoice_id": "invoices_x", "exp": 1900000000}),
-               "B reading a consumption row owned by A")
+        assert PayLinkConsumptionDAO.get({"consumption_key": key}) is None
+        assert PayLinkConsumptionDAO.create_if_absent(
+            PayLinkConsumption(invoice_id="invoices_1", exp=1900000000), "attribute_not_exists(consumption_key)",
+        ) is True
     print("PASS check_consistent_and_composite_get")
+
+
+# ── shared tables: physical keys and indexes (Phase 3 record 3.8 / P1, P2) ──
+def check_physical_schema():
+    from src.models.discount import Discount
+    from src.models.order import Order
+    from src.models.tenant_api_key import TenantApiKey
+    from src.utils.db_setup import tenant_tables
+
+    client = ds.get_dynamodb().meta.client
+    for model in tenant_tables():
+        desc = client.describe_table(TableName=model.get_table_name())["Table"]
+        assert model.get_table_name() == f"nh_test_{model.base_table_name}", "one table per environment"
+        assert desc["KeySchema"] == [
+            {"AttributeName": "tenant_id", "KeyType": "HASH"},
+            {"AttributeName": model.id_attribute(), "KeyType": "RANGE"},
+        ], (model.__name__, desc["KeySchema"])
+        for index in desc.get("GlobalSecondaryIndexes", []):
+            hash_key = [k for k in index["KeySchema"] if k["KeyType"] == "HASH"]
+            assert hash_key == [{"AttributeName": "tenant_id", "KeyType": "HASH"}], (model.__name__, index)
+    # a declared second index attribute (CodeIndex: code + status) is not part of the physical index
+    code_index = next(i for i in Discount.table_indexes() if i["IndexName"] == "CodeIndex")
+    assert [k["AttributeName"] for k in code_index["KeySchema"]] == ["tenant_id", "code"]
+    # models keep declaring only their own ID
+    assert Order.get_key_schema() == [{"AttributeName": "order_id", "KeyType": "HASH"}]
+    # platform tables keep their declared key
+    for model in (Tenant, TenantApiKey):
+        desc = client.describe_table(TableName=model.get_table_name())["Table"]
+        assert desc["KeySchema"] == model.key_schema, (model.__name__, desc["KeySchema"])
+    # IDs: base name + "_" + 12 hex characters (P1)
+    with tenant_scope(TENANTS["a"]):
+        order_id = Order.generate_object_id()
+    prefix, suffix = order_id.split("_", 1)
+    assert prefix == "orders" and len(suffix) == 12 and all(c in "0123456789abcdef" for c in suffix), order_id
+    print("PASS check_physical_schema")
 
 
 if __name__ == "__main__":
@@ -452,6 +498,7 @@ if __name__ == "__main__":
         check_client_from_dict()
         check_market_typed_and_endpoints()
         check_consistent_and_composite_get()
+        check_physical_schema()
         print("\nAll typed model and DAO checks passed.")
     finally:
         mock.stop()

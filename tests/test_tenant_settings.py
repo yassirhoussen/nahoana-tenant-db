@@ -57,7 +57,7 @@ from src.models.order import Order, OrderItem  # noqa: E402
 from src.models.tenant import Tenant  # noqa: E402
 from src.services.email_service import EmailService, resolve_sender  # noqa: E402
 from src.utils import access_control, pay_link_access_control  # noqa: E402
-from src.utils.db_setup import setup_all_tables, setup_platform_tables  # noqa: E402
+from src.utils.db_setup import setup_all_tables  # noqa: E402
 from src.utils.tenant_context import tenant_scope  # noqa: E402
 
 
@@ -96,13 +96,11 @@ def run(coro):
 
 
 def setup():
-    assert not setup_platform_tables()["errors"]
+    assert not setup_all_tables()["errors"]  # once per environment, shared by all tenants
     for tid, s in TENANTS.items():
-        tenant = Tenant(tenant_id=tid, name=tid.upper(), table_prefix=f"{tid}_", settings=s)
+        tenant = Tenant(tenant_id=tid, name=tid.upper(), settings=s)
         TenantDAO.create(tenant)
         T[tid] = TenantDAO.get(tid)
-        with tenant_scope(T[tid]):
-            assert not setup_all_tables()["errors"]
         KEYS[tid], _ = TenantApiKeyDAO.issue(tid, "admin", label="test")
         KEYS[(tid, "ecom")], _ = TenantApiKeyDAO.issue(tid, "ecom", label="test")
     ses = boto3.client("ses", region_name="ca-central-1")
@@ -258,7 +256,7 @@ def check_tokens_per_tenant():
     # legacy_token_secret: signs with the raw master secret, as sw-db-lambda does
     import hashlib
     import hmac
-    legacy = Tenant(tenant_id="legacy", name="L", table_prefix="legacy_", legacy_token_secret=True)
+    legacy = Tenant(tenant_id="legacy", name="L", legacy_token_secret=True)
     with tenant_scope(legacy):
         expected = hmac.new(b"order-link-master", f"orders_same:read:{exp}".encode(), hashlib.sha256).hexdigest()
         assert access_control.mint_order_link_token(order, exp, "read") == f"{exp}.read.{expected}"
@@ -460,17 +458,17 @@ def check_cache_ttl_per_tenant():
         cat = Category(name="Cakes")
         CategoryDAO.create(cat)
         CategoryDAO.get(cat.category_id)
-    assert _cache._store[f"nh_test_b_Items:{item.item_id}"][1] == float("inf"), "kept for the container"
-    assert f"nh_test_b_Categories:{cat.category_id}" not in _cache._store, "ttl 0: not cached"
+    assert _cache._stores["b"][f"nh_test_Items:{item.item_id}"][1] == float("inf"), "kept for the container"
+    assert f"nh_test_Categories:{cat.category_id}" not in _cache._stores["b"], "ttl 0: not cached"
     # Tenant A keeps the 60 s default; the Tenants table always uses the platform TTL.
     with tenant_scope(T["a"]):
         a_item = Item(name="Bun", price="2.00", sku="BUN-A", status=ItemStatus.ACTIVE)
         ItemDAO.create(a_item)
         ItemDAO.get(a_item.item_id)
-    assert _cache._store[f"nh_test_a_Items:{a_item.item_id}"][1] != float("inf")
+    assert _cache._stores["a"][f"nh_test_Items:{a_item.item_id}"][1] != float("inf")
     _cache.clear()
     TenantDAO.get("b")
-    assert _cache._store["nh_test_Tenants:b"][1] != float("inf"), "platform table not extended"
+    assert _cache._stores[_cache.PLATFORM_OWNER]["nh_test_Tenants:b"][1] != float("inf"), "platform table not extended"
     print("PASS check_cache_ttl_per_tenant")
 
 

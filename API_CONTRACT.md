@@ -11,6 +11,7 @@
 
 | Version | Date | Author | Summary |
 |---|---|---|---|
+| 7.5 | 2026-12-07 | Romy Lai (yha) | **Shared tables (Phase 3, nahoana-tenant-db).** All tenants' records now live in the same tables, keyed by `tenant_id` (taken from the API key, never from the request). **New IDs are longer:** `<table>_<12 hex characters>` (e.g. `orders_3f9a1c07b2de`) instead of 6; existing IDs are unchanged. Consumers must not assume an ID length. Two tenants may now use the same discount code, SKU, client email or gateway transaction number. **`POST /api/setup-db` removed** (and `SETUP_COMPLETED` with it): `POST /api/platform/setup-db` (platform key) creates every table of the environment, once. No other request/response shape changes. |
 | 7.4 | 2026-12-07 | Romy Lai (yha) | **Per-tenant storefront routes.** The routes the ecom (storefront) key may call can now differ per tenant: the default list plus routes the tenant has enabled, minus routes it has turned off. A call outside that set still returns `403`. Token-mint endpoints, `POST /api/setup-db`, and `/api/users/`, `/api/admin/`, `/api/platform/` routes can never be enabled for an ecom key. No request/response shape changes. |
 | 7.3 | 2026-12-07 | Romy Lai (yha) | **Typed models (no route changes).** Response shapes are normalized by the new model classes: `orderItems[].customizations[]` is always `{customization_group_id, group_name, selections: [{choice_id, choice_name, quantity}]}` (other keys dropped); invoice `items[].discounts[]` is `{discount_id, name, scope, type, amount}` and `items[].customizations[]` is `{group_name, summary}`; a market's `location` is an address object (now includes `address_id`, `{}` when unset) and `extra_dates[]` entries are `{date, label, hours}`. An address with no `province` is no longer defaulted to `NB`. |
 | 7.2 | 2026-12-07 | Romy Lai (yha) | **Multi-tenancy Phase 2: tenant settings and branding.** No route or payload shape changes. Tax rate, tip/delivery taxability, delivery pricing, the store address used for delivery distance, the order-number prefix and the order-email on/off flags are now each tenant's own settings, so the values in responses (`tax`, delivery `fee`, `order_number` prefix, …) differ per tenant. Internal notifications (payment received, inquiries) go to the tenant's `email.orders_group`, else its contact email; the order-update email's link lifetime is the tenant's `links.order_view_expiry_seconds`. All emails carry the tenant's branding and come from its own verified sender or a shared platform sender, with the tenant's contact email as Reply-To. Pay-link and order-view link tokens are signed with a per-tenant key: a token issued by one tenant is refused (`403`) by every other. |
@@ -3674,16 +3675,16 @@ Per-tenant settings (not env vars): `store.email` (internal recipient and Reply-
 
 ## 15. DB Setup
 
-**Endpoint:** `POST /api/setup-db`
-**Auth:** the calling **tenant's admin key** (ecom key → `403`)
+**Endpoint:** `POST /api/platform/setup-db`
+**Auth:** the **platform key** only (tenant admin and ecom keys → `403`)
 **Payload:** none
 
-Idempotent DynamoDB table bootstrap of the **calling tenant's** tables (each table is named environment prefix + tenant prefix + base name, e.g. `acme_Orders`). Safe to call on a fresh environment or after a partial setup. Blocked when the `SETUP_COMPLETED` environment variable is truthy.
+Idempotent DynamoDB table bootstrap of **every table of the environment**: the platform tables and the shared tenant tables. All tenants' records live in the same tables, keyed by `tenant_id`, so this runs once per environment; adding a tenant creates no table. Safe to call on a fresh environment or after a partial setup: it only ever creates missing tables.
 
 **Tables bootstrapped (in order):**
-`Categories`, `Items`, `Discounts`, `Clients`, `Orders`, `Payments`, `Invoices`, `Markets`, `Users`, `Inquiries`, `ClientCreditEntries`, `PayLinkConsumption`, `PaymentClaims` (table names in responses are the physical, prefixed names)
+`Tenants`, `TenantApiKeys`, then `Categories`, `Items`, `Discounts`, `Clients`, `Orders`, `Payments`, `Invoices`, `Markets`, `Users`, `Inquiries`, `ClientCreditEntries`, `PayLinkConsumption`, `PaymentClaims` (table names in responses are the physical names, with the environment prefix, e.g. `nh_test_Orders`)
 
-**Platform tables:** `POST /api/platform/setup-db` — **platform key only** (tenant keys → `403`), no payload, not gated by `SETUP_COMPLETED`. Creates `Tenants` and `TenantApiKeys` the same idempotent way; same response shape as below.
+`POST /api/setup-db` (tenant admin key) was **removed in 7.5**: a tenant key never creates or alters tables.
 
 **Per-table logic:**
 
@@ -3697,24 +3698,19 @@ Each table runs independently — a failure on one is collected in `errors[]` wi
 
 ---
 
-### POST `/api/setup-db`
+### POST `/api/platform/setup-db`
 
 **200 OK — all tables processed successfully**
 ```json
 {
   "status": "success",
   "tables": [
-    { "table": "Categories", "status": "created" },
-    { "table": "Items", "status": "skipped", "reason": "table exists and has data" },
-    { "table": "Discounts", "status": "skipped", "reason": "table exists (empty)" }
+    { "table": "nh_test_Tenants", "status": "created" },
+    { "table": "nh_test_Items", "status": "skipped", "reason": "table exists and has data" },
+    { "table": "nh_test_Discounts", "status": "skipped", "reason": "table exists (empty)" }
   ],
   "errors": []
 }
-```
-
-**400 Bad Request — setup is locked**
-```json
-{ "status": "error", "message": "SETUP_COMPLETED is set — setup is locked." }
 ```
 
 **500 Internal Server Error — one or more tables failed**
@@ -3725,19 +3721,13 @@ HTTP status is `500` only when `errors[]` is non-empty. Successfully processed t
 {
   "status": "error",
   "tables": [
-    { "table": "Categories", "status": "created" }
+    { "table": "nh_test_Categories", "status": "created" }
   ],
   "errors": [
-    { "table": "Orders", "error": "..." }
+    { "table": "nh_test_Orders", "error": "..." }
   ]
 }
 ```
-
-### Config
-
-| Env var | Default | Purpose |
-|---|---|---|
-| `SETUP_COMPLETED` | `false` | When `true`, the endpoint returns 400 and refuses to run. Set after initial provisioning to prevent accidental re-runs in production. |
 
 ---
 

@@ -18,7 +18,7 @@ Answer these before or during the phase, then move each one into the table above
 
 | # | Question |
 |---|---|
-| 7.Q1 | Retention period between offboarding and deleting a tenant's tables? |
+| 7.Q1 | Retention period between offboarding and deleting a tenant's records (its `tenant_id` partition in every shared table)? |
 | 7.Q2 | Export format and destination (an S3 bucket in this account? encryption? who can download?) |
 | 7.Q3 | Key rotation overlap window (how long old and new keys both work)? |
 | 7.Q4 | Who may call the platform API: one platform key, or named platform operators? |

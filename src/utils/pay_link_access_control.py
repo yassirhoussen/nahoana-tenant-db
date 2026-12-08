@@ -6,6 +6,7 @@ from src.config.config import config
 from src.utils.token_keys import tenant_token_key
 from src.dao.invoice_dao import InvoiceDAO
 from src.dao.pay_link_consumption_dao import PayLinkConsumptionDAO
+from src.models.pay_link_consumption import PayLinkConsumption
 
 TOKEN_HEADER = "X-Pay-Link-Token"
 
@@ -67,7 +68,7 @@ def validate_pay_link_token(request, invoice_id: str, scope: str):
     # single-use guarantee comes from PayLinkConsumptionDAO.create_if_absent's
     # conditional write, not this check — a race here is still possible and
     # is expected to be caught there.
-    if PayLinkConsumptionDAO.get({"invoice_id": invoice_id, "exp": int(exp)}) is not None:
+    if PayLinkConsumptionDAO.get({"consumption_key": PayLinkConsumption.key_for(invoice_id, exp)}) is not None:
         return None
 
     return invoice, exp

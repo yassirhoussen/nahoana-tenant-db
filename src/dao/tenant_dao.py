@@ -1,6 +1,6 @@
 from src.dao.base_dao import BaseDAO
 from src.models.tenant import Tenant
-from src.utils.tenant_prefix import validate_table_prefix
+from src.utils.tenant_ids import validate_tenant_id
 
 
 class TenantDAO(BaseDAO):
@@ -18,10 +18,10 @@ class TenantDAO(BaseDAO):
 
     @classmethod
     def create(cls, tenant):
-        validate_table_prefix(tenant.table_prefix)
+        validate_tenant_id(tenant.tenant_id)
         return super().create(tenant)
 
     @classmethod
     def save(cls, tenant):
-        validate_table_prefix(tenant.table_prefix)
+        validate_tenant_id(tenant.tenant_id)
         return super().save(tenant)

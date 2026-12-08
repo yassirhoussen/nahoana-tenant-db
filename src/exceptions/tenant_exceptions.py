@@ -13,8 +13,8 @@ class TenantMismatchError(RuntimeError):
     """A record belonging to another tenant (or to no tenant) was read or written."""
 
 
-class TenantPrefixError(ValueError):
-    """A tenant table_prefix is malformed or reserved."""
+class TenantIdError(ValueError):
+    """A tenant_id is malformed or reserved (src/utils/tenant_ids.py)."""
 
 
 class TenantSettingsError(ValueError):

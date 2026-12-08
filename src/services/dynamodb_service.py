@@ -15,14 +15,18 @@ from src.utils.tenant_context import get_current_tenant
 import logging
 logger = logging.getLogger(__name__)
 
-# ── Tenant barriers (docs/MULTI_TENANCY_ROADMAP.md, Phase 1) ────────────────
-# Barrier 1: table names resolve per request to the tenant's own tables
-#            (BaseModel.get_table_name()).
-# Barrier 2: every record in a tenant table carries TENANT_FIELD. Writes
-#            set it from the tenant context and refuse an item already
-#            carrying another tenant's id; reads check it and raise
-#            TenantMismatchError on any other value. Models carry it too, as
-#            a visible `tenant_id` attribute (BaseModel.current_tenant_id()).
+# ── Tenant barriers (docs/MULTI_TENANCY_ROADMAP.md; Phase 3 record 3.8 / P2) ─
+# All tenants share one table per model per environment ("nh_Orders").
+# Barrier 1: tenant_id is the partition key of every tenant table and of every
+#            index on it (BaseModel.table_key_schema() / table_indexes()).
+#            Every key, query and scan here adds the CURRENT tenant's id from
+#            the tenant context, never the caller's, so a read or write can
+#            only ever address the current tenant's records.
+# Barrier 2: every record carries TENANT_FIELD. Writes set it from the tenant
+#            context and refuse an item already carrying another tenant's id;
+#            reads check it and raise TenantMismatchError on any other value.
+#            Models carry it too, as a visible `tenant_id` attribute
+#            (BaseModel.current_tenant_id()).
 # Both barriers apply only when a model class is passed. A bare string table
 # name gets neither, so tenant data must always be accessed through its model.
 TENANT_FIELD = "tenant_id"
@@ -63,10 +67,8 @@ def _stamp_tenant(cls_or_name, item: dict) -> dict:
 def check_tenant_items(cls_or_name, items):
     """
     Barrier 2 on read. For a tenant table, every raw item must carry the
-    current tenant's id. A record with no id is accepted only for a tenant
-    flagged allow_untagged_records (Sweet Vanilla before its backfill,
-    roadmap Phase 10). Any other value raises TenantMismatchError; it means
-    barrier 1 failed, so it is logged as critical. Returns the items
+    current tenant's id. Any other value (or none) raises TenantMismatchError;
+    it means barrier 1 failed, so it is logged as critical. Returns the items
     unchanged (TENANT_FIELD kept). Raw dicts in, raw dicts out.
     """
     if not _is_tenant_scoped(cls_or_name):
@@ -75,7 +77,7 @@ def check_tenant_items(cls_or_name, items):
     checked = []
     for item in items:
         owner = item.get(TENANT_FIELD)
-        if owner != tenant.tenant_id and not (owner is None and getattr(tenant, "allow_untagged_records", False)):
+        if owner != tenant.tenant_id:
             logger.critical(
                 "[tenant_mismatch] table=%s request_tenant=%s record_tenant=%s",
                 resolve_table_name(cls_or_name), tenant.tenant_id, owner,
@@ -112,6 +114,80 @@ def _decode_cursor(cursor):
         return raw
     except Exception:
         raise ValueError("Invalid pagination cursor")
+
+def table_key(cls_or_name, key):
+    """
+    The physical primary key for `key` (the model's own ID attribute, e.g.
+    {"order_id": "orders_…"}). Tenant tables get tenant_id added from the
+    tenant context; a key naming another tenant is refused.
+    """
+    if not _is_tenant_scoped(cls_or_name):
+        return key
+    tenant_id = get_current_tenant().tenant_id
+    given = key.get(TENANT_FIELD)
+    if given is not None and given != tenant_id:
+        logger.critical(
+            "[tenant_mismatch_key] table=%s request_tenant=%s key_tenant=%s",
+            resolve_table_name(cls_or_name), tenant_id, given,
+        )
+        raise TenantMismatchError("Refusing a key for another tenant")
+    physical = dict(key)
+    physical[TENANT_FIELD] = tenant_id
+    return physical
+
+
+def _tenant_key_condition():
+    return Key(TENANT_FIELD).eq(get_current_tenant().tenant_id)
+
+
+def _start_key(cls_or_name, cursor):
+    """A decoded cursor, pinned to the current tenant for a tenant table."""
+    start = _decode_cursor(cursor)
+    if start and _is_tenant_scoped(cls_or_name):
+        start[TENANT_FIELD] = get_current_tenant().tenant_id
+    return start
+
+
+def _all_pages(operation, **kwargs):
+    """Every item of a query or scan, following LastEvaluatedKey (each call returns at most 1 MB)."""
+    items = []
+    while True:
+        response = operation(**kwargs)
+        items.extend(response.get("Items", []))
+        last = response.get("LastEvaluatedKey")
+        if not last:
+            return items
+        kwargs["ExclusiveStartKey"] = last
+
+
+def _index_query_kwargs(cls_or_name, index_name, conditions):
+    """
+    KeyConditionExpression (+ FilterExpression) for an index query.
+    Tenant table: tenant_id + the index's declared attribute are the key;
+    any other condition (e.g. a declared RANGE such as status) is a filter.
+    """
+    kwargs = {"IndexName": index_name}
+    if not _is_tenant_scoped(cls_or_name):
+        expr = None
+        for name, value in conditions.items():
+            cond = Key(name).eq(value)
+            expr = cond if expr is None else expr & cond
+        kwargs["KeyConditionExpression"] = expr
+        return kwargs
+    declared = cls_or_name.index_partition_attribute(index_name)
+    if declared not in conditions:
+        raise ValueError(f"{index_name} query needs a value for {declared!r}")
+    kwargs["KeyConditionExpression"] = _tenant_key_condition() & Key(declared).eq(conditions[declared])
+    rest = None
+    for name, value in conditions.items():
+        if name == declared:
+            continue
+        cond = Attr(name).eq(value)
+        rest = cond if rest is None else rest & cond
+    if rest is not None:
+        kwargs["FilterExpression"] = rest
+    return kwargs
+
 
 _dynamodb = None
 _table_cache: dict = {}
@@ -154,13 +230,14 @@ def get_table(cls_or_name):
 
 def get_item_by_key(cls_or_name, key, consistent=False):
     """
-    Retrieve a single item by its primary key.
-    If a class is passed, returns an instance; if a string, returns a dict.
-    consistent=True makes a strongly consistent read (sees every write that
-    completed before it; costs twice the read capacity).
+    Retrieve a single item by its primary key (the model's own ID; tenant_id
+    is added for a tenant table). If a class is passed, returns an instance;
+    if a string, returns a dict. consistent=True makes a strongly consistent
+    read (sees every write that completed before it; costs twice the read
+    capacity).
     """
     table = get_table(cls_or_name)
-    response = table.get_item(Key=key, ConsistentRead=bool(consistent))
+    response = table.get_item(Key=table_key(cls_or_name, key), ConsistentRead=bool(consistent))
     item = response.get("Item")
     if not item:
         return item
@@ -172,71 +249,53 @@ def get_item_by_key(cls_or_name, key, consistent=False):
 #users = query_by_gsi(User, "UsernameIndex", "username", "myusername")
 def query_by_gsi(cls_or_name, index_name, key_name, key_value):
     """
-    Query the table using a Global Secondary Index (GSI).
-    - cls_or_name: model class or table name
-    - index_name: name of the GSI (e.g., 'EmailIndex')
-    - key_name: attribute to query (e.g., 'email')
-    - key_value: value to search for
-    Returns model instances if cls_or_name has from_dict, else dicts.
+    Query an index (e.g. 'EmailIndex' on 'email'), all pages. For a tenant
+    table only the current tenant's records are searched. Returns model
+    instances if cls_or_name has from_dict, else dicts.
     """
-    table = get_table(cls_or_name)
-    response = table.query(
-        IndexName=index_name,
-        KeyConditionExpression=boto3.dynamodb.conditions.Key(key_name).eq(key_value)
-    )
-    items = response.get("Items", [])
-    return _to_models(cls_or_name, items)
+    return query_by_gsi_2(cls_or_name, index_name, **{key_name: key_value})
 
 
 def query_by_gsi_2(cls_or_name, index_name, **key_conditions):
     """
-    Scan the table using a Global Secondary Index (GSI).
-    - cls_or_name: model class or table name
-    - index_name: name of the GSI (e.g., 'EmailIndex')
-    - key_conditions: conditions to filter results
-    Returns model instances if cls_or_name has from_dict, else dicts.
+    Query an index with one or more equality conditions, all pages. For a
+    tenant table the index's declared attribute is the key and any other
+    condition is applied as a filter (see _index_query_kwargs).
     """
     table = get_table(cls_or_name)
-    # Build KeyConditionExpression for multiple keys
-    expr = None
-    for key, value in key_conditions.items():
-        cond = Key(key).eq(value)
-        expr = cond if expr is None else expr & cond
-
-    response = table.query(
-        IndexName=index_name,
-        KeyConditionExpression=expr
-    )
-    items = response.get("Items", [])
+    items = _all_pages(table.query, **_index_query_kwargs(cls_or_name, index_name, key_conditions))
     return _to_models(cls_or_name, items)
 
-    
+
 def scan_table(cls_or_name):
     """
-    Scan the entire table and return all items.
-    If a class is passed, returns instances; if a string, returns dicts.
+    Every item of the table, all pages. For a tenant table this is a query on
+    the current tenant's partition: other tenants' records are never read.
     """
     table = get_table(cls_or_name)
-    response = table.scan()
-    items = response.get("Items", [])
+    if _is_tenant_scoped(cls_or_name):
+        items = _all_pages(table.query, KeyConditionExpression=_tenant_key_condition())
+    else:
+        items = _all_pages(table.scan)
     return _to_models(cls_or_name, items)
+
 
 def scan_by_attribute(cls_or_name, attr_name, attr_values):
     """
-    Scan the table for items where attr_name == attr_value or in attr_values.
-    If a class is passed, returns instances; if a string, returns dicts.
+    Items where attr_name == attr_values (or is in the list), all pages.
+    For a tenant table: a filtered query on the current tenant's partition.
     """
     table = get_table(cls_or_name)
-    if not isinstance(attr_values, list):
-        response = table.scan(
-            FilterExpression=Attr(attr_name).eq(attr_values)
-        )
+    if isinstance(attr_values, list):
+        expr = Attr(attr_name).is_in(attr_values)
     else:
-        response = table.scan(
-            FilterExpression=Attr(attr_name).is_in(attr_values)
-        )
-    items = response.get("Items", [])
+        expr = Attr(attr_name).eq(attr_values)
+    if _is_tenant_scoped(cls_or_name):
+        items = _all_pages(table.query, KeyConditionExpression=_tenant_key_condition(), FilterExpression=expr)
+    else:
+        items = _all_pages(table.scan, FilterExpression=expr)
     return _to_models(cls_or_name, items)
+
 
 def scan_table_paginated(
     cls_or_name,
@@ -247,26 +306,31 @@ def scan_table_paginated(
     exclude_filter=False,
 ):
     """
-    Paginated table scan.
+    One page of the table.
     - limit: max items to return per page (capped by caller)
     - cursor: opaque string from a previous response's next_cursor
     - filter_attr / filter_value: optional FilterExpression
     - exclude_filter: when True, the filter becomes attr != value (ne) instead of eq
     Returns (items, next_cursor) — next_cursor is None on the last page.
 
-    Note: DynamoDB applies Limit *before* FilterExpression, so a page may
-    return fewer items than limit even when has_more is True.  For strict
-    page sizes use the Python-filter + offset-cursor path in the handler.
+    For a tenant table: a query on the current tenant's partition (other
+    tenants' records are never read; a cursor is pinned to the tenant).
+    DynamoDB applies Limit before FilterExpression, so with a filter a page
+    may hold fewer items than limit even when has_more is True.
     """
     table = get_table(cls_or_name)
     kwargs = {"Limit": limit}
-    if cursor:
-        kwargs["ExclusiveStartKey"] = _decode_cursor(cursor)
+    start = _start_key(cls_or_name, cursor)
+    if start:
+        kwargs["ExclusiveStartKey"] = start
     if filter_attr is not None and filter_value is not None:
         expr = Attr(filter_attr).ne(filter_value) if exclude_filter else Attr(filter_attr).eq(filter_value)
         kwargs["FilterExpression"] = expr
 
-    response = table.scan(**kwargs)
+    if _is_tenant_scoped(cls_or_name):
+        response = table.query(KeyConditionExpression=_tenant_key_condition(), **kwargs)
+    else:
+        response = table.scan(**kwargs)
     items = response.get("Items", [])
     next_cursor = _encode_cursor(response.get("LastEvaluatedKey"))
 
@@ -275,19 +339,15 @@ def scan_table_paginated(
 
 def query_by_gsi_paginated(cls_or_name, index_name, key_name, key_value, limit=20, cursor=None):
     """
-    Paginated GSI query.
-    - limit: max items per page
-    - cursor: opaque string from a previous response's next_cursor
+    One page of an index query (current tenant only for a tenant table).
     Returns (items, next_cursor) — next_cursor is None on the last page.
     """
     table = get_table(cls_or_name)
-    kwargs = {
-        "IndexName": index_name,
-        "KeyConditionExpression": Key(key_name).eq(key_value),
-        "Limit": limit,
-    }
-    if cursor:
-        kwargs["ExclusiveStartKey"] = _decode_cursor(cursor)
+    kwargs = _index_query_kwargs(cls_or_name, index_name, {key_name: key_value})
+    kwargs["Limit"] = limit
+    start = _start_key(cls_or_name, cursor)
+    if start:
+        kwargs["ExclusiveStartKey"] = start
 
     response = table.query(**kwargs)
     items = response.get("Items", [])
@@ -299,7 +359,8 @@ def query_by_gsi_paginated(cls_or_name, index_name, key_name, key_value, limit=2
 def put_item(cls_or_name, item):
     """
     Put (create or update) an item in the table.
-    Accepts a class instance or dict.
+    Accepts a class instance or dict. For a tenant table the item is stamped
+    with the current tenant's id, which is also its partition key.
     """
     table = get_table(cls_or_name)
     if hasattr(item, "to_dict"):
@@ -307,7 +368,6 @@ def put_item(cls_or_name, item):
     item = _stamp_tenant(cls_or_name, item)
     item = convert_floats_to_decimal(item)
     item = remove_none(item)  # Ensure no None values are present
-    logger.debug("DEBUG DynamoDB item:", item)  # Add this line
     table.put_item(Item=item)
 
 
@@ -371,33 +431,13 @@ def transact_put(puts):
 
 def delete_item(cls_or_name, key):
     """
-    Delete an item by its primary key.
-
-    Barrier 2 on delete: for a tenant table the delete is conditional on the
-    record belonging to the current tenant (or not existing, so deleting a
-    missing key stays a no-op). A record owned by another tenant is not
-    deleted and raises TenantMismatchError. A tenant flagged
-    allow_untagged_records may also delete records with no tenant_id.
+    Delete an item by its primary key (the model's own ID). For a tenant
+    table the current tenant's id is part of the key, so only the current
+    tenant's record can ever be deleted; another tenant's record with the
+    same ID is a different item and is untouched. Deleting a missing key is
+    a no-op.
     """
-    table = get_table(cls_or_name)
-    if not _is_tenant_scoped(cls_or_name):
-        table.delete_item(Key=key)
-        return
-    tenant = get_current_tenant()
-    pk = cls_or_name.key_schema[0]["AttributeName"]
-    condition = Attr(pk).not_exists() | Attr(TENANT_FIELD).eq(tenant.tenant_id)
-    if getattr(tenant, "allow_untagged_records", False):
-        condition = condition | Attr(TENANT_FIELD).not_exists()
-    try:
-        table.delete_item(Key=key, ConditionExpression=condition)
-    except ClientError as e:
-        if e.response["Error"]["Code"] != "ConditionalCheckFailedException":
-            raise
-        logger.critical(
-            "[tenant_mismatch_delete] table=%s request_tenant=%s key=%s",
-            resolve_table_name(cls_or_name), tenant.tenant_id, key,
-        )
-        raise TenantMismatchError("Refusing to delete another tenant's record")
+    get_table(cls_or_name).delete_item(Key=table_key(cls_or_name, key))
     
  # Ensure the table exists, creating it if necessary. 
  # each index should be a dict with 'IndexName', 'KeySchema', 'Projection', and 'ProvisionedThroughput'.

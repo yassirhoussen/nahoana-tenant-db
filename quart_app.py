@@ -215,13 +215,14 @@ async def internal_server_error(e):
 @app.route("/api/platform/setup-db", methods=["POST"])
 async def setup_platform_db():
     """
-    Idempotent bootstrap of the platform tables (Tenants, TenantApiKeys).
-    Platform key only. Not affected by SETUP_COMPLETED: it only ever creates
-    missing tables.
+    Idempotent bootstrap of every table of this environment: the platform
+    tables and the shared tenant tables (all tenants' records live in the
+    same tables, keyed by tenant_id). Platform key only; it only ever creates
+    missing tables. Adding a tenant needs no table.
     """
-    from src.utils.db_setup import setup_platform_tables
+    from src.utils.db_setup import setup_all_tables
 
-    outcome = setup_platform_tables()
+    outcome = setup_all_tables()
     failed = bool(outcome["errors"])
     return (
         jsonify(
@@ -234,43 +235,6 @@ async def setup_platform_db():
         500 if failed else 200,
     )
 
-
-@app.route("/api/setup-db", methods=["POST"])
-async def setup_db():
-    """
-    Idempotent DynamoDB table bootstrap for the CALLING TENANT's tables
-    (resolved from its API key). No payload required.
-    Blocked when SETUP_COMPLETED env var is truthy.
-    """
-    if g.get("api_scope") != ApiKeyScope.ADMIN:
-        return jsonify({"error": "Forbidden"}), 403
-    if config.get("SETUP_COMPLETED", False):
-        return (
-            jsonify(
-                {
-                    "status": "error",
-                    "message": "SETUP_COMPLETED is set — setup is locked.",
-                }
-            ),
-            400,
-        )
-
-    from src.utils.db_setup import setup_all_tables
-
-    outcome = setup_all_tables()
-
-    status = "error" if outcome["errors"] else "success"
-    http_status = 500 if outcome["errors"] else 200
-    return (
-        jsonify(
-            {
-                "status": status,
-                "tables": outcome["results"],
-                "errors": outcome["errors"],
-            }
-        ),
-        http_status,
-    )
 
 
 # prod

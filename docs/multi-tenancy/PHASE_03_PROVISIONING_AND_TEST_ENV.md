@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Not started** |
+| Status | **In progress**: preliminary change (shared tables) built 2026-12-07; provisioning and deploy not started |
 | Scope | [Roadmap, Phase 3](../MULTI_TENANCY_ROADMAP.md#phase-3-provisioning-and-test-environment) |
 | Previous / next | [Phase 2](PHASE_02_SETTINGS_AND_BRANDING.md) / [Phase 4](PHASE_04_STAFF_AUTH_SHARED_CONSOLE.md) |
 
@@ -15,18 +15,19 @@
 | 3.Q1 → 3.3 | 2026-12-07 | Table naming: environment prefix per Lambda, and the tenant prefix convention? | **Every table of these two Lambdas starts with `nh_test_` (test) or `nh_` (prod)**, i.e. `TABLE_PREFIX=nh_test_` / `nh_`. Tenant prefix `<slug>_` follows: `nh_acme_Orders` (prod), `nh_test_acme_Orders` (test); platform tables `nh_Tenants` / `nh_test_Tenants`. **The tenant-prefix part is superseded by 3.8 (shared tables); the environment prefixes stand.** |
 | 3.4 | 2026-12-07 | (Was 3.Q2) IAM: a pattern per Lambda, or one policy per tenant? | **A pattern per Lambda.** Prod role: `table/nh_*` and `table/nh_*/index/*`, with an explicit deny on `nh_test_*`. Test role: `table/nh_test_*` and its indexes only. No IAM change when a tenant is added. Gateway secrets (2.15), when a role needs them: `ssm:GetParameter` on `parameter/nh/<env>/tenants/*` plus `kms:Decrypt`, prod never on `/nh/test/*`. |
 | 3.5 | 2026-12-07 | (Was 3.Q3) Function settings? | **Both functions: Python 3.15, 15 min timeout (900 s), 512 MB memory, 512 MB ephemeral storage, reserved concurrency 2.** The build must produce dependencies for Python 3.15 on Lambda's Linux, not the build machine's (3.D3). |
-| 3.6 | 2026-12-07 | (Was 3.Q4) Which two test tenants? | **`alpha` and `beta`**: names "Alpha Test Bakery" / "Beta Test Shop", prefixes `alpha_` / `beta_` → tables `nh_test_alpha_Orders`, `nh_test_beta_Orders`. |
+| 3.6 | 2026-12-07 | (Was 3.Q4) Which two test tenants? | **`alpha` and `beta`**: names "Alpha Test Bakery" / "Beta Test Shop". (The prefixes `alpha_` / `beta_` and tables `nh_test_alpha_Orders` are superseded by 3.8: both tenants' records live in `nh_test_Orders` etc., under `tenant_id` `alpha` / `beta`.) |
 | 3.7 | 2026-12-07 | (Was 3.Q5) Where do issued plaintext keys go? | **A text file.** The owner configures each consumer with its keys. `provision_tenant.py` writes the keys it issues to a git-ignored local text file (one per environment and tenant, owner-only permissions) instead of only printing them; that file is the handover. Only hashes are stored in DynamoDB. |
-| 3.8 | 2026-12-07 | (Owner clarification) Does each tenant get its own tables? | **No. That was never the intent.** All tenants share one set of tables per environment (`nh_test_Orders`, `nh_test_Categories`, …; `nh_Orders` … on prod), and each record belongs to its tenant through `tenant_id`. IDs stay plain (`orders_<random>`, `invoices_<random>`), never tenant-tagged. Supersedes the tenant-prefix half of 3.3 (`nh_acme_Orders`); the environment prefixes `nh_` / `nh_test_` stay. Design: [Preliminary change](#preliminary-change-shared-tables-proposed). |
+| 3.8 | 2026-12-07 | (Owner clarification) Does each tenant get its own tables? | **No. That was never the intent.** All tenants share one set of tables per environment (`nh_test_Orders`, `nh_test_Categories`, …; `nh_Orders` … on prod), and each record belongs to its tenant through `tenant_id`. IDs stay plain (`orders_<random>`, `invoices_<random>`), never tenant-tagged. Supersedes the tenant-prefix half of 3.3 (`nh_acme_Orders`); the environment prefixes `nh_` / `nh_test_` stay. Design: [Preliminary change](#preliminary-change-shared-tables-built-3d5). |
 
 ## Open questions
 
 None.
 
-## Preliminary change: shared tables (proposed)
+## Preliminary change: shared tables (built, 3.D5)
 
-Status: **proposed 2026-12-07, to be built before the rest of Phase 3**
-(provisioning, deploy). Owner direction from 3.8, points 1–5 below; the
+Status: **built 2026-12-07** (uncommitted until the owner asks); the rest of
+Phase 3 (provisioning, deploy) follows. Deviations from the design below are
+listed in 3.D5. Owner direction from 3.8, points 1–5 below; the
 assessment and design notes are mine, for the owner to confirm.
 
 **Why it must come first:** the code today gives each tenant its own 13 tables
@@ -101,8 +102,8 @@ to its table; one tenant's partition is capped at ~1,000 writes/s and
 needs metering (Phase 8). Whole-tenant reads (analytics) stay inside the
 tenant's partition after P3, never the whole table.
 
-**What goes away:** `Tenant.table_prefix` and its validation (3.D2, the
-reserved `test_`), per-tenant `setup-db` (tables are created once per
+**What goes away** (done): `Tenant.table_prefix` and its validation (3.D2, the
+reserved `test_`), `Tenant.allow_untagged_records`, per-tenant `setup-db` (tables are created once per
 environment, a platform operation), and per-tenant table creation in
 `provision_tenant.py` (it only writes the tenant, its keys and its settings).
 
@@ -130,9 +131,10 @@ numbers, payloads (`API_CONTRACT.md` changes only for the longer IDs).
 | # | Decision | Why |
 |---|---|---|
 | 3.D1 | Enforced 3.3 in code (2026-12-07): in production, the Lambda refuses to start unless `TABLE_PREFIX` is `nh_` or `nh_test_` (`_check_table_prefix()` in `src/config/config.py`, checked at import). | The AWS account is shared with Sweet Vanilla, whose tables are unprefixed. With this rule no misconfiguration can reach them. A bad deployment fails on cold start instead of serving traffic. |
-| 3.D2 | Tenant prefixes are validated (`validate_table_prefix()` in `src/models/tenant.py`, applied by `TenantDAO.create/save`): lowercase letters, digits and `_`, starting with a letter, ending in `_`, 2–21 chars, never empty; `test_` reserved. `get_table_name()` also refuses an empty tenant prefix. | `test_` on the prod Lambda would produce `nh_test_…`, the test Lambda's namespace. An empty prefix would let a tenant's tables collide with the platform tables' naming. |
+| 3.D2 | **Superseded by 3.D5** (no tenant prefixes any more; `tenant_id` is validated instead). Was: tenant prefixes are validated (`validate_table_prefix()` in `src/models/tenant.py`, applied by `TenantDAO.create/save`): lowercase letters, digits and `_`, starting with a letter, ending in `_`, 2–21 chars, never empty; `test_` reserved. `get_table_name()` also refuses an empty tenant prefix. | `test_` on the prod Lambda would produce `nh_test_…`, the test Lambda's namespace. An empty prefix would let a tenant's tables collide with the platform tables' naming. |
 | 3.D3 | (Planned, from 3.5) `build_lambda.sh` installs dependencies with the host's `pip3`, which on macOS fetches macOS wheels for the local Python. It must instead target Lambda: `--python-version 3.15 --platform manylinux2014_<arch> --only-binary=:all:`, with the architecture matching the functions'. `aiohttp` ships compiled extensions, so this matters. | A package built for the wrong Python or OS fails at cold start, or silently falls back to slower pure-Python code. |
 | 3.D4 | Done 2026-12-07 (owner request, ahead of the rest of the preliminary change): `PaymentClaimDAO` and `PayLinkConsumptionDAO` no longer bypass `BaseDAO`. `BaseDAO.get(key, consistent=False)` and `get_item_by_key(..., consistent=False)` take an optional strongly consistent read (`ConsistentRead=True`), which never reads or writes the cache. `BaseDAO.get` treats a dict holding every attribute of the table's key (one, or HASH + RANGE) as a direct key read. `PaymentClaimDAO.get_for_transaction` = `get(..., consistent=True)`; `PayLinkConsumptionDAO.get_by_composite_key` removed, callers use `PayLinkConsumptionDAO.get({"invoice_id": …, "exp": …})`. | One read path for every table, so the tenant check, the coming tenant key (P2) and the cache rules apply everywhere. Test: `check_consistent_and_composite_get` (`tests/test_typed_models_and_dao.py`). |
+| 3.D5 | Done 2026-12-07: the preliminary change (P1–P5). **Schema derived once:** models keep their declared `key_schema` / indexes; `BaseModel.table_key_schema()`, `table_indexes()` and `table_attribute_definitions()` build the physical schema for every `tenant_scoped` model (table key `tenant_id` HASH + declared ID RANGE; each index `tenant_id` HASH + its declared HASH attribute RANGE; a declared index RANGE such as `OrderIdIndex`'s `status` becomes a filter). Platform models keep their declared keys. **Shared layer:** `table_key()` in `dynamodb_service.py` adds the tenant to every get, batch get, put condition and delete; `scan_table` / `scan_by_attribute` / `scan_table_paginated` query the tenant's partition; index queries add `tenant_id`; a pagination cursor from another tenant is refused. `check_tenant_items` refuses any untagged record. **IDs:** `generate_object_id()` 12 hex characters. **Cache:** one LRU dictionary per owner (tenant or `platform`), per-owner and global caps, `clear(owner)`. **Setup:** `setup_all_tables()` creates platform and shared tables once per environment, via `POST /api/platform/setup-db` only. Deviations from the design text: (1) `PayLinkConsumption` declares an explicit `consumption_key` = `<invoice_id>#<exp>` (`PayLinkConsumption.key_for()`) instead of a generic composite-key rule: it was the only two-attribute key, and every table now has exactly one declared key attribute (enforced). (2) `validate_tenant_id()` (`src/utils/tenant_ids.py`, `TenantIdError`): lowercase, 1–31 chars, starts with a letter; `platform` reserved because it's the cache's platform owner. (3) The tenant `POST /api/setup-db` route and `SETUP_COMPLETED` are removed (tables are a platform concern). (4) Unpaginated reads (`scan_table`, `query_by_gsi`) now follow every page instead of returning the first 1 MB. (5) `ClientCreditDAO.get_by_client_id` sorts by `created_at` in code (the index no longer has a date sort key). (6) The date-ordered list indexes from P3 (`tenant_id` + `created_at`) are deferred: lists already read only the tenant's partition; ordering by date is added per endpoint when needed. (7) `generate_uuid()` keeps its 6-character default: it also generates discount codes, which customers type. | One place to change the key layout, inherited by all models; handlers and DAOs keep passing `{"order_id": …}`. Tests: `check_physical_schema`, `check_record_barrier`, `check_same_business_values`, `check_cache_behaviour`, `check_consistent_and_composite_get`. |
 
 ## Onboarding checklist items (from other phases)
 
@@ -144,4 +146,8 @@ Not started.
 
 ## Verification
 
-Not started. Exit criteria: see the roadmap.
+| Date | Check | Result |
+|---|---|---|
+| 2026-12-07 | Preliminary change (3.D5), offline against moto: `test_tenant_settings`, `test_tenant_isolation`, `test_payment_integrity`, `test_preorder_client_identity`, `test_typed_models_and_dao`, `test_email_escaping` | All pass |
+
+Exit criteria for the phase: see the roadmap.

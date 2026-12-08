@@ -97,10 +97,10 @@ def _load_ecom_allowed_routes():
 config = {
     "DYNAMODB_HOST": os.environ.get("host", "http://localhost:8000"),
     "ENVIRONMENT": os.getenv("ENVIRONMENT", "development"),
-    # Environment prefix, prepended to every table name before the tenant's
-    # own prefix: TABLE_PREFIX + tenant.table_prefix + base name, e.g.
-    # "nh_test_" + "acme_" + "Orders". Platform tables (Tenants,
-    # TenantApiKeys) get only this prefix. See BaseModel.get_table_name().
+    # Environment prefix, prepended to every table name: TABLE_PREFIX + base
+    # name, e.g. "nh_test_" + "Orders". All tenants share these tables; each
+    # record is keyed by tenant_id (Phase 3 record 3.8). See
+    # BaseModel.get_table_name() / table_key_schema().
     # Owner rule (2026-12-07): "nh_" for the prod Lambda, "nh_test_" for the
     # test Lambda. Enforced in production by _check_table_prefix() below.
     "TABLE_PREFIX": os.getenv("TABLE_PREFIX", ""),
@@ -154,7 +154,6 @@ config = {
         "MAX_ENTRIES": int(os.getenv("CACHE_MAX_ENTRIES", 5000)),
         "MAX_ENTRIES_PER_OWNER": int(os.getenv("CACHE_MAX_ENTRIES_PER_OWNER", 1000)),
     },
-    "SETUP_COMPLETED": _env_bool("SETUP_COMPLETED", default=False),
     "ECOM_ALLOWED_ROUTES": _load_ecom_allowed_routes(),
 }
 

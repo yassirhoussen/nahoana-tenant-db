@@ -32,7 +32,7 @@ from src.dao.payment_claim_dao import PaymentClaimDAO
 from src.models.constants import PaymentSource, PaymentStage, PaymentStatus
 from src.models.payment import Payment
 from src.models.payment_claim import PaymentClaim
-from src.services.dynamodb_service import check_tenant_items, get_table
+from src.services.dynamodb_service import scan_table
 from src.utils.tenant_cli import script_tenant_scope
 
 SOURCES = (PaymentSource.HELCIM, PaymentSource.SQUARE)
@@ -43,15 +43,9 @@ STATUSES = (PaymentStatus.COMPLETED, PaymentStatus.REFUNDED, PaymentStatus.CANCE
 
 
 def all_payments():
-    """Every page of the table, as raw dicts."""
-    table = get_table(Payment)
-    kwargs = {}
-    while True:
-        response = table.scan(**kwargs)
-        yield from check_tenant_items(Payment, response.get("Items", []))
-        if "LastEvaluatedKey" not in response:
-            return
-        kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
+    """Every payment of the tenant (all pages, the tenant's records only), as dicts."""
+    for payment in scan_table(Payment):
+        yield payment.to_dict()
 
 
 def describe(p):
@@ -61,6 +55,7 @@ def describe(p):
 
 def main():
     print(f"Payments table: {Payment.get_table_name()} | claims table: {PaymentClaim.get_table_name()}"
+          f" | tenant: {args.tenant}"
           f"{' | DRY RUN' if args.dry_run else ''}")
     if not args.dry_run:
         PaymentClaim.create_table()

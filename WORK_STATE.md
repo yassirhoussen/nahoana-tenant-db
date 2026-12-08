@@ -5,8 +5,10 @@
 **Project state (2026-12-07):** Phases 0 (seed), 1 (tenant foundation) and
 **2 (tenant settings and branding)** are done and pushed to `main`
 (Phases 0–1: `9f6ecf7`, `f5e2e1b`; Phase 2: `181f98e`).
-Phase 1: API key → tenant, tables per tenant, `tenant_id` stamped and
-checked on every record (and visible on the models). Phase 2: business
+Phase 1: API key → tenant, `tenant_id` stamped and checked on every
+record (and visible on the models). **Phase 3 preliminary change built
+(uncommitted):** all tenants share each table, `tenant_id` is in every
+key, 12-character IDs, per-tenant cache dictionaries (Phase 3 record 3.D5). Phase 2: business
 values are per-tenant settings, per-tenant email sender and branding,
 per-tenant token keys, per-tenant storefront routes and cache TTL, typed
 models, DAO tenant guard, escaped email HTML. All six suites pass offline
@@ -20,8 +22,7 @@ from Sweet Vanilla's `sw-db-lambda` @ `e180593`. Design:
 1. Multi-tenancy model: **one shared Lambda, shared tables.** The API key
    identifies the tenant; every record carries `tenant_id`, which becomes
    part of each model's primary key. (Clarified 2026-12-07, Phase 3 record
-   3.8: tables per tenant was never the intent. The code still has tables
-   per tenant until the Phase 3 preliminary change is built.)
+   3.8: tables per tenant was never the intent. Built in 3.D5.)
 2. Scale: 2–10 tenants in 12 months, onboarded by us (provisioning by script,
    no self-serve).
 3. **Do not change `sw-db-lambda`.** Build multi-tenancy in this new repo,
@@ -32,7 +33,8 @@ from Sweet Vanilla's `sw-db-lambda` @ `e180593`. Design:
 5. Repo: `nahoana-tenant-db`, local path `nahoana-tenants/nahoana-tenant-db`,
    next to `nahoana-core-front`.
 6. **Records carry `tenant_id`**, stamped on write and checked on every read,
-   in addition to tables per tenant (two independent barriers).
+   in addition to `tenant_id` being part of every key (two independent
+   barriers).
 7. **One shared admin console** for all tenants. Staff log in to a tenant
    and get a tenant-scoped staff session; roles are enforced by the backend.
 8. The roadmap covers tenant lifecycle, usage metering, observability and
@@ -77,8 +79,11 @@ answers before that work.
 0. Phase 2 follow-ups, when the owner picks them up: the admin console
    request items (feature flags, `TenantSlugs`, `config_version`,
    `GET /api/tenants/current`).
-1. Set everything up first (owner, 2026-12-07). Next: AWS setup and a first
-   deploy to the test function (Phase 3), blocked on 3.Q2–Q5. Phase 2's
+1. Set everything up first (owner, 2026-12-07). Next in Phase 3: owner
+   review and commit of the shared-tables change (3.D5), then the build fix
+   (3.D3), `scripts/provision_tenant.py` (keys to `.tenant-keys/`), IAM
+   policies, a first deploy to the test function (each AWS step confirmed)
+   and the isolation run on real DynamoDB. Phase 2's
    deploy prerequisites (shared SES sender, tenant settings) are in its
    record's follow-ups.
 2. Only after setup: copy `API_CONTRACT.md` to `nahoana-core-front`. This is
@@ -305,3 +310,18 @@ answers before that work.
   keyed by tenant), lists as queries on the tenant's partition,
   `PaymentClaims` keyed by tenant, cache as one dictionary per tenant.
   To build before provisioning and deploy.
+
+### 2026-12-07: shared tables built (Phase 3 record 3.D4, 3.D5)
+- 3.D4 (committed `fcef28b`): `BaseDAO.get(key, consistent=False)`;
+  `PaymentClaimDAO` and `PayLinkConsumptionDAO` go through `BaseDAO`.
+- 3.D5 (uncommitted): physical schema derived in `BaseModel` (`tenant_id`
+  HASH + declared ID RANGE; indexes `tenant_id` + declared attribute);
+  `table_key()` adds the tenant to every key; scans become partition
+  queries; 12-character IDs; per-owner cache dictionaries;
+  `PayLinkConsumption.consumption_key`; `validate_tenant_id()` replaces
+  `validate_table_prefix()`; `Tenant.table_prefix` /
+  `allow_untagged_records`, `POST /api/setup-db` and `SETUP_COMPLETED`
+  removed; one `POST /api/platform/setup-db` creates every table.
+- Docs: `CLAUDE.md`, `API_CONTRACT.md` 7.5, roadmap, design-doc banner,
+  Phase 1/3/7/10 records, `TODO.md`.
+- All six suites pass offline (moto).

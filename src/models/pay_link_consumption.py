@@ -8,21 +8,16 @@ class PayLinkConsumption(BaseModel):
     One row per *consumed* pay-link token — written only when a payment
     actually succeeds through the /api/pay-link/... flow, never on mint.
     Purely a single-use marker + audit trail; no field here is ever treated
-    as a credential. Key is the composite (invoice_id, exp) that uniquely
-    identifies one issued token, so a conditional put on this exact key is
-    the atomic single-use gate (see PaymentLogic.create_payment /
+    as a credential. Key: consumption_key = "<invoice_id>#<exp>", which
+    uniquely identifies one issued token (tenant_id is added as partition
+    key, like every tenant table), so a conditional put on this exact key is
+    the atomic single-use gate (see the pay-link payments handler /
     put_item_if_absent).
     """
 
     base_table_name = "PayLinkConsumption"
-    key_schema = [
-        {"AttributeName": "invoice_id", "KeyType": "HASH"},
-        {"AttributeName": "exp", "KeyType": "RANGE"},
-    ]
-    attribute_definitions = [
-        {"AttributeName": "invoice_id", "AttributeType": "S"},
-        {"AttributeName": "exp", "AttributeType": "N"},
-    ]
+    key_schema = [{"AttributeName": "consumption_key", "KeyType": "HASH"}]
+    attribute_definitions = [{"AttributeName": "consumption_key", "AttributeType": "S"}]
     global_secondary_indexes = None
     provisioned_throughput = None
 
@@ -32,13 +27,20 @@ class PayLinkConsumption(BaseModel):
         self.tenant_id = self.current_tenant_id()
         self.invoice_id = invoice_id
         self.exp = int(exp)
+        self.consumption_key = self.key_for(invoice_id, exp)
         self.consumed_at = consumed_at or datetime.now()
         self.payment_id = payment_id
+
+    @staticmethod
+    def key_for(invoice_id, exp):
+        """The table key of the consumption record for one token (invoice_id, exp)."""
+        return f"{invoice_id}#{int(exp)}"
 
     def to_dict(self):
         from src.utils import utils
 
         return {
+            "consumption_key": self.consumption_key,
             "invoice_id": self.invoice_id,
             "tenant_id": self.tenant_id,
             "exp": self.exp,

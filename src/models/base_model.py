@@ -12,9 +12,9 @@ class BaseModel:
     # is deliberately no `table_name` attribute any more, so a stale reader
     # fails loudly instead of hitting an unprefixed table.
     base_table_name = None
-    # False for platform tables (Tenants, TenantApiKeys): they get only the
-    # environment prefix, need no tenant context, and records in them carry
-    # no tenant_id stamp.
+    # False for platform tables (Tenants, TenantApiKeys): they keep their
+    # declared key, need no tenant context, and records in them carry no
+    # tenant_id stamp. True: tenant_id is the partition key (table_key_schema()).
     tenant_scoped = True
     key_schema = None
     attribute_definitions = None
@@ -56,51 +56,112 @@ class BaseModel:
             return
         super().__setattr__(name, value)
 
+    # Tenant tables: every tenant's records live in the same table, keyed by
+    # tenant_id first (Phase 3 record 3.8 / P2). Models declare only their own
+    # ID and indexes, as before; the physical key and indexes are derived here.
+    TENANT_KEY = "tenant_id"
+
     @classmethod
     def get_table_name(cls):
         """
-        Physical DynamoDB table name for the current request:
-        TABLE_PREFIX (environment: "nh_" prod, "nh_test_" test) +
-        tenant.table_prefix (e.g. "acme_") + base_table_name, e.g.
-        "nh_acme_Orders". Platform tables skip the tenant
-        part. Raises TenantContextError for a tenant table with no tenant
-        in context (see src/utils/tenant_context.py).
+        Physical DynamoDB table name: TABLE_PREFIX (environment: "nh_" prod,
+        "nh_test_" test) + base_table_name, e.g. "nh_Orders". The same table
+        for every tenant; records are separated by tenant_id, the partition
+        key of every tenant table (see table_key_schema()).
         """
         if not cls.base_table_name:
             raise TypeError(f"{cls.__name__} has no base_table_name")
-        env_prefix = config.get("TABLE_PREFIX", "") or ""
-        if not cls.tenant_scoped:
-            return f"{env_prefix}{cls.base_table_name}"
-        from src.utils.tenant_context import get_current_tenant
-        tenant = get_current_tenant()
-        if not tenant.table_prefix:
-            raise ValueError(f"Tenant {tenant.tenant_id!r} has no table_prefix")
-        return f"{env_prefix}{tenant.table_prefix}{cls.base_table_name}"
+        return f"{config.get('TABLE_PREFIX', '') or ''}{cls.base_table_name}"
 
     @classmethod
     def get_key_schema(cls):
+        """The model's declared key (its own ID), without tenant_id."""
         return cls.key_schema
-    
+
+    @classmethod
+    def id_attribute(cls):
+        """The model's own ID attribute (e.g. "order_id")."""
+        return cls.key_schema[0]["AttributeName"]
+
+    @classmethod
+    def _declared_type(cls, attribute):
+        for definition in cls.attribute_definitions or []:
+            if definition["AttributeName"] == attribute:
+                return definition["AttributeType"]
+        return "S"
+
+    @classmethod
+    def _require_single_attribute_key(cls):
+        if len(cls.key_schema) != 1:
+            raise TypeError(
+                f"{cls.__name__}: a tenant table declares a one-attribute key "
+                f"(tenant_id is added as partition key); got {cls.key_schema}"
+            )
+
+    @classmethod
+    def table_key_schema(cls):
+        """
+        Physical primary key. Tenant table: partition key tenant_id, sort key
+        the declared ID. Platform table: the declared key, unchanged.
+        """
+        if not cls.tenant_scoped:
+            return cls.key_schema
+        cls._require_single_attribute_key()
+        return [
+            {"AttributeName": cls.TENANT_KEY, "KeyType": "HASH"},
+            {"AttributeName": cls.id_attribute(), "KeyType": "RANGE"},
+        ]
+
+    @classmethod
+    def index_partition_attribute(cls, index_name):
+        """The attribute an index was declared on (its declared HASH key)."""
+        for index in cls.global_secondary_indexes or []:
+            if index["IndexName"] == index_name:
+                return next(k["AttributeName"] for k in index["KeySchema"] if k["KeyType"] == "HASH")
+        raise KeyError(f"{cls.__name__} has no index {index_name!r}")
+
+    @classmethod
+    def table_indexes(cls):
+        """
+        Physical indexes. Tenant table: each declared index becomes tenant_id
+        (partition) + its declared HASH attribute (sort), so a lookup by code,
+        SKU, email, number, ... only ever finds the current tenant's records.
+        A declared RANGE attribute (e.g. status) is not part of the physical
+        index; callers that query on it get it as a filter.
+        """
+        indexes = [dict(i) for i in (cls.global_secondary_indexes or [])]
+        if not cls.tenant_scoped:
+            return indexes
+        for index in indexes:
+            index["KeySchema"] = [
+                {"AttributeName": cls.TENANT_KEY, "KeyType": "HASH"},
+                {"AttributeName": cls.index_partition_attribute(index["IndexName"]), "KeyType": "RANGE"},
+            ]
+        return indexes
+
+    @classmethod
+    def table_attribute_definitions(cls):
+        """Definitions for exactly the attributes used by the physical key and indexes."""
+        names = [k["AttributeName"] for k in cls.table_key_schema()]
+        for index in cls.table_indexes():
+            names += [k["AttributeName"] for k in index["KeySchema"]]
+        unique = list(dict.fromkeys(names))
+        return [{"AttributeName": n, "AttributeType": cls._declared_type(n)} for n in unique]
+
     @classmethod
     def create_table(cls):
-        # Check if class has 'global_secondary_indexes' attribute and it's not None
-        global_secondary_indexes = []
-        if hasattr(cls, 'global_secondary_indexes') and cls.global_secondary_indexes:
-            global_secondary_indexes = cls.global_secondary_indexes
         ensure_table(
             cls,
-            cls.key_schema,
-            cls.attribute_definitions,
-            global_secondary_indexes,
-            cls.provisioned_throughput
+            cls.table_key_schema(),
+            cls.table_attribute_definitions(),
+            cls.table_indexes(),
+            cls.provisioned_throughput,
         )
-    
+
     @classmethod
     def update_table(cls):
-        if not cls.global_secondary_indexes: 
-            cls.global_secondary_indexes = []
-        update_table_definition(cls, cls.attribute_definitions, cls.global_secondary_indexes, cls.provisioned_throughput) 
-    
+        update_table_definition(cls, cls.table_attribute_definitions(), cls.table_indexes(), cls.provisioned_throughput)
+
     @classmethod
     def drop_table(cls):
         delete_table(cls)
@@ -143,14 +204,15 @@ class BaseModel:
     
     
     @classmethod
-    def generate_object_id(cls, just_uuid=False, length=6):
+    def generate_object_id(cls, just_uuid=False, length=12):
         """
         Generate a unique object ID for the model.
         This can be overridden by subclasses to provide custom ID generation.
         """
         
         # Built from base_table_name, never the resolved name, so an ID never
-        # reveals which tenant (or environment) created it.
+        # reveals which tenant (or environment) created it. 12 random hex
+        # characters (48 bits) by default (Phase 3 record, P1).
         return f"{str(cls.base_table_name).lower()}_{generate_uuid(length)}" if not just_uuid else f"{str(generate_uuid(length))}"
     
     @classmethod

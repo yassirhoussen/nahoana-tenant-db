@@ -25,6 +25,6 @@ def script_tenant_scope(tenant_id):
     tenant = TenantDAO.get(tenant_id)
     if tenant is None:
         sys.exit(f"Unknown tenant: {tenant_id!r}")
-    print(f"Tenant: {tenant.tenant_id} ({tenant.name}), table prefix {tenant.table_prefix!r}")
+    print(f"Tenant: {tenant.tenant_id} ({tenant.name})")
     with tenant_scope(tenant):
         yield tenant

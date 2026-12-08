@@ -23,13 +23,13 @@
 |---|---|---|
 | 1.D1 | The `tenant_id` stamp and check live in `src/services/dynamodb_service.py`, not in each model's `to_dict()`. | It's the one layer every read and write passes through. Most models hand-write `to_dict()`, so a model-level stamp would be easy to miss. |
 | 1.D2 | *Superseded by 1.D12.* `tenant_id` is **stripped** on read. | Models and API responses never carry it, so the payload shapes stay compatible with `sw-db-lambda`, and a `tenant_id` sent in a request body can't reach storage. |
-| 1.D3 | Untagged records are governed by a new tenant flag, `allow_untagged_records`, not by `legacy_token_secret` as the roadmap first said. | Trusting untagged data and signing links with the old secret are separate concerns for Sweet Vanilla's migration and should be switched independently. |
+| 1.D3 | **Superseded by Phase 3 3.D5** (`allow_untagged_records` removed; untagged records are always refused). Was: untagged records are governed by a new tenant flag, `allow_untagged_records`, not by `legacy_token_secret` as the roadmap first said. | Trusting untagged data and signing links with the old secret are separate concerns for Sweet Vanilla's migration and should be switched independently. |
 | 1.D4 | `BaseModel.table_name` was **removed**, not kept as an alias. | Any reader still using it fails loudly instead of addressing an unprefixed table, which in this AWS account would be Sweet Vanilla's. |
 | 1.D5 | A record from another tenant makes the request fail with `500`, not `404`. | It means barrier 1 failed, so it's an alarm condition, not a normal "not found". It is logged as critical. |
 | 1.D6 | `BaseDAO` re-raises `TenantContextError` / `TenantMismatchError` unwrapped. | It previously wrapped every error in a plain `Exception`, which hid tenant-barrier failures. Found by the isolation tests. |
 | 1.D7 | Generated IDs use `base_table_name` (`clients_ab12cd`). | An ID never reveals its tenant or environment. Before this, `TABLE_PREFIX=test_` produced IDs like `test_clients_…`. |
 | 1.D8 | The isolation tests run on **moto** (in-process DynamoDB), added in `requirements-dev.txt`. | Docker isn't installed on the development machine. moto keeps the tests offline with no AWS needed. It's never shipped in the Lambda package. |
-| 1.D9 | Platform tables are created by a separate `POST /api/platform/setup-db` (platform key). `POST /api/setup-db` is tenant-admin only and creates that tenant's tables. | Platform operations need a platform credential, never a tenant one. |
+| 1.D9 | Platform tables are created by a separate `POST /api/platform/setup-db` (platform key). `POST /api/setup-db` is tenant-admin only and creates that tenant's tables. **Second half superseded by Phase 3 3.D5:** the tenant route is removed and `/api/platform/setup-db` creates all tables (platform and shared) once per environment. | Platform operations need a platform credential, never a tenant one. |
 | 1.D10 | Scripts take a required `--tenant` (`src/utils/tenant_cli.py`). | There's no default tenant; a script must name the tables it touches. |
 | 1.D11 | One commit covering Phases 0 and 1 (`9f6ecf7`, pushed 2026-12-07). | Phase 0 was never committed on its own. The pristine seed can be reproduced from `sw-db-lambda`'s commit `e180593`. |
 | 1.D12 | `tenant_id` is a **visible attribute on every tenant table model** (answer 1.6): set in `__init__` from the tenant context via `BaseModel.current_tenant_id()`, returned by `to_dict()` and so in API responses, never read by `from_dict()`, and set-once (`BaseModel.__setattr__` ignores changes). The storage layer still enforces it: it no longer strips the field on read, and a write whose item names another tenant raises `TenantMismatchError`. | Explicit beats implicit. A reader of `category.py` sees which tenant owns the record. Set-once matters because ~20 handler sites copy request-body keys onto models with `setattr()`; without it a body `{"tenant_id": "b"}` would re-home the record (the write check would then fail it with a 500). Additive to the API (contract v7.1), so `sw-db-lambda` consumers aren't broken. Embedded sub-objects (`Address`, `ItemOption`, `OrderItem`, …) are not records and don't carry it. |
@@ -53,7 +53,8 @@
   - the context is cleared at the start and teardown of every request
   - the platform key (`X_API_KEY_PLATFORM`) reaches only `/api/platform/*`
   - `X_API_KEY_ADMIN` / `X_API_KEY_ECOM` removed
-- **Barrier 1:** `BaseModel.get_table_name()` builds
+- **Barrier 1** (as built in Phase 1; replaced by shared tables with `tenant_id`
+  in every key in Phase 3, 3.D5): `BaseModel.get_table_name()` builds
   `TABLE_PREFIX + tenant.table_prefix + base_table_name` per request. All
   ~25 readers were moved over. Both caches (the DAO TTL cache and the boto3
   Table cache) are keyed by the resolved name.

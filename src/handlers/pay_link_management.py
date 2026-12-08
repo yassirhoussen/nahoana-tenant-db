@@ -188,7 +188,7 @@ async def create_pay_link_payment(invoice_id):
     # reservation fails.
     reserved = PayLinkConsumptionDAO.create_if_absent(
         PayLinkConsumption(invoice_id=invoice_id, exp=exp),
-        condition_expr="attribute_not_exists(invoice_id)",
+        condition_expr="attribute_not_exists(consumption_key)",
     )
     if not reserved:
         return await error_response("Forbidden", 403)
@@ -219,10 +219,10 @@ async def create_pay_link_payment(invoice_id):
     except PaymentRejectedError as pe:
         # Charge never landed — release the reservation so a legitimate
         # retry with the same still-live token is possible.
-        PayLinkConsumptionDAO.hard_delete({"invoice_id": invoice_id, "exp": exp})
+        PayLinkConsumptionDAO.hard_delete({"consumption_key": PayLinkConsumption.key_for(invoice_id, exp)})
         return await error_response(str(pe), pe.status_code, **pe.extra)
     except Exception as e:
-        PayLinkConsumptionDAO.hard_delete({"invoice_id": invoice_id, "exp": exp})
+        PayLinkConsumptionDAO.hard_delete({"consumption_key": PayLinkConsumption.key_for(invoice_id, exp)})
         logger.error("Error in create_pay_link_payment: %s", e)
         return await error_response(str(e), 500)
 

@@ -57,8 +57,8 @@ def _ensure_tables(tables) -> dict:
 def setup_platform_tables() -> dict:
     """
     Idempotent bootstrap for the platform tables (Tenants, TenantApiKeys).
-    They carry only the environment TABLE_PREFIX and need no tenant context.
-    Must exist before any tenant can authenticate.
+    They need no tenant context and must exist before any tenant can
+    authenticate.
     """
     from src.models.tenant import Tenant
     from src.models.tenant_api_key import TenantApiKey
@@ -66,14 +66,9 @@ def setup_platform_tables() -> dict:
     return _ensure_tables([Tenant, TenantApiKey])
 
 
-def setup_all_tables() -> dict:
-    """
-    Idempotent bootstrap for all domain tables of the CURRENT TENANT
-    (resolved from the tenant context, so it needs one).
-    Each table is processed independently — a failure on one does not
-    abort the rest.
-    Returns {"results": [...], "errors": [...]}
-    """
+def tenant_tables() -> list:
+    """The shared tenant tables: one per model per environment, every
+    tenant's records keyed by tenant_id (Phase 3 record 3.8)."""
     from src.models.category import Category
     from src.models.item import Item
     from src.models.discount import Discount
@@ -88,7 +83,7 @@ def setup_all_tables() -> dict:
     from src.models.pay_link_consumption import PayLinkConsumption
     from src.models.payment_claim import PaymentClaim
 
-    tables = [
+    return [
         Category,
         Item,
         Discount,
@@ -104,4 +99,18 @@ def setup_all_tables() -> dict:
         PaymentClaim,
     ]
 
-    return _ensure_tables(tables)
+
+def setup_all_tables() -> dict:
+    """
+    Idempotent bootstrap of every table of this environment: the platform
+    tables and the shared tenant tables. Run once per environment (a platform
+    operation); adding a tenant creates no tables. Needs no tenant context.
+    Each table is processed independently — a failure on one does not abort
+    the rest. Returns {"results": [...], "errors": [...]}.
+    """
+    platform = setup_platform_tables()
+    shared = _ensure_tables(tenant_tables())
+    return {
+        "results": platform["results"] + shared["results"],
+        "errors": platform["errors"] + shared["errors"],
+    }

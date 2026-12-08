@@ -9,7 +9,7 @@ from src.exceptions.tenant_exceptions import (
     TenantContextError,
     TenantMismatchError,
     TenantNotSetError,
-    TenantPrefixError,
+    TenantIdError,
     TenantSettingsError,
 )
 
@@ -19,6 +19,6 @@ __all__ = [
     "TenantContextError",
     "TenantMismatchError",
     "TenantNotSetError",
-    "TenantPrefixError",
+    "TenantIdError",
     "TenantSettingsError",
 ]

@@ -12,6 +12,7 @@ from src.services.dynamodb_service import (
     get_table,
     query_by_gsi_2,
     check_tenant_items,
+    table_key,
 )
 import src.services.cache as _cache
 from src.exceptions import TenantContextError, TenantMismatchError, TenantNotSetError
@@ -95,8 +96,8 @@ class BaseDAO:
 
     @classmethod
     def _cache_ns(cls) -> str:
-        # The physical table name, resolved per request, so each tenant has
-        # its own cache namespace.
+        # The table; the tenant separation comes from the cache owner (one
+        # dictionary per tenant, src/services/cache.py).
         return cls.model_cls.get_table_name()
 
     @classmethod
@@ -116,16 +117,17 @@ class BaseDAO:
     @classmethod
     def _cache_get(cls, ns, pk_val, tenant_id):
         """
-        A cached model, checked again against the current tenant (barrier 2
-        on a cache hit, on top of the tenant-specific key). A mismatch drops
-        the entry and raises TenantMismatchError.
+        A cached model from the current tenant's own cache, checked again
+        against the current tenant (barrier 2 on a cache hit). A mismatch
+        drops the entry and raises TenantMismatchError.
         """
-        cached = _cache.get(ns, pk_val)
+        owner_key = cls._cache_owner(tenant_id)
+        cached = _cache.get(owner_key, ns, pk_val)
         if cached is None or tenant_id is None:
             return cached
         owner = getattr(cached, "tenant_id", None)
         if owner != tenant_id:
-            _cache.invalidate(ns, pk_val)
+            _cache.invalidate(owner_key, ns, pk_val)
             logger.critical(
                 "[tenant_mismatch_cache] dao=%s namespace=%s request_tenant=%s cached_tenant=%s",
                 cls.__name__, ns, tenant_id, owner,
@@ -183,7 +185,7 @@ class BaseDAO:
         if cls.cacheable:
             pk_val = cls._extract_pk(key)
             if pk_val and result is not None:
-                _cache.set(cls._cache_ns(), pk_val, result, owner=cls._cache_owner(tenant_id), ttl=cls._cache_ttl())
+                _cache.set(cls._cache_owner(tenant_id), cls._cache_ns(), pk_val, result, ttl=cls._cache_ttl())
 
         return result
 
@@ -252,7 +254,7 @@ class BaseDAO:
                     key = {pk_name: value}
                     unique_value = value
                 if unique_value not in seen:
-                    keys.append(key)
+                    keys.append(table_key(cls.model_cls, key))
                     seen.add(unique_value)
 
             # DynamoDB batch_get_item supports max 100 keys per request
@@ -270,7 +272,7 @@ class BaseDAO:
                         if cls.cacheable:
                             pk_val = getattr(item, pk_name, None)
                             if pk_val:
-                                _cache.set(ns, pk_val, item, owner=cls._cache_owner(tenant_id), ttl=ttl)
+                                _cache.set(cls._cache_owner(tenant_id), ns, pk_val, item, ttl=ttl)
                     request_items = response.get("UnprocessedKeys", {})
 
         if not cls.cacheable:
@@ -386,7 +388,7 @@ class BaseDAO:
             return
         pk_val = getattr(obj, cls._pk_name(), None)
         if pk_val:
-            _cache.invalidate(cls._cache_ns(), pk_val)
+            _cache.invalidate(cls._cache_owner(cls.require_tenant_id()), cls._cache_ns(), pk_val)
 
     @classmethod
     def _invalidate_cache_key(cls, key) -> None:
@@ -394,7 +396,7 @@ class BaseDAO:
             return
         pk_val = cls._extract_pk(key)
         if pk_val:
-            _cache.invalidate(cls._cache_ns(), pk_val)
+            _cache.invalidate(cls._cache_owner(cls.require_tenant_id()), cls._cache_ns(), pk_val)
 
     @classmethod
     def create(cls, obj):

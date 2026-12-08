@@ -1,6 +1,6 @@
 # Multi-Tenancy Roadmap: every phase to true multi-tenancy
 
-> Status (2026-12-07): **Phases 0, 1 and 2 done** and pushed to `main`; nothing deployed. Phase 2 has open follow-ups (admin console request). Phases 3–10 are not started. **2026-12-07: tables are shared by all tenants, not per tenant** (owner clarification, Phase 3 record 3.8); the per-tenant-table wording below is being revised with the Phase 3 preliminary change.
+> Status (2026-12-07): **Phases 0, 1 and 2 done** and pushed to `main`; nothing deployed. Phase 2 has open follow-ups (admin console request). Phases 3–10 are not started. **2026-12-07: tables are shared by all tenants, not per tenant** (owner clarification, Phase 3 record 3.8). The Phase 3 preliminary change that implements this is built (Phase 3 record 3.D5); the Phase 1 scope below is kept as originally planned, with notes where it was superseded.
 > Core design and rationale: [MULTI_TENANCY_REQUEST.md](MULTI_TENANCY_REQUEST.md).
 > Current state and next action: the "Resume here" block in [../WORK_STATE.md](../WORK_STATE.md).
 > **Per-phase records** (questions, answers, decisions, resolution): [multi-tenancy/](multi-tenancy/README.md).
@@ -27,9 +27,11 @@ the following hold:
 1. **The credential identifies the tenant.** An API key, or a staff session
    issued at login, resolves to one `tenant_id`. Callers never send a
    tenant ID.
-2. **Two independent barriers.** Each tenant has its own tables
-   (`<prefix>Orders`), **and** every record carries a `tenant_id` that is
-   checked on every read. A bug in either barrier alone can't leak data.
+2. **Two independent barriers.** All tenants share each table
+   (`nh_Orders`), but `tenant_id` is part of every record's key, so a read
+   can only address the current tenant's records; **and** every record that
+   comes back is checked against the current tenant. A bug in either barrier
+   alone can't leak data.
 3. **Fail closed.** With no resolved tenant, any database access, setting
    read or email send raises an error. Nothing falls back to a default
    tenant.
@@ -91,8 +93,9 @@ protected by two independent barriers.
   Async tasks copy the context, so fire-and-forget email sends inherit it.
   Verify each background send.
 - **Registry (platform tables)** keep only the environment `TABLE_PREFIX`:
-  - `Tenants`: `tenant_id`, `name`, `status`, `table_prefix`, `settings`,
-    `legacy_token_secret`, `allow_untagged_records`
+  - `Tenants`: `tenant_id`, `name`, `status`, `settings`,
+    `legacy_token_secret` (`table_prefix` and `allow_untagged_records`
+    were removed by the Phase 3 preliminary change)
   - `TenantApiKeys`: `key_hash` (SHA-256), `tenant_id`, `scope`, `status`,
     `label`
   - DAOs cached with the existing TTL cache (`src/services/cache.py`)
@@ -101,7 +104,8 @@ protected by two independent barriers.
   `g.api_scope`, `g.tenant` and the context. Remove the single
   `X_API_KEY_ADMIN` / `X_API_KEY_ECOM`. Add `X_API_KEY_PLATFORM` (env, no
   default) for platform routes.
-- **Barrier 1, tables per tenant:**
+- **Barrier 1, tables per tenant** (superseded: tables are now shared and
+  `tenant_id` is in every key, see Phase 3 record 3.D5):
   - rename each model's `table_name` to `base_table_name`
   - add `BaseModel.get_table_name()`, which builds
     `TABLE_PREFIX + tenant.table_prefix + base_table_name`
@@ -117,8 +121,9 @@ protected by two independent barriers.
     `find_by_attribute`, `get_by_secondary_key`, `list_page`,
     `list_page_by_gsi`) raises `TenantMismatchError` on a record whose
     `tenant_id` differs from the context's, and logs it as critical
-  - a record with no `tenant_id` is rejected too, except on a tenant flagged
-    `allow_untagged_records` (Sweet Vanilla before backfill, Phase 10)
+  - a record with no `tenant_id` is rejected too (the
+    `allow_untagged_records` exception was removed in Phase 3: a record
+    without `tenant_id` can't exist in a table keyed by it)
   - `tenant_id` is never accepted from a request body (`from_dict()`
     ignores it)
 - **Tests:** `tests/test_tenant_isolation.py` runs against local DynamoDB,
@@ -224,21 +229,27 @@ calculations use its own settings.
 (see Open decisions).
 
 **Scope**
-- `scripts/provision_tenant.py` takes `--env-file`, `--tenant-id`, `--name`,
-  `--prefix` and `--settings <json>`. It:
-  - upserts the tenant
-  - creates every tenant table via `setup_all_tables()`, including
-    `PaymentClaims`
-  - generates admin and ecom keys, prints them once and stores their hashes
-  - refuses an invalid or reserved prefix (`validate_table_prefix()`: empty,
-    no trailing `_`, `test_`), a prefix already in use, and
+- **Preliminary change (done, record 3.D5):** all tenants share each table;
+  `tenant_id` is the partition key of every tenant table and of every
+  index, so business-value lookups (discount code, order number,
+  transaction number) are per tenant. IDs have a 12-character random part.
+  Lists query the tenant's partition instead of scanning. The cache is one
+  dictionary per tenant.
+- `scripts/provision_tenant.py` takes `--env-file`, `--tenant-id`, `--name`
+  and `--settings <json>`. It:
+  - refuses an invalid or reserved tenant ID (`validate_tenant_id()`) and
     `legacy_token_secret`
-- `POST /api/setup-db` acts on the calling tenant's tables.
+  - upserts the tenant
+  - generates admin and ecom keys, writes them once to a git-ignored file
+    under `.tenant-keys/` and stores their hashes
+  - creates no tables: the shared tables exist once per environment, created
+    by `POST /api/platform/setup-db`
+- The tenant-key `POST /api/setup-db` route is removed.
 - A test Lambda for this repo, with its own `.env.test`, deployed with
   `build_lambda.sh --stage test --func_name <name>`.
-- IAM: the Lambda role is granted `table/<env><prefix>*` per tenant, plus
-  the registry tables. It is never granted Sweet Vanilla's tables before
-  Phase 10.
+- IAM: the prod role is granted `table/nh_*` (and their indexes) with an
+  explicit deny on `table/nh_test_*`; the test role only `table/nh_test_*`.
+  Neither is ever granted Sweet Vanilla's tables.
 - Two test tenants provisioned. The isolation suite runs against the real
   test Lambda.
 
@@ -350,12 +361,15 @@ one at a time or all together.
     returns `401`)
   - rotate keys (issue new, overlap window, revoke old)
 - **Offboarding:**
-  - export every tenant table to JSON in S3 (`scripts/export_tenant.py`)
+  - export the tenant's partition of every shared table to JSON in S3
+    (`scripts/export_tenant.py`)
   - mark the tenant `offboarding`
-  - after the retention period, delete its tables and keys; the registry row
+  - after the retention period, delete its records (a query per table on
+    its `tenant_id` partition) and keys; the registry row
     is kept as `deleted` for audit
-- **Backups:** point-in-time recovery enabled on every tenant table at
-  provisioning. A documented single-tenant restore procedure.
+- **Backups:** point-in-time recovery enabled on every shared table when
+  it is created. A documented single-tenant restore procedure (restore to a
+  new table, copy back one `tenant_id` partition).
 - **Schema migrations:** `scripts/migrate_all_tenants.py` applies a named
   migration (new GSI, backfill, attribute rename) to every active tenant's
   tables. It is idempotent, records per-tenant results, and can resume after
@@ -423,8 +437,8 @@ with no cross-tenant incident and no `TenantMismatchError`.
 **Goal:** Sweet Vanilla runs on this backend and `sw-db-lambda` is retired.
 
 **Scope** (planned in its own doc when started):
-- **Copy** Sweet Vanilla's data into its own `nh_<prefix>_…` tables,
-  stamping `tenant_id` during the copy. Its existing tables can't be reused:
+- **Copy** Sweet Vanilla's data into the shared `nh_…` tables,
+  stamping `tenant_id` during the copy (it becomes part of every key). Its existing tables can't be reused:
   this backend only addresses `nh_` tables (Phase 10 record, 10.3; confirmed by
   the owner, 10.4). `sw-db-lambda`'s tables stay untouched as the
   rollback.
@@ -452,7 +466,7 @@ with no regressions, and `sw-db-lambda` is decommissioned.
 | One SES sender for everyone | 2 |
 | One token secret for everyone | 2 |
 | Geocoding User-Agent `py-sw-online-order` | 2 |
-| `POST /api/setup-db` and scripts are single-tenant | 3 (setup-db), 7 (scripts) |
+| `POST /api/setup-db` and scripts are single-tenant | 3 (setup-db removed; one platform setup), 7 (scripts) |
 | Staff login has no tenant; roles not enforced by the backend | 4 |
 | Single `NB_TAX_RATE`; hard-coded FR/EN; no tenant time zone or currency | 5 |
 | Logs and metrics have no tenant; no throttling | 6 |
