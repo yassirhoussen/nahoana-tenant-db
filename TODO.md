@@ -14,7 +14,12 @@ history was dropped (it stays in `sw-db-lambda`).
 
 Phases come from `docs/MULTI_TENANCY_ROADMAP.md`, which holds the scope and exit criteria; only status is tracked here.
 
-- `[missing]` Phase 2 follow-ups (admin console request): feature-flag enforcement, `TenantSlugs` + `Tenant.slug`, `Tenant.config_version`, `GET /api/tenants/current`. Details: Phase 2 record, Follow-ups.
+- `[missing]` Phase 2 follow-ups (admin console request): feature-flag enforcement, `TenantSlugs` + `Tenant.slug`, `Tenant.config_version`. Details: Phase 2 record, Follow-ups.
+- `[missing]` **`GET /api/tenants/current`**: returns the current tenant's `tenant` block (the same one login will return) so the shared admin console can load its tenant's settings, branding and feature flags. __BACKLOG__ (owner, 2026-12-07): must be built before the admin console request work is considered done.
+  - Auth: admin key until Phase 4, then console key plus `X-Staff-Session`; the tenant comes from the key or session, never from the request.
+  - Never returns secrets, `table_prefix`, `legacy_token_secret`, `allow_untagged_records`, or API keys or their hashes.
+  - Needs `Tenant.config_version` first. Optional: an `X-Tenant-Config-Version` response header on every console call, so the console notices changes without polling.
+  - Spec: `docs/ADMIN_CONSOLE_TENANT_SETTINGS_REQUEST.md` §4.3 and §4.4. Add to `API_CONTRACT.md` when built.
 - `[missing]` Phase 3: provisioning and test environment (`provision_tenant.py`, test Lambda, IAM)
 - `[missing]` Phase 4: staff auth for the shared admin console (console key, tenant-scoped staff session, server-side roles)
 - `[missing]` Phase 5: localization (locales, currency, time zone, multi-component tax)
