@@ -64,6 +64,22 @@ async def create_client():
         print (e.__traceback__.tb_lineno)
         return await error_response(f"Error creating client: {str(e)}", 500)
         
+def _pick_client(matches):
+    """
+    One client from an email or phone lookup. find_by_attribute() returns a
+    list (the handler used to call .to_dict() on it: every match was a 500,
+    inherited from sw-db-lambda). Several clients can share an email or phone
+    (duplicates awaiting a merge): an active record is preferred over a
+    merged one, then the oldest.
+    """
+    if not matches:
+        return None
+    return sorted(
+        matches,
+        key=lambda c: (getattr(c, "status", None) == ClientStatus.MERGED, str(getattr(c, "created_at", "") or "")),
+    )[0]
+
+
 @client_management.route('/get/by/<action>/<action_value>', methods=['GET'])
 async def get_client_by(action, action_value):
     """
@@ -100,9 +116,9 @@ async def get_client_by(action, action_value):
             case 'id':
                 client = ClientDAO.get({"client_id": action_value})
             case 'email':
-                client = ClientDAO.find_by_attribute("email", action_value)
+                client = _pick_client(ClientDAO.find_by_attribute("email", action_value))
             case 'phone':
-                client = ClientDAO.find_by_attribute("phone_number", action_value)
+                client = _pick_client(ClientDAO.find_by_attribute("phone_number", action_value))
         if not client:
             return await error_response("Client not found", 404)
         else: 

@@ -356,6 +356,40 @@ def query_by_gsi_paginated(cls_or_name, index_name, key_name, key_value, limit=2
     return _to_models(cls_or_name, items), next_cursor
 
 
+def _index_only_key_attributes(cls_or_name):
+    """Attributes that key an index but not the table itself."""
+    if not hasattr(cls_or_name, "table_indexes"):
+        return set()
+    table_keys = {k["AttributeName"] for k in cls_or_name.table_key_schema()}
+    return {
+        k["AttributeName"]
+        for index in cls_or_name.table_indexes()
+        for k in index["KeySchema"]
+    } - table_keys
+
+
+def _prepare_item(cls_or_name, item):
+    """
+    The item as written: dict, tenant stamped, floats as Decimal, no None.
+
+    Also drops an index key attribute whose value is "" (e.g. an item with no
+    SKU): DynamoDB rejects an empty string in any
+    key attribute, index keys included, so such a write used to fail
+    (ValidationException; inherited from sw-db-lambda, found by the Phase 3
+    live exit check, 3.D9: no offline test had created an item without SKU).
+    Without the attribute the record just isn't in that (sparse) index, and
+    models read the missing value back as their default. The table's own key
+    attributes are never dropped: an empty ID still fails loudly.
+    """
+    if hasattr(item, "to_dict"):
+        item = item.to_dict()
+    item = remove_none(convert_floats_to_decimal(_stamp_tenant(cls_or_name, item)))
+    for attr in _index_only_key_attributes(cls_or_name):
+        if item.get(attr) == "":
+            del item[attr]
+    return item
+
+
 def put_item(cls_or_name, item):
     """
     Put (create or update) an item in the table.
@@ -363,12 +397,7 @@ def put_item(cls_or_name, item):
     with the current tenant's id, which is also its partition key.
     """
     table = get_table(cls_or_name)
-    if hasattr(item, "to_dict"):
-        item = item.to_dict()
-    item = _stamp_tenant(cls_or_name, item)
-    item = convert_floats_to_decimal(item)
-    item = remove_none(item)  # Ensure no None values are present
-    table.put_item(Item=item)
+    table.put_item(Item=_prepare_item(cls_or_name, item))
 
 
 def put_item_if_absent(cls_or_name, item, condition_expr):
@@ -382,13 +411,8 @@ def put_item_if_absent(cls_or_name, item, condition_expr):
     unconditional overwrite semantics.
     """
     table = get_table(cls_or_name)
-    if hasattr(item, "to_dict"):
-        item = item.to_dict()
-    item = _stamp_tenant(cls_or_name, item)
-    item = convert_floats_to_decimal(item)
-    item = remove_none(item)
     try:
-        table.put_item(Item=item, ConditionExpression=condition_expr)
+        table.put_item(Item=_prepare_item(cls_or_name, item), ConditionExpression=condition_expr)
         return True
     except ClientError as e:
         if e.response["Error"]["Code"] == "ConditionalCheckFailedException":
@@ -405,11 +429,9 @@ def transact_put(puts):
     """
     actions = []
     for cls_or_name, item, condition_expr in puts:
-        if hasattr(item, "to_dict"):
-            item = item.to_dict()
         put = {
             "TableName": get_table(cls_or_name).name,
-            "Item": remove_none(convert_floats_to_decimal(_stamp_tenant(cls_or_name, item))),
+            "Item": _prepare_item(cls_or_name, item),
         }
         if condition_expr:
             put["ConditionExpression"] = condition_expr

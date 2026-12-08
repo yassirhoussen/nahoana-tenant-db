@@ -483,6 +483,40 @@ def check_physical_schema():
     print("PASS check_physical_schema")
 
 
+def check_empty_index_keys_dropped():
+    """
+    An empty string in an index key attribute (an item without SKU; a
+    discount without code is not affected: it gets a generated code) is left
+    out of the write: DynamoDB (and moto) reject "" in any key attribute,
+    index keys included. Phase 3 3.D9.
+    """
+    from src.services import cache as _cache
+
+    table = ds.get_dynamodb().Table(Item.get_table_name())
+    with tenant_scope(TENANTS["a"]):
+        no_sku = Item(name="No SKU", price=Decimal("5"))
+        with_sku = Item(name="Has SKU", price=Decimal("6"), sku="SKU-EMPTY-CHECK")
+        ItemDAO.save(no_sku)
+        ItemDAO.save(with_sku)
+        raw = table.get_item(Key={"tenant_id": "a", "item_id": no_sku.item_id})["Item"]
+        assert "sku" not in raw, raw
+        assert raw["item_id"] == no_sku.item_id and raw["tenant_id"] == "a"
+        _cache.clear()
+        assert ItemDAO.get(no_sku.item_id).sku == "", "missing sku reads back as the default"
+        found = ItemDAO.get_by_secondary_key("SkuIndex", "sku", "SKU-EMPTY-CHECK")
+        assert [i.item_id for i in found] == [with_sku.item_id], found
+
+    # the table's own key is never dropped: an empty ID still fails
+    try:
+        with tenant_scope(TENANTS["a"]):
+            ds.put_item(Item, {"item_id": "", "name": "bad"})
+    except Exception:
+        pass
+    else:
+        raise AssertionError("an empty table key must still be refused")
+    print("PASS check_empty_index_keys_dropped")
+
+
 if __name__ == "__main__":
     try:
         setup()
@@ -499,6 +533,7 @@ if __name__ == "__main__":
         check_market_typed_and_endpoints()
         check_consistent_and_composite_get()
         check_physical_schema()
+        check_empty_index_keys_dropped()
         print("\nAll typed model and DAO checks passed.")
     finally:
         mock.stop()

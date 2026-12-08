@@ -11,6 +11,7 @@
 
 | Version | Date | Author | Summary |
 |---|---|---|---|
+| 7.6 | 2026-12-08 | Romy Lai (yha) | **Fixes found by the Phase 3 live checks (nahoana-tenant-db).** `POST /api/invoices/create`: `invoice_number` is now the documented per-tenant `<PREFIX>-<YYMMDD>-<5 digits>` (was `INV-<unix seconds>`, which could repeat within one second). `GET /api/invoices/generate/<order_id>` (preview): `invoice_number` is now `null` (the number is assigned when the invoice is saved; the old preview value never matched it). `GET /api/clients/get/by/email|phone/<value>`: returned `500` on every match; now `200` with one client (an active record before a merged one, then the oldest). `POST /api/items/create` without a `sku` no longer fails (`400`). Noted, unchanged: `POST /api/items/create` answers under `result`, not `data`. |
 | 7.5 | 2026-12-07 | Romy Lai (yha) | **Shared tables (Phase 3, nahoana-tenant-db).** All tenants' records now live in the same tables, keyed by `tenant_id` (taken from the API key, never from the request). **New IDs are longer:** `<table>_<12 hex characters>` (e.g. `orders_3f9a1c07b2de`) instead of 6; existing IDs are unchanged. Consumers must not assume an ID length. Two tenants may now use the same discount code, SKU, client email or gateway transaction number. **`POST /api/setup-db` removed** (and `SETUP_COMPLETED` with it): `POST /api/platform/setup-db` (platform key) creates every table of the environment, once. No other request/response shape changes. |
 | 7.4 | 2026-12-07 | Romy Lai (yha) | **Per-tenant storefront routes.** The routes the ecom (storefront) key may call can now differ per tenant: the default list plus routes the tenant has enabled, minus routes it has turned off. A call outside that set still returns `403`. Token-mint endpoints, `POST /api/setup-db`, and `/api/users/`, `/api/admin/`, `/api/platform/` routes can never be enabled for an ecom key. No request/response shape changes. |
 | 7.3 | 2026-12-07 | Romy Lai (yha) | **Typed models (no route changes).** Response shapes are normalized by the new model classes: `orderItems[].customizations[]` is always `{customization_group_id, group_name, selections: [{choice_id, choice_name, quantity}]}` (other keys dropped); invoice `items[].discounts[]` is `{discount_id, name, scope, type, amount}` and `items[].customizations[]` is `{group_name, summary}`; a market's `location` is an address object (now includes `address_id`, `{}` when unset) and `extra_dates[]` entries are `{date, label, hours}`. An address with no `province` is no longer defaulted to `NB`. |
@@ -216,6 +217,10 @@ Get a client by a dynamic field.
 | `id` | client_id |
 | `email` | email address |
 | `phone` | phone number |
+
+Several clients can share an email or phone (duplicates awaiting a merge):
+the response is one of them, an active record before a merged one, then the
+oldest. (Until v7.6 every email/phone match returned `500`.)
 
 **Response `200`**
 ```json
@@ -1160,8 +1165,12 @@ Create one or more items. Accepts a single object or an array.
 
 **Response `201`**
 ```json
-{ "message": "Item(s) created successfully", "data": { /* Item object or [items] */ } }
+{ "type": "success", "message": "Item created successfully", "result": { /* Item object or [items] */ } }
 ```
+**Note:** this endpoint answers under `result`, not `data` like the rest of
+the API (inherited from `sw-db-lambda`; kept as is so existing callers don't
+break, TODO.md). `sku` is optional: an item without one is simply not in
+the SKU index.
 
 ---
 
@@ -2232,7 +2241,9 @@ missing/mismatched. Token is checked against `order_id`.
 ---
 
 ### GET `/generate/<order_id>`
-Preview invoice data without persisting.
+Preview invoice data without persisting. `invoice_number` is `null`: the
+number is assigned when the invoice is created (`POST /create`), in the
+tenant's `<PREFIX>-<YYMMDD>-<5 digits>` format.
 
 ---
 

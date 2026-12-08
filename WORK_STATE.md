@@ -79,12 +79,12 @@ answers before that work.
 0. Phase 2 follow-ups, when the owner picks them up: the admin console
    request items (feature flags, `TenantSlugs`, `config_version`,
    `GET /api/tenants/current`).
-1. Set everything up first (owner, 2026-12-07). Next in Phase 3: IAM
-   policies, a first deploy to the test function (each AWS step confirmed),
-   provisioning `alpha` / `beta` with `scripts/provision_tenant.py`, and the
-   isolation run on real DynamoDB. Phase 2's
-   deploy prerequisites (shared SES sender, tenant settings) are in its
-   record's follow-ups.
+1. **Phase 3 done (2026-12-08).** The test function runs this code with
+   tenants `alpha` / `beta`; live isolation (4/4) and the exit check (30/30)
+   pass against it. Before the first prod deploy: the prod role policy and
+   prod env vars (TODO.md). Next phase per the roadmap: Phase 4 (staff auth
+   for the shared console) or Phase 6 (observability and limits); owner to
+   choose.
 2. Only after setup: copy `API_CONTRACT.md` to `nahoana-core-front`. This is
    deferred by the owner (Phase 1 record, 1.4).
 
@@ -361,3 +361,31 @@ answers before that work.
   (new `key_id` column).
 - `check_rotation` passes (revoked key → 401 through the app); all seven
   suites pass.
+
+### 2026-12-08: first deploy to the test function; IAM blocked (Phase 3 record 3.D8)
+- Owner set the test function's handler and env vars directly; SES sender
+  `SES_SHARED_SENDER` verified (production access).
+- Deployed to the test function only: health 200, no key 401, unknown key
+  500 (no DynamoDB access yet). Prod untouched.
+- IAM templates in `deploy/iam/` (test role, prod role, operator user).
+  `put-role-policy` refused for the local user: nothing changed.
+- Found: the test function lacks `ORDER_LINK_TOKEN_SECRET` /
+  `PAY_LINK_TOKEN_SECRET`.
+- Later the same day: owner applied the test role policy (verified) and
+  added both token secrets. Unknown key now 401. `POST
+  /api/platform/setup-db`: all 15 `nh_test_*` tables exist (first call
+  outlived curl's 120 s; ~80 s to create them). Local `.env.test` created
+  for scripts (git-ignored, no secrets).
+
+### 2026-12-08: Phase 3 done (record 3.D9)
+- Operator policy applied by the owner (scope checked: Sweet Vanilla's
+  tables `AccessDenied`). Provisioned `alpha` and `beta` with settings.
+- New live checks: `tests/live_isolation_check.py` (4/4) and
+  `tests/live_exit_check.py` (30/30) against the deployed test function.
+- Three inherited bugs found by them and fixed (offline regression tests;
+  PORTING.md): client lookup by email/phone 500; item without SKU unsavable;
+  invoice numbers `INV-<seconds>` instead of the tenant format.
+- API_CONTRACT v7.6. Noted: `POST /api/items/create` answers under `result`.
+- Owner request: one response structure for every endpoint, added to
+  TODO.md (absorbs the `items/create` `result` item; survey of today's
+  shapes and three missing `await`s in `discount_management.py`).

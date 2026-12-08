@@ -206,6 +206,23 @@ def check_separate_calculations():
     assert str(sum_a["tax"]) == "15.00" and str(sum_b["tax"]) == "14.00", (sum_a["tax"], sum_b["tax"])
     assert order_a.order_number.startswith("AA-") and order_b.order_number.startswith("BB-")
 
+    # Invoice numbers use the same per-tenant format (they used to be
+    # "INV-<unix seconds>", set by InvoiceLogic; Phase 3 record 3.D9).
+    from src.dao.order_dao import OrderDAO
+
+    async def create_invoice(tid, order_id):
+        response = await app.test_client().post("/api/invoices/create",
+                                                headers={"X-API-KEY": KEYS[tid]}, json={"order_id": order_id})
+        return response.status_code, (await response.get_json()).get("data")
+
+    for tid, order, prefix in (("a", order_a, "AA-"), ("b", order_b, "BB-")):
+        with tenant_scope(T[tid]):
+            OrderDAO.save(order)
+        status, invoice = run(create_invoice(tid, order.order_id))
+        assert status in (200, 201), (status, invoice)
+        number = invoice["invoice_number"]
+        assert number.startswith(prefix) and len(number.split("-")) == 3, number
+
     # Same destination (A's store), priced from each tenant's own store.
     dest = {"latitude": 46.0878, "longitude": -64.7782}
     with tenant_scope(T["a"]):

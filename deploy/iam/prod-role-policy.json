@@ -1,0 +1,39 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "DynamoDBNahoanaTables",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:GetItem",
+        "dynamodb:PutItem",
+        "dynamodb:DeleteItem",
+        "dynamodb:Query",
+        "dynamodb:Scan",
+        "dynamodb:BatchGetItem",
+        "dynamodb:DescribeTable",
+        "dynamodb:CreateTable",
+        "dynamodb:UpdateTable"
+      ],
+      "Resource": [
+        "arn:aws:dynamodb:${REGION}:${ACCOUNT_ID}:table/nh_*",
+        "arn:aws:dynamodb:${REGION}:${ACCOUNT_ID}:table/nh_*/index/*"
+      ]
+    },
+    {
+      "Sid": "NeverTheTestTables",
+      "Effect": "Deny",
+      "Action": "dynamodb:*",
+      "Resource": [
+        "arn:aws:dynamodb:${REGION}:${ACCOUNT_ID}:table/nh_test_*",
+        "arn:aws:dynamodb:${REGION}:${ACCOUNT_ID}:table/nh_test_*/index/*"
+      ]
+    },
+    {
+      "Sid": "SesSendAsPlatformSenderOnly",
+      "Effect": "Allow",
+      "Action": "ses:SendEmail",
+      "Resource": "arn:aws:ses:${REGION}:${ACCOUNT_ID}:identity/${SES_SHARED_SENDER}"
+    }
+  ]
+}

@@ -1,4 +1,3 @@
-from datetime import datetime
 from decimal import Decimal
 
 from src.dao.payment_dao import PaymentDAO
@@ -14,13 +13,6 @@ class InvoiceLogic:
     """
     Orchestrates invoice creation: fetches order, calls OrderLogic for calculations, and assembles invoice data.
     """
-
-    @staticmethod
-    def generate_invoice_number():
-        """
-        Generate a unique invoice number.
-        """
-        return f"INV-{int(datetime.now().timestamp())}"
 
     @staticmethod
     def _normalize_item_line(line):
@@ -43,7 +35,12 @@ class InvoiceLogic:
         client = ClientDAO.get({"client_id": order.client_id})
         summary = await OrderLogic.calculate_order_summary(order)
         return {
-            "invoice_number": cls.generate_invoice_number(),
+            # Assigned when the Invoice is built (Invoice.__init__ ->
+            # generate_unique_number: tenant prefix, collision-checked per
+            # tenant). Was "INV-<unix seconds>": no tenant prefix, and two
+            # invoices in the same second got the same number (inherited from
+            # sw-db-lambda; found by the Phase 3 live exit check, 3.D9).
+            "invoice_number": None,
             "order_id": order_id,
             "client": client.to_dict() if client else None,
             "items": [cls._normalize_item_line(line) for line in summary["items"]],

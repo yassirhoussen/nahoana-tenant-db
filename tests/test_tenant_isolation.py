@@ -234,6 +234,22 @@ def check_same_business_values():
             assert PaymentClaimDAO.create_if_absent(again, "attribute_not_exists(claim_key)") is False
         status, body = run(call("GET", "/api/discounts/lookup?code=WELCOME10", KEYS[(tid, "admin")]))
         assert status == 200 and body["data"]["name"] == f"Welcome {tid}", body
+    # same client email in both tenants: each lookup finds its own. Also the
+    # regression for get/by/email returning 500 on any match (find_by_attribute
+    # returns a list; inherited from sw-db-lambda, found by the live check).
+    billing = {"civic_number": "1", "street_name": "Test St", "town": "Moncton",
+               "province": "NB", "postal_code": "E1C 0A1", "country": "Canada"}
+    ids = {}
+    for tid in ("a", "b"):
+        status, body = run(call("POST", "/api/clients/create", KEYS[(tid, "admin")], json={
+            "first_name": tid, "last_name": "Same", "email": "same@client.test",
+            "phone_number": "5065550177", "billing_address": billing}))
+        assert status == 201, body
+        ids[tid] = body["data"]["client_id"]
+    for tid in ("a", "b"):
+        for path in ("/api/clients/get/by/email/same@client.test", "/api/clients/get/by/phone/5065550177"):
+            status, body = run(call("GET", path, KEYS[(tid, "admin")]))
+            assert status == 200 and body["data"]["client_id"] == ids[tid], (tid, path, status, body)
     print("PASS check_same_business_values")
 
 

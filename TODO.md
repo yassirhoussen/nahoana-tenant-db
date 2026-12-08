@@ -20,7 +20,6 @@ Phases come from `docs/MULTI_TENANCY_ROADMAP.md`, which holds the scope and exit
   - Never returns secrets, `legacy_token_secret`, or API keys or their hashes.
   - Needs `Tenant.config_version` first. Optional: an `X-Tenant-Config-Version` response header on every console call, so the console notices changes without polling.
   - Spec: `docs/ADMIN_CONSOLE_TENANT_SETTINGS_REQUEST.md` §4.3 and §4.4. Add to `API_CONTRACT.md` when built.
-- `[missing]` Phase 3: provisioning and test environment (left: IAM, function configuration, env vars, SES sender, first deploy to the test function, tables, `alpha`/`beta` provisioning, isolation run on real DynamoDB; code done: 3.D3–3.D7)
 - `[missing]` Phase 4: staff auth for the shared admin console (console key, tenant-scoped staff session, server-side roles)
 - `[missing]` Phase 5: localization (locales, currency, time zone, multi-component tax)
 - `[missing]` Phase 6: observability and noisy-neighbour limits (tenant-tagged logs and metrics, rate limits, email caps)
@@ -28,13 +27,20 @@ Phases come from `docs/MULTI_TENANCY_ROADMAP.md`, which holds the scope and exit
 - `[missing]` Phase 8: usage metering (`UsageRecords`, platform usage report)
 - `[missing]` Phase 9: first production tenant (go-live runbook and gate)
 - `[missing]` Phase 10: Sweet Vanilla migration
+- `[missing]` **One response structure for every endpoint** (owner request, 2026-12-08). Every response, success or error, from a handler, the auth hook or an error handler, uses the same envelope, built only by `src/utils/response.py`. Today (survey 2026-12-08):
+  - most handlers (≈670 calls) use `success_response` → `{"message", "data"[, "pagination"]}` and `error_response` → `{"message", ...extra}`
+  - 43 raw `jsonify(...)` calls in `item_management.py`, `user_management.py`, `delivery_management.py`, `admin_management.py`, with their own shapes: `{"type": "success", "message", "result"}` (`POST /api/items/create`, documented in API_CONTRACT v7.6), `{"type": "error", "message"}`
+  - the auth hook and error handlers in `quart_app.py` answer `{"error": "Unauthorized" | "Forbidden" | ...}` (401/403/404/405/500), not `{"message": ...}`
+  - **bug:** three `return error_response(...)` without `await` in `discount_management.py` (lines 48, 101, 262) return a coroutine instead of a response; fix with the rest
+  To do: define the envelope once (e.g. success `{"message", "data", "pagination"?}`, error `{"message", "code"?, "details"?}`, always JSON, same keys whatever the status) in API_CONTRACT and CLAUDE.md; move every handler, the auth hook and the error handlers to the helpers; add a test that walks every route's responses and checks the shape. A contract change for the consumers: do it before the shared admin console and core-front are built against today's shapes, version it in API_CONTRACT, and drop the `result` fallback in `tests/live_exit_check.py` afterwards.
+- `[missing]` Apply the prod role policy (`deploy/iam/prod-role-policy.json`, Phase 3 record 3.D8) before the first prod deploy (Phase 9). The test role and operator policies are applied.
 - `[missing]` **Copy `API_CONTRACT.md` to `nahoana-core-front`** per the API Contract Sync rule. __BACKLOG__: deferred by the owner on 2026-12-07 until setup is complete (Phase 1 record, 1.4). The owner applies it in that repo.
 - `[missing]` **Before the first deploy to the prod function** (same AWS account as Sweet Vanilla):
   - set the handler to `quart_app.handler`; Python 3.15, 900 s timeout, 512 MB memory, 512 MB ephemeral storage, reserved concurrency 2 on both functions (Phase 3 record 3.5)
-  - set env vars: `X_API_KEY_PLATFORM`, `TABLE_PREFIX` (**`nh_` prod, `nh_test_` test**, enforced at startup), new token secrets (never Sweet Vanilla's), `SES_SHARED_SENDER` (a verified identity in the account, never Sweet Vanilla's)
-  - create every table, platform and shared, once per environment (`POST /api/platform/setup-db`) then the test tenants and their keys (`scripts/provision_tenant.py --env-file .env.test`), then their settings (`scripts/tenant_settings.py --env-file .env.test … set` and `validate`)
-  - add IAM for DynamoDB on that prefix only (`nh_*` with a deny on `nh_test_*` for prod; `nh_test_*` for test; indexes included, 3.4), plus SES send
-  - test function exists (`test-nahoana-tenant-db`, reserved concurrency 2) and needs the same handler, runtime, env vars (its own `TABLE_PREFIX`, `nh_test_`) and IAM
+  - set env vars: `X_API_KEY_PLATFORM`, `TABLE_PREFIX=nh_` (enforced at startup), `ORDER_LINK_TOKEN_SECRET` / `PAY_LINK_TOKEN_SECRET` (new, different from test's, never Sweet Vanilla's), `SES_SHARED_SENDER` (verified, never Sweet Vanilla's)
+  - create every table once (`POST /api/platform/setup-db`; ~80 s, so give the client a long timeout), then each tenant and its keys (`scripts/provision_tenant.py --env-file .env`), then its settings (`scripts/tenant_settings.py --env-file .env … set` and `validate`); the operator user needs a prod equivalent of `deploy/iam/operator-test-policy.json` for `nh_*`
+  - apply `deploy/iam/prod-role-policy.json` to the prod role (3.D8)
+  - (the test function is fully set up and passed the Phase 3 exit check, 2026-12-08: use it as the reference)
 - `[idea]` `sw-db-lambda`'s untracked request docs at fork time
   (`CONSENT_RECORD_…`, `PAYMENT_IDEMPOTENCY_…`, `REPORTING_…`, etc., written
   for `nahoana-core-front`) were not copied. Decide whether they're requests
