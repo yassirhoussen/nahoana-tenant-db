@@ -62,6 +62,9 @@ class Discount(BaseModel):
         updated_at=None,
         discountApplyType=DiscountApplyType.PRE_TAX  # Default to pre-tax discount
     ):
+        # Owning tenant: always the request's tenant, never a payload value.
+        # Set once; see BaseModel.current_tenant_id() / __setattr__.
+        self.tenant_id = self.current_tenant_id()
         self.name = name
         self.discount_id = discount_id or self.generate_object_id()
         self.discount_value = Decimal(discount_value)
@@ -89,6 +92,7 @@ class Discount(BaseModel):
     def to_dict(self):
         return {
             "name": self.name,
+            "tenant_id": self.tenant_id,
             "discount_id": self.discount_id,
             "discount_value": str(self.discount_value) if self.discount_value else Decimal("0.00"),
             "type": self.type,

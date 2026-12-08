@@ -10,6 +10,7 @@ shape, NOT DynamoDB's own atomicity. Run directly:
 import json
 import os
 import sys
+import contextvars
 import threading
 from decimal import Decimal
 from types import SimpleNamespace
@@ -143,7 +144,9 @@ def run(store, calls, racing=False):
          patch.object(pl.InvoiceDAO, "save", side_effect=store.save_invoice), \
          patch.object(pl.OrderDAO, "save", side_effect=store.save_order), \
          patch.object(PaymentLogic, "_send_payment_received_emails", side_effect=count_email):
-        threads = [threading.Thread(target=one, args=c) for c in calls]
+        # Threads don't inherit context variables: run each in a copy of this
+        # thread's context so it keeps the test tenant (models need it).
+        threads = [threading.Thread(target=contextvars.copy_context().run, args=(one, *c)) for c in calls]
         for t in threads:
             t.start()
             if not racing:

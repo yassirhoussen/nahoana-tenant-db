@@ -61,6 +61,9 @@ class Inquiry(BaseModel):
         created_at=None,
         updated_at=None,
     ):
+        # Owning tenant: always the request's tenant, never a payload value.
+        # Set once; see BaseModel.current_tenant_id() / __setattr__.
+        self.tenant_id = self.current_tenant_id()
         self.inquiry_id = inquiry_id or self.generate_object_id()
         self.client_id = client_id or None
         self.first_name = first_name
@@ -91,6 +94,7 @@ class Inquiry(BaseModel):
 
         return {
             "inquiry_id": self.inquiry_id,
+            "tenant_id": self.tenant_id,
             "client_id": self.client_id,
             "first_name": self.first_name,
             "last_name": self.last_name,

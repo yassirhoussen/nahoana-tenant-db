@@ -21,7 +21,7 @@ os.environ.update(
     AWS_DEFAULT_REGION="ca-central-1",
     AWS_ACCESS_KEY_ID="testing",
     AWS_SECRET_ACCESS_KEY="testing",
-    TABLE_PREFIX="t_",
+    TABLE_PREFIX="nh_test_",
     X_API_KEY_PLATFORM="platform-test-key",
 )
 
@@ -143,13 +143,13 @@ def check_cross_tenant():
     assert status == 201, body
     created = body["data"]
     client_id = created["client_id"]
-    assert "tenant_id" not in created, "tenant_id must never appear in responses"
+    assert created["tenant_id"] == "a", "the model shows its owning tenant, never the body's"
     assert client_id.startswith("clients_"), "IDs must not reveal the tenant or environment prefix"
 
     # physically in A's table, stamped with A, absent from B's table
-    stored = raw_table("t_a_Clients").get_item(Key={"client_id": client_id}).get("Item")
+    stored = raw_table("nh_test_a_Clients").get_item(Key={"client_id": client_id}).get("Item")
     assert stored and stored["tenant_id"] == "a", stored
-    assert "Item" not in raw_table("t_b_Clients").get_item(Key={"client_id": client_id})
+    assert "Item" not in raw_table("nh_test_b_Clients").get_item(Key={"client_id": client_id})
 
     assert run(call("GET", f"/api/clients/id/{client_id}", KEYS[("a", "admin")]))[0] == 200
     status, _ = run(call("GET", f"/api/clients/id/{client_id}", KEYS[("b", "admin")]))
@@ -159,13 +159,21 @@ def check_cross_tenant():
     assert client_id not in {c["client_id"] for c in listing["data"]}
     _, listing = run(call("GET", "/api/clients/list", KEYS[("a", "admin")]))
     assert client_id in {c["client_id"] for c in listing["data"]}
+    assert all(c["tenant_id"] == "a" for c in listing["data"])
+
+    # an update body can't re-home the record either
+    status, body = run(call("PUT", f"/api/clients/update/{client_id}", KEYS[("a", "admin")],
+                            {"tenant_id": "b", "first_name": "Ada2"}))
+    assert status == 200, body
+    stored = raw_table("nh_test_a_Clients").get_item(Key={"client_id": client_id})["Item"]
+    assert stored["tenant_id"] == "a" and stored["first_name"] == "Ada2", stored
     print("PASS check_cross_tenant")
 
 
 # ── exit criterion 4: barrier 2 works on its own ─────────────────────────────
 def check_record_barrier():
     # A record stamped for A, planted inside B's table (as if barrier 1 failed)
-    raw_table("t_b_Clients").put_item(Item=planted_client("clients_planted", tenant_id="a"))
+    raw_table("nh_test_b_Clients").put_item(Item=planted_client("clients_planted", tenant_id="a"))
     with tenant_scope(TENANTS["b"]):
         for read in (
             lambda: ClientDAO.get("clients_planted"),
@@ -183,8 +191,8 @@ def check_record_barrier():
     assert status == 500, "the API must fail, not return the record"
 
     # A record with no tenant_id is rejected unless the tenant allows it
-    raw_table("t_b_Clients").delete_item(Key={"client_id": "clients_planted"})
-    raw_table("t_b_Clients").put_item(Item=planted_client("clients_untagged"))
+    raw_table("nh_test_b_Clients").delete_item(Key={"client_id": "clients_planted"})
+    raw_table("nh_test_b_Clients").put_item(Item=planted_client("clients_untagged"))
     with tenant_scope(TENANTS["b"]):
         try:
             ClientDAO.get("clients_untagged")
@@ -194,7 +202,19 @@ def check_record_barrier():
     legacy = Tenant(tenant_id="b", name="Tenant B", table_prefix="b_", allow_untagged_records=True)
     with tenant_scope(legacy):
         assert ClientDAO.get("clients_untagged").client_id == "clients_untagged"
-    raw_table("t_b_Clients").delete_item(Key={"client_id": "clients_untagged"})
+    raw_table("nh_test_b_Clients").delete_item(Key={"client_id": "clients_untagged"})
+    # A model built for A can't be written under B
+    with tenant_scope(TENANTS["a"]):
+        category = Category(name="built in A")
+        assert category.tenant_id == "a"
+        category.tenant_id = "b"  # ignored: set once
+        assert category.tenant_id == "a"
+    with tenant_scope(TENANTS["b"]):
+        try:
+            CategoryDAO.save(category)
+            raise AssertionError("A's model was written into B's table")
+        except TenantMismatchError:
+            pass
     print("PASS check_record_barrier")
 
 
@@ -207,8 +227,41 @@ def check_no_context():
             continue
         raise AssertionError("tenant data was reachable with no tenant context")
     # platform tables need no tenant
-    assert Tenant.get_table_name() == "t_Tenants" and TenantApiKey.get_table_name() == "t_TenantApiKeys"
+    assert Tenant.get_table_name() == "nh_test_Tenants" and TenantApiKey.get_table_name() == "nh_test_TenantApiKeys"
     print("PASS check_no_context")
+
+
+def check_prefix_rules():
+    from src.config import config as cfg
+    from src.models.tenant import validate_table_prefix
+    for bad in ("", "acme", "Acme_", "test_", "test_acme_", "1abc_"):
+        try:
+            validate_table_prefix(bad)
+        except ValueError:
+            continue
+        raise AssertionError(f"prefix {bad!r} must be refused")
+    assert validate_table_prefix("acme_") == "acme_"
+    try:
+        TenantDAO.create(Tenant(tenant_id="z", name="Z", table_prefix=""))
+        raise AssertionError("a tenant with an empty prefix was created")
+    except ValueError:
+        pass
+    # production refuses any environment prefix other than nh_ / nh_test_
+    original = cfg.config["TABLE_PREFIX"]
+    try:
+        for bad in ("", "test_", "prod_"):
+            cfg.config["TABLE_PREFIX"] = bad
+            try:
+                cfg._check_table_prefix()
+            except RuntimeError:
+                continue
+            raise AssertionError(f"TABLE_PREFIX {bad!r} must be refused in production")
+        for good in ("nh_", "nh_test_"):
+            cfg.config["TABLE_PREFIX"] = good
+            cfg._check_table_prefix()
+    finally:
+        cfg.config["TABLE_PREFIX"] = original
+    print("PASS check_prefix_rules")
 
 
 def check_cache_isolation():
@@ -231,6 +284,7 @@ if __name__ == "__main__":
         check_cross_tenant()
         check_record_barrier()
         check_no_context()
+        check_prefix_rules()
         check_cache_isolation()
         print("\nAll tenant isolation checks passed.")
     finally:

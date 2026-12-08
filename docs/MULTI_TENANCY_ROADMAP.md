@@ -37,9 +37,13 @@ the following hold:
    suspending or exporting tenants is never possible with a tenant's own key
    or staff session.
 5. **Sweet Vanilla compatibility.** Routes, payloads, token formats, env var
-   names and base table names stay compatible with `sw-db-lambda`. The table
-   prefix `""` and the `legacy_token_secret` flag are reserved for Sweet
-   Vanilla's migration (Phase 10).
+   names and base table names stay compatible with `sw-db-lambda`. The
+   `legacy_token_secret` flag is reserved for Sweet Vanilla's migration
+   (Phase 10).
+6. **Table names** (owner rule, 2026-12-07): every table of the prod Lambda
+   starts with `nh_`, every table of the test Lambda with `nh_test_`,
+   enforced at startup. Sweet Vanilla's unprefixed tables are unreachable
+   from this backend.
 
 ## Phase overview
 
@@ -194,8 +198,9 @@ calculations use its own settings.
   - creates every tenant table via `setup_all_tables()`, including
     `PaymentClaims`
   - generates admin and ecom keys, prints them once and stores their hashes
-  - refuses an empty prefix, a prefix not ending in `_`, a prefix already in
-    use, and `legacy_token_secret`
+  - refuses an invalid or reserved prefix (`validate_table_prefix()`: empty,
+    no trailing `_`, `test_`), a prefix already in use, and
+    `legacy_token_secret`
 - `POST /api/setup-db` acts on the calling tenant's tables.
 - A test Lambda for this repo, with its own `.env.test`, deployed with
   `build_lambda.sh --stage test --func_name <name>`.
@@ -386,11 +391,13 @@ with no cross-tenant incident and no `TenantMismatchError`.
 **Goal:** Sweet Vanilla runs on this backend and `sw-db-lambda` is retired.
 
 **Scope** (planned in its own doc when started):
-- Sweet Vanilla tenant with `table_prefix=""` against its existing tables,
-  and `legacy_token_secret` with the same master secrets as `sw-db-lambda`,
-  so live pay-links and order links keep working.
-- Backfill `tenant_id` on every Sweet Vanilla row (migration runner). Once
-  that's done, turn off `allow_untagged_records`.
+- **Copy** Sweet Vanilla's data into its own `nh_<prefix>_…` tables,
+  stamping `tenant_id` during the copy. Its existing tables can't be reused:
+  this backend only addresses `nh_` tables (Phase 10 record, 10.3, pending
+  confirmation 10.Q5). `sw-db-lambda`'s tables stay untouched as the
+  rollback.
+- `legacy_token_secret` with the same master secrets as `sw-db-lambda`, so
+  live pay-links and order links keep working.
 - New registry keys for Sweet Vanilla's admin console and storefront, or
   moving them onto the shared console and `nahoana-core-front`.
 - `PORTING.md` caught up to `sw-db-lambda`'s head.

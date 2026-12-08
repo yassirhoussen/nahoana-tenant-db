@@ -4,6 +4,9 @@ from botocore.exceptions import ClientError
 from src.services.dynamodb_service import ensure_table, delete_item, delete_table, table_exist, update_table_definition, query_by_gsi
 from src.utils.utils import generate_number, generate_uuid, generate_human_number
 from src.config.config import config
+import logging
+
+logger = logging.getLogger(__name__)
 
 class BaseModel:
     # Each model declares its unprefixed table name here (e.g. "Orders").
@@ -21,11 +24,47 @@ class BaseModel:
     provisioned_throughput = None
 
     @classmethod
+    def current_tenant_id(cls):
+        """
+        The tenant a new instance of a tenant table model belongs to: the
+        tenant of the current request (or tenant_scope()). Every tenant table
+        model sets `self.tenant_id = self.current_tenant_id()` in __init__,
+        so the owning tenant is visible on the model, in to_dict() and in API
+        responses. It is never taken from a payload: from_dict() doesn't read
+        it, and __setattr__ below refuses to change it once set. Raises
+        TenantContextError when no tenant is set (fail closed).
+
+        The storage layer (src/services/dynamodb_service.py) remains the
+        enforcement point: a write whose tenant_id differs from the current
+        tenant, or a read of a record owned by another tenant, raises
+        TenantMismatchError.
+        """
+        from src.utils.tenant_context import get_current_tenant
+        return get_current_tenant().tenant_id
+
+    def __setattr__(self, name, value):
+        # tenant_id is set once. Handlers copy request-body keys onto models
+        # with setattr(); a body carrying "tenant_id" must not re-home a record.
+        if (
+            name == "tenant_id"
+            and self.tenant_scoped
+            and "tenant_id" in self.__dict__
+            and value != self.__dict__["tenant_id"]
+        ):
+            logger.warning(
+                "[tenant_id_immutable] ignored attempt to change %s.tenant_id from %r to %r",
+                type(self).__name__, self.__dict__["tenant_id"], value,
+            )
+            return
+        super().__setattr__(name, value)
+
+    @classmethod
     def get_table_name(cls):
         """
         Physical DynamoDB table name for the current request:
-        TABLE_PREFIX (environment, e.g. "test_") + tenant.table_prefix
-        (e.g. "acme_") + base_table_name. Platform tables skip the tenant
+        TABLE_PREFIX (environment: "nh_" prod, "nh_test_" test) +
+        tenant.table_prefix (e.g. "acme_") + base_table_name, e.g.
+        "nh_acme_Orders". Platform tables skip the tenant
         part. Raises TenantContextError for a tenant table with no tenant
         in context (see src/utils/tenant_context.py).
         """
@@ -36,7 +75,9 @@ class BaseModel:
             return f"{env_prefix}{cls.base_table_name}"
         from src.utils.tenant_context import get_current_tenant
         tenant = get_current_tenant()
-        return f"{env_prefix}{tenant.table_prefix or ''}{cls.base_table_name}"
+        if not tenant.table_prefix:
+            raise ValueError(f"Tenant {tenant.tenant_id!r} has no table_prefix")
+        return f"{env_prefix}{tenant.table_prefix}{cls.base_table_name}"
 
     @classmethod
     def get_key_schema(cls):

@@ -111,6 +111,9 @@ class Payment(BaseModel):
         transaction_gateway_detail=None, # will store as an object the gateway transaction detail
         #while safely avoiding duplicate transactions
     ):
+        # Owning tenant: always the request's tenant, never a payload value.
+        # Set once; see BaseModel.current_tenant_id() / __setattr__.
+        self.tenant_id = self.current_tenant_id()
         self.payment_id = payment_id or self.generate_object_id()
         self.order_id = order_id
         self.invoice_id = invoice_id or None
@@ -156,6 +159,7 @@ class Payment(BaseModel):
     def to_dict(self):
         return {
             "payment_id": self.payment_id,
+            "tenant_id": self.tenant_id,
             "order_id": self.order_id,
             "invoice_id": self.invoice_id,
             "client_id": self.client_id,

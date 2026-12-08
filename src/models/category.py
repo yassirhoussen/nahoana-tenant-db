@@ -37,6 +37,9 @@ class Category(BaseModel):
         updated_at=None,
         sort_order=None,
     ):
+        # Owning tenant: always the request's tenant, never a payload value.
+        # Set once; see BaseModel.current_tenant_id() / __setattr__.
+        self.tenant_id = self.current_tenant_id()
         # Only generate a new ID if not provided
         self.category_id = category_id or self.generate_object_id()
         self.name = name
@@ -53,6 +56,7 @@ class Category(BaseModel):
     def to_dict(self):
         return {
             "category_id": self.category_id,
+            "tenant_id": self.tenant_id,
             "name": self.name,
             "description": self.description,
             "is_active": self.is_active,

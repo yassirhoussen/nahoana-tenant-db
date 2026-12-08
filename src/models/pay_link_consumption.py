@@ -27,6 +27,9 @@ class PayLinkConsumption(BaseModel):
     provisioned_throughput = None
 
     def __init__(self, invoice_id, exp, consumed_at=None, payment_id=None):
+        # Owning tenant: always the request's tenant, never a payload value.
+        # Set once; see BaseModel.current_tenant_id() / __setattr__.
+        self.tenant_id = self.current_tenant_id()
         self.invoice_id = invoice_id
         self.exp = int(exp)
         self.consumed_at = consumed_at or datetime.now()
@@ -37,6 +40,7 @@ class PayLinkConsumption(BaseModel):
 
         return {
             "invoice_id": self.invoice_id,
+            "tenant_id": self.tenant_id,
             "exp": self.exp,
             "consumed_at": utils.dt_to_iso(self.consumed_at) if isinstance(self.consumed_at, datetime) else self.consumed_at,
             "payment_id": self.payment_id,

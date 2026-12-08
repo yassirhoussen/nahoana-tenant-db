@@ -63,6 +63,9 @@ class Client(BaseModel):
         updated_at=None,
         merged_into=None,  # client_id of the primary when this record is merged
     ):
+        # Owning tenant: always the request's tenant, never a payload value.
+        # Set once; see BaseModel.current_tenant_id() / __setattr__.
+        self.tenant_id = self.current_tenant_id()
         self.client_id = client_id or self.generate_object_id()
         self.first_name = first_name
         self.last_name = last_name
@@ -82,6 +85,7 @@ class Client(BaseModel):
 
         d = {
             "client_id": self.client_id,
+            "tenant_id": self.tenant_id,
             "first_name": self.first_name,
             "last_name": self.last_name,
             "email": self.email,

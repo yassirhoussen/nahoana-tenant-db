@@ -14,6 +14,27 @@ class TenantStatus:
     ALL = (ACTIVE, SUSPENDED)
 
 
+# A tenant prefix: lowercase letters/digits/underscores, ending in "_",
+# 2-21 chars. "test_" is reserved: on the prod Lambda ("nh_") it would
+# produce "nh_test_..." names, the test Lambda's namespace.
+import re as _re
+
+_TENANT_PREFIX_RE = _re.compile(r"^[a-z][a-z0-9_]{0,19}_$")
+RESERVED_TENANT_PREFIXES = ("test_",)
+
+
+def validate_table_prefix(prefix):
+    """Raise ValueError unless prefix is a valid, non-reserved tenant prefix."""
+    if not prefix or not _TENANT_PREFIX_RE.match(prefix):
+        raise ValueError(
+            f"Invalid tenant table_prefix {prefix!r}: lowercase letters, digits and "
+            "underscores, starting with a letter and ending in '_' (e.g. 'acme_')."
+        )
+    if any(prefix.startswith(r) for r in RESERVED_TENANT_PREFIXES):
+        raise ValueError(f"Tenant table_prefix {prefix!r} is reserved.")
+    return prefix
+
+
 class Tenant(BaseModel):
     """
     One business served by this backend (docs/MULTI_TENANCY_ROADMAP.md).
@@ -21,9 +42,9 @@ class Tenant(BaseModel):
     Platform table: it carries only the environment TABLE_PREFIX and needs no
     tenant context, because it is what the tenant context is built from.
 
-    - table_prefix: picks the tenant's own tables (e.g. "acme_" -> "acme_Orders").
-      Immutable after provisioning. "" is reserved for Sweet Vanilla's
-      migration (roadmap Phase 10).
+    - table_prefix: picks the tenant's own tables, after the environment
+      prefix (e.g. "nh_" + "acme_" -> "nh_acme_Orders"). Required, validated
+      by validate_table_prefix(), immutable after provisioning.
     - settings: per-tenant business settings (moved here from env in Phase 2).
     - legacy_token_secret: sign links with the raw master secret (Sweet
       Vanilla only, Phase 10). Used from Phase 2.

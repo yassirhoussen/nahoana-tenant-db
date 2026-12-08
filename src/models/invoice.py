@@ -195,6 +195,9 @@ class Invoice(BaseModel):
         credit_entry_id=None,
         active_pay_link_exp=None,
     ):
+        # Owning tenant: always the request's tenant, never a payload value.
+        # Set once; see BaseModel.current_tenant_id() / __setattr__.
+        self.tenant_id = self.current_tenant_id()
         self.invoice_id = invoice_id or self.generate_object_id()
         self.invoice_number = (
             invoice_number
@@ -289,6 +292,7 @@ class Invoice(BaseModel):
 
         return {
             "invoice_id": self.invoice_id,
+            "tenant_id": self.tenant_id,
             "invoice_number": self.invoice_number,
             "order_id": self.order_id,
             "client_id": self.client_id,

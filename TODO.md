@@ -23,11 +23,11 @@ Phases come from `docs/MULTI_TENANCY_ROADMAP.md`, which holds the scope and exit
 - `[missing]` Phase 8: usage metering (`UsageRecords`, platform usage report)
 - `[missing]` Phase 9: first production tenant (go-live runbook and gate)
 - `[missing]` Phase 10: Sweet Vanilla migration
-- `[missing]` **Copy `API_CONTRACT.md` (v7.0) to `nahoana-core-front`** per the API Contract Sync rule. That repo's working agreement is that its owner applies changes, so this was not done from here.
+- `[missing]` **Copy `API_CONTRACT.md` to `nahoana-core-front`** per the API Contract Sync rule. __BACKLOG__: deferred by the owner on 2026-12-07 until setup is complete (Phase 1 record, 1.4). The owner applies it in that repo.
 - `[missing]` **Before the first deploy to the prod function** (same AWS account as Sweet Vanilla):
   - set the handler to `quart_app.handler`, and memory and timeout to working values
   - align the Python runtime with the build
-  - set env vars: `X_API_KEY_PLATFORM`, `TABLE_PREFIX` (an environment prefix; each tenant adds its own non-empty prefix), new token secrets (never Sweet Vanilla's)
+  - set env vars: `X_API_KEY_PLATFORM`, `TABLE_PREFIX` (**`nh_` prod, `nh_test_` test**, enforced at startup), new token secrets (never Sweet Vanilla's)
   - create the platform tables (`POST /api/platform/setup-db`) and the first test tenant and its keys (by hand until `provision_tenant.py`, Phase 3)
   - add IAM for DynamoDB on that prefix only, plus SES send
   - test function exists (`test-nahoana-tenant-db`, reserved concurrency 2) and needs the same handler, runtime, env vars (its own `TABLE_PREFIX`, e.g. `test_nh_`) and IAM

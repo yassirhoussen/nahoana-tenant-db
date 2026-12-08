@@ -45,6 +45,9 @@ class ClientCreditEntry(BaseModel):
         valid_until=None,
         redeemed_at=None,
     ):
+        # Owning tenant: always the request's tenant, never a payload value.
+        # Set once; see BaseModel.current_tenant_id() / __setattr__.
+        self.tenant_id = self.current_tenant_id()
         self.credit_id = credit_id or self.generate_object_id()
         self.client_id = client_id
         self.amount = amount  # Decimal: positive=issued, negative=redeemed
@@ -61,6 +64,7 @@ class ClientCreditEntry(BaseModel):
 
         return {
             "credit_id": self.credit_id,
+            "tenant_id": self.tenant_id,
             "client_id": self.client_id,
             "amount": _str(self.amount),
             "reason": self.reason,

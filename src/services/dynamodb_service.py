@@ -18,9 +18,10 @@ logger = logging.getLogger(__name__)
 # Barrier 1: table names resolve per request to the tenant's own tables
 #            (BaseModel.get_table_name()).
 # Barrier 2: every record in a tenant table carries TENANT_FIELD. Writes
-#            stamp it from the tenant context (never from the payload); reads
-#            check it and raise TenantMismatchError on any other value, then
-#            strip it, so models and API responses never carry it.
+#            set it from the tenant context and refuse an item already
+#            carrying another tenant's id; reads check it and raise
+#            TenantMismatchError on any other value. Models carry it too, as
+#            a visible `tenant_id` attribute (BaseModel.current_tenant_id()).
 # Both barriers apply only when a model class is passed. A bare string table
 # name gets neither, so tenant data must always be accessed through its model.
 TENANT_FIELD = "tenant_id"
@@ -38,11 +39,23 @@ def _is_tenant_scoped(cls_or_name):
 
 
 def _stamp_tenant(cls_or_name, item: dict) -> dict:
-    """Return a copy of item stamped with the current tenant's id (tenant tables only)."""
+    """
+    Return a copy of item stamped with the current tenant's id (tenant tables
+    only). An item that already names a different tenant is refused: it means
+    a model built for one tenant is being written under another.
+    """
     if not _is_tenant_scoped(cls_or_name):
         return item
+    tenant_id = get_current_tenant().tenant_id
+    owner = item.get(TENANT_FIELD)
+    if owner is not None and owner != tenant_id:
+        logger.critical(
+            "[tenant_mismatch_write] table=%s request_tenant=%s item_tenant=%s",
+            resolve_table_name(cls_or_name), tenant_id, owner,
+        )
+        raise TenantMismatchError("Refusing to write another tenant's record")
     stamped = dict(item)
-    stamped[TENANT_FIELD] = get_current_tenant().tenant_id
+    stamped[TENANT_FIELD] = tenant_id
     return stamped
 
 
@@ -52,8 +65,8 @@ def check_tenant_items(cls_or_name, items):
     current tenant's id. A record with no id is accepted only for a tenant
     flagged allow_untagged_records (Sweet Vanilla before its backfill,
     roadmap Phase 10). Any other value raises TenantMismatchError; it means
-    barrier 1 failed, so it is logged as critical. Returns the items with
-    TENANT_FIELD removed. Raw dicts in, raw dicts out.
+    barrier 1 failed, so it is logged as critical. Returns the items
+    unchanged (TENANT_FIELD kept). Raw dicts in, raw dicts out.
     """
     if not _is_tenant_scoped(cls_or_name):
         return list(items)
@@ -67,7 +80,7 @@ def check_tenant_items(cls_or_name, items):
                 resolve_table_name(cls_or_name), tenant.tenant_id, owner,
             )
             raise TenantMismatchError("Record does not belong to the current tenant")
-        checked.append({k: v for k, v in item.items() if k != TENANT_FIELD})
+        checked.append(item)
     return checked
 
 

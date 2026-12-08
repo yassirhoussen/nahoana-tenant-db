@@ -60,6 +60,9 @@ class User(BaseModel):
         updated_at=None,
         client_id=None,
     ):
+        # Owning tenant: always the request's tenant, never a payload value.
+        # Set once; see BaseModel.current_tenant_id() / __setattr__.
+        self.tenant_id = self.current_tenant_id()
         self.user_id = user_id or self.generate_object_id()
         self.username = username
         self.email = email
@@ -112,6 +115,7 @@ class User(BaseModel):
     def to_dict(self):
         return {
             "user_id": self.user_id,
+            "tenant_id": self.tenant_id,
             "username": self.username,
             "email": self.email,
             "phone": self.phone,

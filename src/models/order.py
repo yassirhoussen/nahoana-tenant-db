@@ -158,6 +158,9 @@ class Order(BaseModel):
         access_token_hash=None,  # SHA-256 hash of the ecom capability token; never store plaintext
         active_order_link_exp=None,  # unix seconds; exp of the most-recently-minted derived order-view link token
     ):
+        # Owning tenant: always the request's tenant, never a payload value.
+        # Set once; see BaseModel.current_tenant_id() / __setattr__.
+        self.tenant_id = self.current_tenant_id()
         self.order_id = order_id or self.generate_object_id()
         self.order_number = (
             order_number
@@ -193,6 +196,7 @@ class Order(BaseModel):
     def to_dict(self):
         return {
             "order_id": self.order_id,
+            "tenant_id": self.tenant_id,
             "order_number": self.order_number,
             "client_id": self.client_id,
             "orderItems": [

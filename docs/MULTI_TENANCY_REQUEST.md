@@ -93,7 +93,7 @@ that, a tenant can't be spoofed by setting a header or a body field.
 |---|---|---|---|
 | Acme (example) | `sk_…` (Acme admin) | `sk_…` (Acme ecom) | `acme_` |
 | Bakery B (example) | `sk_…` (B admin) | `sk_…` (B ecom) | `bakeryb_` |
-| Sweet Vanilla (after migration) | new keys issued at migration | new keys issued at migration | `""` (its existing tables) |
+| Sweet Vanilla (after migration) | new keys issued at migration | new keys issued at migration | its own prefix; data copied in at migration |
 
 Request flow:
 
@@ -130,14 +130,15 @@ table = TABLE_PREFIX (environment) + tenant.table_prefix + base_table_name
 
 | Tenant / environment | Orders table | Clients table |
 |---|---|---|
-| Acme, prod | `acme_Orders` | `acme_Clients` |
-| Acme, test | `test_acme_Orders` | `test_acme_Clients` |
-| Sweet Vanilla after migration, prod | `Orders` (its existing table) | `Clients` (its existing table) |
+| Acme, prod (`TABLE_PREFIX=nh_`) | `nh_acme_Orders` | `nh_acme_Clients` |
+| Acme, test (`TABLE_PREFIX=nh_test_`) | `nh_test_acme_Orders` | `nh_test_acme_Clients` |
+| Platform tables, prod / test | `nh_Tenants` / `nh_test_Tenants` | — |
 
-**The empty prefix `""` is reserved for Sweet Vanilla's migration.** Every
-other tenant must have a non-empty prefix ending in `_`, and the provisioning
-script refuses an empty one. This keeps new tenants from ever colliding with
-Sweet Vanilla's existing table names.
+**Every table starts with `nh_` (prod) or `nh_test_` (test)** (owner rule,
+2026-12-07, enforced at startup in production). Every tenant needs a valid,
+non-empty prefix ending in `_` (`test_` is reserved). Sweet Vanilla's
+unprefixed tables are therefore unreachable from this backend; its migration
+copies its data into `nh_` tables (Phase 10 record, 10.3).
 
 What this guarantees:
 
@@ -191,7 +192,7 @@ a tenant prefix. They're marked `tenant_scoped = False`.
 | `tenant_id` | `sweet-vanilla`, `acme` | Stable identifier |
 | `name` | `Sweet Vanilla` | |
 | `status` | `active` / `suspended` | A suspended tenant's keys are rejected |
-| `table_prefix` | `acme_` (`""` reserved for Sweet Vanilla) | Immutable after provisioning |
+| `table_prefix` | `acme_` (required; `test_` reserved) | Immutable after provisioning |
 | `settings` | map | Business settings that move out of `config` (see section 4) |
 | `created_at`, `updated_at` | | |
 
@@ -359,8 +360,10 @@ roadmap phases as follows:
    `sw-db-lambda`, and the seeded tests (`tests/test_payment_integrity.py`,
    `tests/test_preorder_client_identity.py`) still pass.
 8. Order and invoice numbers carry each tenant's prefix.
-9. Provisioning refuses an empty `table_prefix` and refuses to set
-   `legacy_token_secret` (both reserved for Sweet Vanilla's migration).
+9. Provisioning refuses an invalid or reserved `table_prefix` (empty, not
+   ending in `_`, `test_`) and refuses to set `legacy_token_secret`
+   (reserved for Sweet Vanilla's migration). In production the Lambda won't
+   start unless `TABLE_PREFIX` is `nh_` or `nh_test_`.
 10. A record carrying tenant A's `tenant_id`, planted in tenant B's table,
     raises `TenantMismatchError` when read with B's key, and a `tenant_id`
     sent in a request body is ignored.

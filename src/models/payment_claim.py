@@ -19,6 +19,9 @@ class PaymentClaim(BaseModel):
     provisioned_throughput = None
 
     def __init__(self, claim_key, payment_id, created_at=None):
+        # Owning tenant: always the request's tenant, never a payload value.
+        # Set once; see BaseModel.current_tenant_id() / __setattr__.
+        self.tenant_id = self.current_tenant_id()
         self.claim_key = claim_key
         self.payment_id = payment_id
         self.created_at = created_at or datetime.now().isoformat()
@@ -30,6 +33,7 @@ class PaymentClaim(BaseModel):
     def to_dict(self):
         return {
             "claim_key": self.claim_key,
+            "tenant_id": self.tenant_id,
             "payment_id": self.payment_id,
             "created_at": self.created_at,
         }

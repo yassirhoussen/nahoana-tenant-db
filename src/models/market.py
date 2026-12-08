@@ -73,6 +73,9 @@ class Market(BaseModel):
         notes=None,
         messages=None,
     ):
+        # Owning tenant: always the request's tenant, never a payload value.
+        # Set once; see BaseModel.current_tenant_id() / __setattr__.
+        self.tenant_id = self.current_tenant_id()
         self.market_id = market_id or self.generate_object_id()
         self.name = name
         self.status = status or MarketStatus.ACTIVE
@@ -97,6 +100,7 @@ class Market(BaseModel):
     def to_dict(self):
         return {
             "market_id": self.market_id,
+            "tenant_id": self.tenant_id,
             "name": self.name,
             "status": self.status,
             "start_date": self.start_date,

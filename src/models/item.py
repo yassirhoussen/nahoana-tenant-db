@@ -256,6 +256,9 @@ class Item(BaseModel):
         customization_groups=None,
         sort_order=None,
     ):
+        # Owning tenant: always the request's tenant, never a payload value.
+        # Set once; see BaseModel.current_tenant_id() / __setattr__.
+        self.tenant_id = self.current_tenant_id()
         self.item_id = item_id or self.generate_object_id()
         self.name = name
         self.quantity = safe_int(quantity)
@@ -313,6 +316,7 @@ class Item(BaseModel):
     def to_dict(self):
         return {
             "item_id": self.item_id,
+            "tenant_id": self.tenant_id,
             "name": self.name,
             "quantity": safe_int(self.quantity),
             "price": safe_decimal(self.price),

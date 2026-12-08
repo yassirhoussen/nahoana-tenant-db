@@ -78,8 +78,10 @@ config = {
     "ENVIRONMENT": os.getenv("ENVIRONMENT", "development"),
     # Environment prefix, prepended to every table name before the tenant's
     # own prefix: TABLE_PREFIX + tenant.table_prefix + base name, e.g.
-    # "test_" + "acme_" + "Orders". Platform tables (Tenants, TenantApiKeys)
-    # get only this prefix. See BaseModel.get_table_name().
+    # "nh_test_" + "acme_" + "Orders". Platform tables (Tenants,
+    # TenantApiKeys) get only this prefix. See BaseModel.get_table_name().
+    # Owner rule (2026-12-07): "nh_" for the prod Lambda, "nh_test_" for the
+    # test Lambda. Enforced in production by _check_table_prefix() below.
     "TABLE_PREFIX": os.getenv("TABLE_PREFIX", ""),
     "ADMIN_URL": os.getenv("ADMIN_URL", "http://localhost:4000/"),
     # Tenant API keys live hashed in the TenantApiKeys table (one set per
@@ -168,3 +170,25 @@ config = {
     # Shared by Order.order_number and Invoice.invoice_number — one tenant, one prefix.
     "ORDER_NUMBER_TENANT_PREFIX": os.getenv("ORDER_NUMBER_TENANT_PREFIX", "NH"),
 }
+
+
+# Every table this backend touches must start with "nh_" in production.
+# The AWS account is shared with Sweet Vanilla, whose tables are unprefixed
+# ("Orders", "Clients", ...): this makes them unreachable from here, even by
+# a misconfigured deployment. Checked at import, so a bad deployment fails on
+# cold start instead of serving traffic.
+ALLOWED_TABLE_PREFIXES = ("nh_", "nh_test_")
+
+
+def _check_table_prefix():
+    if config["ENVIRONMENT"] != "production":
+        return
+    if config["TABLE_PREFIX"] not in ALLOWED_TABLE_PREFIXES:
+        raise RuntimeError(
+            f"TABLE_PREFIX must be one of {ALLOWED_TABLE_PREFIXES} in production "
+            f"(got {config['TABLE_PREFIX']!r}): 'nh_' for the prod Lambda, "
+            "'nh_test_' for the test Lambda."
+        )
+
+
+_check_table_prefix()

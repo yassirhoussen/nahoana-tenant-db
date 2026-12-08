@@ -21,7 +21,6 @@ from Sweet Vanilla's `sw-db-lambda` @ `e180593`. Design:
    forked from it, rather than from scratch.
 4. Sweet Vanilla migrates onto this backend **later, once proven**. Keep
    payloads, token formats, env var names and base table names compatible.
-   The table prefix `""` is reserved for Sweet Vanilla.
 5. Repo: `nahoana-tenant-db`, local path `nahoana-tenants/nahoana-tenant-db`,
    next to `nahoana-core-front`.
 6. **Records carry `tenant_id`**, stamped on write and checked on every read,
@@ -55,23 +54,23 @@ Its state when checked (console defaults, nothing deployed):
   timeout, reserved concurrency 2. Like prod, it still has the console's
   default handler and Python runtime, no env vars, and a Logs-only role.
 
-**Safety:** because the account is shared, the seeded code with an empty
-`TABLE_PREFIX` would address Sweet Vanilla's production tables (`Orders`,
-`Clients`, …). Today only the role's lack of DynamoDB permissions prevents
-that. Before any deploy:
-1. set a non-empty `TABLE_PREFIX`
-2. grant IAM only on that prefix, never on unprefixed tables
+**Table naming (owner rule, 2026-12-07):** every table of the prod Lambda
+starts with `nh_`, every table of the test Lambda with `nh_test_`
+(`TABLE_PREFIX`). In production the app refuses to start otherwise, so
+Sweet Vanilla's unprefixed tables in the shared account are unreachable.
+IAM should grant `nh_*` (prod, with a deny on `nh_test_*`) and `nh_test_*`
+(test) only (3.Q2).
 
 **Open questions:** numbered per phase in `docs/multi-tenancy/` (index:
 `docs/multi-tenancy/README.md`). The next phase's questions (Phase 2: 2.Q1–Q5,
 or Phase 3: 3.Q1–Q5 if AWS setup comes first) need answers before that work.
 
 **Next action:**
-1. Copy `API_CONTRACT.md` (v7.0) to `nahoana-core-front` (owner, per that
-   repo's working agreement).
-2. Answer the next phase's open questions, then either Phase 2 (tenant
-   settings and branding: 2.Q1–Q5) or AWS setup and a first deploy to the
-   test function (Phase 3: 3.Q1–Q5).
+1. Set everything up first (owner, 2026-12-07). Answer the next phase's open
+   questions, then either Phase 2 (tenant settings and branding: 2.Q1–Q5)
+   or AWS setup and a first deploy to the test function (Phase 3: 3.Q1–Q5).
+2. Only after setup: copy `API_CONTRACT.md` to `nahoana-core-front`. This is
+   deferred by the owner (Phase 1 record, 1.4).
 
 ## Session log
 
@@ -157,8 +156,9 @@ or Phase 3: 3.Q1–Q5 if AWS setup comes first) need answers before that work.
     `POST /api/platform/setup-db`; `POST /api/setup-db` is tenant-admin only
   - `BaseModel`: `table_name` → `base_table_name` plus `get_table_name()`
     per request; IDs no longer carry prefixes
-  - `dynamodb_service.py`: `tenant_id` stamped on every write and checked,
-    then stripped, on every read (`check_tenant_items()`)
+  - `dynamodb_service.py`: `tenant_id` stamped on every write and checked
+    on every read (`check_tenant_items()`); originally stripped on read,
+    now kept and visible on the models (see the 2026-12-07 entry below)
   - `BaseDAO`: per-tenant cache namespace; `batch_get` checked; tenant errors
     re-raised unwrapped
   - `PaymentClaimDAO`: raw read checked
@@ -192,3 +192,37 @@ or Phase 3: 3.Q1–Q5 if AWS setup comes first) need answers before that work.
   (tenant foundation)", pushed to `origin/main` (the first commit on the
   repo). Secret scan before committing: no AWS identifiers or keys;
   `.deploy.env` stays ignored.
+
+### 2026-12-07: API contract copy deferred
+- The owner decided not to copy `API_CONTRACT.md` to `nahoana-core-front`
+  until setup is complete. Recorded as 1.4 in the Phase 1 record, and in
+  `TODO.md` (backlog).
+
+### 2026-12-07: table naming rule
+- Owner rule: tables start with `nh_` (prod) and `nh_test_` (test). Recorded
+  as 3.3 in the Phase 3 record.
+- Enforced in code:
+  - `_check_table_prefix()` in `config.py` refuses any other `TABLE_PREFIX`
+    in production
+  - `validate_table_prefix()` on tenants (non-empty, `_`-terminated, `test_`
+    reserved)
+  - `get_table_name()` refuses an empty tenant prefix
+- Tests now use `nh_test_` and add `check_prefix_rules`; all 18 checks pass.
+- Consequence: Sweet Vanilla's migration (Phase 10) becomes a data copy into
+  `nh_` tables instead of reusing its tables (10.3). Awaiting owner
+  confirmation (10.Q5).
+
+### 2026-12-07: `tenant_id` visible on the models
+- Owner asked for `tenant_id` to be explicit on the models rather than
+  implicit in the storage layer (Phase 1 record, 1.6 / 1.D12, superseding
+  1.D2).
+- The 13 tenant table models set `self.tenant_id = self.current_tenant_id()`
+  in `__init__` and return it from `to_dict()`, so it's in API responses
+  (`API_CONTRACT.md` v7.1). `from_dict()` never reads it; it's set-once
+  (`BaseModel.__setattr__`).
+- Storage layer: no longer strips `tenant_id` on read; a write whose item
+  names another tenant now raises `TenantMismatchError`.
+- Tests: isolation suite asserts `tenant_id` in responses, an update body
+  can't change it, and a model built for A can't be saved under B. The
+  payment race test now runs its threads in a copy of the tenant context.
+  All three suites pass.
