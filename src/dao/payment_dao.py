@@ -1,0 +1,41 @@
+import random
+import time
+from datetime import datetime
+
+from src.dao.base_dao import BaseDAO
+from src.models.payment import Payment
+from src.models.payment_claim import PaymentClaim
+from src.services.dynamodb_service import transact_put
+
+_MAX_CONFLICT_ATTEMPTS = 6
+
+class PaymentDAO(BaseDAO):
+    model_cls = Payment
+
+    @classmethod
+    def save_with_claim(cls, payment):
+        """
+        Claim payment.transaction_number and save the payment in one
+        transaction. Returns False, writing nothing, if the number is
+        already claimed.
+        """
+        payment.updated_at = datetime.now()
+        claim = PaymentClaim(
+            claim_key=PaymentClaim.key_for(payment.transaction_number),
+            payment_id=payment.payment_id,
+        )
+        for attempt in range(_MAX_CONFLICT_ATTEMPTS):
+            reasons = transact_put([
+                (PaymentClaim, claim, "attribute_not_exists(claim_key)"),
+                (Payment, payment, None),
+            ])
+            if reasons is None:
+                return True
+            if reasons[0] == "ConditionalCheckFailed":
+                return False
+            # Simultaneous requests can collide before either has committed;
+            # DynamoDB leaves retrying that to the caller.
+            if "TransactionConflict" not in reasons:
+                break
+            time.sleep(random.uniform(0, 0.05 * (attempt + 1)))
+        raise RuntimeError(f"Payment transaction cancelled: {reasons}")

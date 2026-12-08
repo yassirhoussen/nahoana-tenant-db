@@ -1,0 +1,437 @@
+# Multi-Tenancy Roadmap: every phase to true multi-tenancy
+
+> Status (2026-12-07): **Phases 0 and 1 done** (uncommitted). Phases 2–10 are not started.
+> Core design and rationale: [MULTI_TENANCY_REQUEST.md](MULTI_TENANCY_REQUEST.md).
+> Current state and next action: the "Resume here" block in [../WORK_STATE.md](../WORK_STATE.md).
+> **Per-phase records** (questions, answers, decisions, resolution): [multi-tenancy/](multi-tenancy/README.md).
+
+## What "true multi-tenancy" means here
+
+One deployed backend serves every Nahoana business. For each tenant, all of
+the following hold:
+
+- **Identity:** every request is tied to exactly one tenant by its
+  credential (API key or staff session), never by anything the caller types.
+- **Data:** a tenant's data can't be read, written, listed, counted or
+  leaked into another tenant's responses, logs or emails.
+- **Configuration:** store details, tax, language, currency, branding and
+  email sender all belong to the tenant, not the deployment.
+- **Staff:** a tenant's staff can only ever act in their own tenant, and
+  their role is enforced by the backend.
+- **Operations:** tenants can be created, suspended, offboarded, migrated,
+  observed and measured one at a time, and one tenant can't degrade the
+  others.
+
+## Principles
+
+1. **The credential identifies the tenant.** An API key, or a staff session
+   issued at login, resolves to one `tenant_id`. Callers never send a
+   tenant ID.
+2. **Two independent barriers.** Each tenant has its own tables
+   (`<prefix>Orders`), **and** every record carries a `tenant_id` that is
+   checked on every read. A bug in either barrier alone can't leak data.
+3. **Fail closed.** With no resolved tenant, any database access, setting
+   read or email send raises an error. Nothing falls back to a default
+   tenant.
+4. **Platform operations need a platform credential.** Creating,
+   suspending or exporting tenants is never possible with a tenant's own key
+   or staff session.
+5. **Sweet Vanilla compatibility.** Routes, payloads, token formats, env var
+   names and base table names stay compatible with `sw-db-lambda`. The table
+   prefix `""` and the `legacy_token_secret` flag are reserved for Sweet
+   Vanilla's migration (Phase 10).
+
+## Phase overview
+
+| # | Phase | Goal | Depends on | Record |
+|---|---|---|---|---|
+| 0 | Seed | Fork of `sw-db-lambda` with Sweet Vanilla defaults removed | — (**done**) | [record](multi-tenancy/PHASE_00_SEED.md) |
+| 1 | Tenant foundation | Every request runs as exactly one tenant, with two data barriers | 0 (**done 2026-12-07**) | [record](multi-tenancy/PHASE_01_TENANT_FOUNDATION.md) |
+| 2 | Tenant settings and branding | Nothing business-specific comes from env | 1 | [record](multi-tenancy/PHASE_02_SETTINGS_AND_BRANDING.md) |
+| 3 | Provisioning and test environment | A tenant can be created reliably on a real Lambda | 1, 2, AWS account decision | [record](multi-tenancy/PHASE_03_PROVISIONING_AND_TEST_ENV.md) |
+| 4 | Staff auth for the shared admin console | Staff of tenant A can only act in tenant A, with roles enforced | 1, 3 | [record](multi-tenancy/PHASE_04_STAFF_AUTH_SHARED_CONSOLE.md) |
+| 5 | Localization | Tenants outside NB / Canada work correctly | 2 | [record](multi-tenancy/PHASE_05_LOCALIZATION.md) |
+| 6 | Observability and noisy-neighbour limits | Every tenant is visible on its own and can't degrade others | 1, 3 | [record](multi-tenancy/PHASE_06_OBSERVABILITY_AND_LIMITS.md) |
+| 7 | Tenant lifecycle | Suspend, rotate keys, offboard, export, migrate schemas | 3 | [record](multi-tenancy/PHASE_07_TENANT_LIFECYCLE.md) |
+| 8 | Usage metering and billing data | Per-tenant monthly usage is recorded | 1, 7 (platform API) | [record](multi-tenancy/PHASE_08_USAGE_METERING.md) |
+| 9 | First production tenant | A real external tenant goes live | Go-live gate below | [record](multi-tenancy/PHASE_09_FIRST_PRODUCTION_TENANT.md) |
+| 10 | Sweet Vanilla migration | Sweet Vanilla runs here; `sw-db-lambda` is retired | 9, proven in production | [record](multi-tenancy/PHASE_10_SWEET_VANILLA_MIGRATION.md) |
+
+---
+
+## Phase 0: Seed (done 2026-12-07)
+
+- Repo seeded from `sw-db-lambda` @ `e180593`, with fresh history.
+- `build_lambda.sh` requires `--func_name` and refuses Sweet Vanilla's
+  functions.
+- Sweet Vanilla defaults removed from `src/config/config.py` and the payment
+  emails.
+- `CLAUDE.md`, `TODO.md`, `PORTING.md` and `WORK_STATE.md` set up for the new
+  repo.
+
+**Exit criteria (met):** the seeded tests pass; `/api/health` returns 200;
+an unauthenticated call returns 401.
+
+## Phase 1: Tenant foundation (done 2026-12-07)
+
+**As built:** see the [Phase 1 record](multi-tenancy/PHASE_01_TENANT_FOUNDATION.md)
+for decisions made while building (D1–D11), the resolution and the test
+results. The scope below is the original plan.
+
+**Goal:** every request runs as exactly one tenant, and a tenant's data is
+protected by two independent barriers.
+
+**Scope**
+- **Tenant context:** new `src/utils/tenant_context.py`. A `ContextVar`
+  holds the current tenant; `get_current_tenant()` raises if none is set.
+  Async tasks copy the context, so fire-and-forget email sends inherit it.
+  Verify each background send.
+- **Registry (platform tables)** keep only the environment `TABLE_PREFIX`:
+  - `Tenants`: `tenant_id`, `name`, `status`, `table_prefix`, `settings`,
+    `legacy_token_secret`, `allow_untagged_records`
+  - `TenantApiKeys`: `key_hash` (SHA-256), `tenant_id`, `scope`, `status`,
+    `label`
+  - DAOs cached with the existing TTL cache (`src/services/cache.py`)
+- **Auth:** `check_api_key()` in `quart_app.py` hashes the key, resolves the
+  tenant, and checks that both key and tenant are active. It sets
+  `g.api_scope`, `g.tenant` and the context. Remove the single
+  `X_API_KEY_ADMIN` / `X_API_KEY_ECOM`. Add `X_API_KEY_PLATFORM` (env, no
+  default) for platform routes.
+- **Barrier 1, tables per tenant:**
+  - rename each model's `table_name` to `base_table_name`
+  - add `BaseModel.get_table_name()`, which builds
+    `TABLE_PREFIX + tenant.table_prefix + base_table_name`
+  - replace the ~25 `.table_name` reads (`base_dao.py`,
+    `dynamodb_service.py`, `db_setup.py`, `base_model.py`, scripts)
+  - remove the import-time prefixing in `__init_subclass__`
+  - `generate_object_id()` uses `base_table_name`, so IDs don't reveal the
+    tenant
+- **Barrier 2, record stamp:**
+  - `BaseModel.to_dict()` / save writes `tenant_id` from the context
+    (never from the payload)
+  - every `BaseDAO` read path (`get`, `batch_get`, `scan`,
+    `find_by_attribute`, `get_by_secondary_key`, `list_page`,
+    `list_page_by_gsi`) raises `TenantMismatchError` on a record whose
+    `tenant_id` differs from the context's, and logs it as critical
+  - a record with no `tenant_id` is rejected too, except on a tenant flagged
+    `allow_untagged_records` (Sweet Vanilla before backfill, Phase 10)
+  - `tenant_id` is never accepted from a request body (`from_dict()`
+    ignores it)
+- **Tests:** `tests/test_tenant_isolation.py` runs against local DynamoDB,
+  in the style of `tests/test_payment_integrity.py`.
+
+**Key files:** `quart_app.py`, `src/models/base_model.py`, every model,
+`src/dao/base_dao.py`, `src/services/dynamodb_service.py`,
+`src/utils/db_setup.py`, new `src/utils/tenant_context.py`,
+`src/models/tenant.py`, `src/models/tenant_api_key.py`,
+`src/dao/tenant_dao.py`, `src/dao/tenant_api_key_dao.py`.
+
+**Exit criteria**
+1. With tenants A and B, every endpoint called with B's key returns `404`
+   (or an empty list) for A's records. Analytics excludes A's data.
+2. An unknown, revoked or suspended-tenant key returns `401`.
+3. A DAO call with no tenant context raises an error and touches no table.
+4. A record planted with A's `tenant_id` inside B's table raises
+   `TenantMismatchError` when read with B's key. This proves barrier 2
+   works on its own.
+5. A `tenant_id` sent in a request body is ignored.
+6. The seeded tests still pass.
+
+## Phase 2: Tenant settings and branding
+
+**Goal:** nothing business-specific comes from env; each tenant's emails and
+calculations use its own settings.
+
+**Scope**
+- `get_setting(key)` in `src/config/tenant_settings.py` reads
+  `Tenant.settings`. Platform-wide keys stay in `config`: AWS, pagination,
+  `MAX_*_TTL_SECONDS`, `ECOM_ALLOWED_ROUTES`, `TABLE_PREFIX`.
+- Move these reads to `get_setting()`:
+  - store address
+  - `STORE_NAME`, `STORE_EMAIL`, `SES_SOURCE_EMAIL`
+  - tax rate, `DELIVERY_PRICING`, `DELIVERY_TAXABLE`, `TIP_TAXABLE`
+  - order-number prefix
+  - `SEND_ORDER_*` email flags
+  - `ADMIN_URL` and shop/order-view URLs
+
+  Call sites: `order_logic.py`, `notification_management.py`,
+  `email_service.py`, `delivery_management.py`, `address_calc.py`,
+  `base_model.py`, `payment_logic.py`, `user_management.py`.
+- **Branding:** a `branding` dict (name, logo URL, colours, contact email,
+  footer address) is passed to every template in `src/email_template/*`.
+  This removes the ~40 hard-coded Sweet Vanilla strings and the subjects in
+  `notification_management.py` / `user_management.py`.
+- **SES:** each tenant's sender must be a verified SES identity (its domain
+  or address). `EmailService` sends from the tenant's sender and refuses an
+  unverified or empty one with a logged error, never falling back to
+  another tenant's sender.
+- **Token keys:** pay-link and order-view tokens are signed with
+  `HMAC(master, tenant_id)` (`access_control.py`,
+  `pay_link_access_control.py`). A tenant with `legacy_token_secret` signs
+  with the raw master secret.
+- **Geocoding:** replace the User-Agent `py-sw-online-order`
+  (`src/utils/address_calc.py:35`) with a platform value.
+
+**Exit criteria**
+1. A grep finds no tenant-specific value in `config.py` or the templates.
+2. Two tenants with different store addresses, tax rates and senders get
+   correct, separate order summaries and emails.
+3. A token minted for tenant A returns `403` on tenant B.
+4. A tenant with no verified sender fails the send, logs it, and leaves the
+   order or payment request unaffected.
+
+## Phase 3: Provisioning and test environment
+
+**Goal:** a tenant can be created reliably on a real deployed Lambda.
+
+**Decision first:** same AWS account as Sweet Vanilla, or a separate one
+(see Open decisions).
+
+**Scope**
+- `scripts/provision_tenant.py` takes `--env-file`, `--tenant-id`, `--name`,
+  `--prefix` and `--settings <json>`. It:
+  - upserts the tenant
+  - creates every tenant table via `setup_all_tables()`, including
+    `PaymentClaims`
+  - generates admin and ecom keys, prints them once and stores their hashes
+  - refuses an empty prefix, a prefix not ending in `_`, a prefix already in
+    use, and `legacy_token_secret`
+- `POST /api/setup-db` acts on the calling tenant's tables.
+- A test Lambda for this repo, with its own `.env.test`, deployed with
+  `build_lambda.sh --stage test --func_name <name>`.
+- IAM: the Lambda role is granted `table/<env><prefix>*` per tenant, plus
+  the registry tables. It is never granted Sweet Vanilla's tables before
+  Phase 10.
+- Two test tenants provisioned. The isolation suite runs against the real
+  test Lambda.
+
+**Exit criteria:** a fresh tenant is usable end to end (catalogue, order,
+payment, pay-link, emails) on the test Lambda within one script run. The
+isolation suite passes against real DynamoDB.
+
+## Phase 4: Staff auth for the shared admin console
+
+**Goal:** one admin console serves every tenant, and staff of tenant A can
+only ever act in tenant A, with roles enforced by the backend.
+
+**Scope**
+- **Console key** (scope `console`, platform-level, held only by the shared
+  admin console). On its own it can call only the login, OTP,
+  forgot/reset-password and logout routes.
+- **Tenant-aware login:** `/api/users/login` takes a tenant identifier
+  (slug field or subdomain; see Open decisions) plus email and password. The
+  OTP flow is unchanged. On success the backend returns a signed **staff
+  session**:
+  - claims: `tenant_id`, `user_id`, `role`, `exp`, `session_version`
+  - HMAC or JWT, with a platform secret `STAFF_SESSION_SECRET` (no default)
+- **Every other console call** sends the console key plus `X-Staff-Session`.
+  `check_api_key()` resolves the tenant from the session, never from the
+  console key, and checks that the user is still active and that
+  `session_version` matches.
+- **Revocation:** disabling a user, changing their role or resetting their
+  password bumps `session_version`, so existing sessions die on the next
+  call.
+- **Server-side role enforcement:** a shared console can't be trusted to
+  gate roles. Wire role checks per route (replace the unused `role_required`
+  in `src/services/auth_service.py` with a decorator that reads the staff
+  session). Map today's console role rules (`UserRole`) into a route → role
+  table.
+- Tenant admin keys stay for scripts and integrations, and are never handed
+  to a browser.
+- **Out of scope here:** building or adapting the shared admin console
+  itself, which is a separate repo. This phase defines and documents its
+  contract in `API_CONTRACT.md`.
+
+**Exit criteria**
+1. A tenant A staff session can never reach tenant B data, even if a tenant
+   B ID is put in the URL.
+2. A `VIEWER` session is rejected (`403`) on write routes.
+3. Disabling a user kills their session within one call.
+4. The console key alone can't reach any data route.
+
+## Phase 5: Localization
+
+**Goal:** tenants outside New Brunswick, or outside Canada, are calculated
+and emailed correctly.
+
+**Scope**
+- Tenant settings gain `locales` (e.g. `["fr-CA", "en-CA"]`), `currency`
+  and `timezone`. Order cutoff and date logic use the tenant's time zone.
+- **Tax model:** replace the single `NB_TAX_RATE` with a list of named tax
+  components per tenant (or per region), for example HST 15%, or GST 5% +
+  QST 9.975%, each with taxable rules.
+  - The order summary and invoices carry `taxes: [{name, rate, amount}]`
+    alongside the existing `tax` total, so existing consumers keep working.
+  - This is a versioned `API_CONTRACT.md` change.
+- **Emails:** templates are rendered per locale, replacing the hard-coded
+  bilingual FR/EN subjects and bodies. A tenant with two locales keeps the
+  bilingual layout.
+- Distance units (km or mi) and currency formatting come from settings.
+
+**Exit criteria:** a Québec test tenant gets GST + QST lines and French
+emails. An Ontario test tenant gets HST and English-only emails. Sweet
+Vanilla-shaped settings reproduce today's output exactly.
+
+## Phase 6: Observability and noisy-neighbour limits
+
+**Goal:** each tenant can be observed on its own, and no tenant can degrade
+or hide in another's traffic.
+
+**Scope**
+- **Logs:** structured JSON logging with `tenant_id`, `api_scope` and a
+  request ID on every line, via a logging filter that reads the tenant
+  context. Never log keys, tokens or secrets.
+- **Metrics:** per-tenant CloudWatch metrics (Embedded Metric Format) for
+  requests, errors, latency, orders, payments and email sends. Alarms for
+  error rate, `TenantMismatchError` (any occurrence is critical) and email
+  failures.
+- **Rate limits:**
+  - per-tenant, per-scope fixed-window counter in DynamoDB (one conditional
+    update per request); over the limit returns `429` with `Retry-After`
+  - limits live in tenant settings, with platform defaults
+- **Email caps:** a daily per-tenant send cap, so one tenant can't burn the
+  shared SES reputation or quota.
+- **Capacity notes:** Lambda concurrency is shared; consider reserved
+  concurrency for the platform. Tenant tables use on-demand capacity, so one
+  tenant's load doesn't throttle another's tables.
+
+**Exit criteria:** dashboards show traffic per tenant. A load test on tenant
+A hits `429` while tenant B's latency stays within its normal range. A
+planted mismatch fires the critical alarm.
+
+## Phase 7: Tenant lifecycle
+
+**Goal:** tenants can be suspended, rotated, offboarded and evolved safely,
+one at a time or all together.
+
+**Scope**
+- **Platform API** `/api/platform/tenants`, platform key only:
+  - create (wrapping the provisioning logic)
+  - get / list
+  - update settings
+  - suspend and reactivate (instant through the cache TTL; suspended
+    returns `401`)
+  - rotate keys (issue new, overlap window, revoke old)
+- **Offboarding:**
+  - export every tenant table to JSON in S3 (`scripts/export_tenant.py`)
+  - mark the tenant `offboarding`
+  - after the retention period, delete its tables and keys; the registry row
+    is kept as `deleted` for audit
+- **Backups:** point-in-time recovery enabled on every tenant table at
+  provisioning. A documented single-tenant restore procedure.
+- **Schema migrations:** `scripts/migrate_all_tenants.py` applies a named
+  migration (new GSI, backfill, attribute rename) to every active tenant's
+  tables. It is idempotent, records per-tenant results, and can resume after
+  a failure. Existing scripts (`backfill_sort_order.py`,
+  `backfill_payment_claims.py`, `seed_from_csv.py`) gain `--tenant` and
+  `--all-tenants`.
+- **Upstream ports:** each fix ported from `sw-db-lambda` (`PORTING.md`)
+  that needs a table change goes through the migration runner.
+
+**Exit criteria:** create, suspend, reactivate, rotate, export and delete
+all work on the test Lambda. A new GSI is rolled out to all test tenants by
+one runner command and re-running it changes nothing.
+
+## Phase 8: Usage metering and billing data
+
+**Goal:** we know what each tenant used each month, so tenants can be
+invoiced. Invoicing itself stays outside this backend.
+
+**Scope**
+- A platform table `UsageRecords` keyed by `(tenant_id, YYYY-MM)`, with
+  atomic counters for orders created, payments recorded (count and volume),
+  emails sent and API calls.
+- Counters are incremented at existing choke points:
+  - `check_api_key()`: API calls
+  - `POST /orders/create` and `/preorders/create`: orders
+  - `PaymentLogic.create_payment`: payments
+  - `EmailService.send_email`: emails
+
+  Increments are fire-and-forget, so a failed increment never fails the
+  request.
+- `GET /api/platform/usage?month=` with the platform key returns all tenants
+  for a month, or one tenant over a range. There's also a CSV export.
+
+**Exit criteria:** a month of test activity reports counts matching the
+records actually created per tenant.
+
+## Phase 9: First production tenant
+
+**Goal:** a real external business is live.
+
+**Scope:** a go-live runbook (`docs/RUNBOOK_TENANT_GO_LIVE.md`) covering:
+- prod deploy
+- provisioning
+- SES identity verification
+- the tenant's `nahoana-core-front` shop configured with its ecom key
+- staff accounts in the shared admin console
+- monitoring and alarms
+- support contacts
+- a rollback step (suspend the tenant)
+
+**Go-live gate (all required):**
+- Phases 1, 2, 3, 4 and 6 complete.
+- The suspend and key-rotation parts of Phase 7 complete.
+- Phase 5 complete **if** the tenant's tax or language setup differs from
+  what Phase 2 settings can express (a single tax rate, the existing
+  bilingual templates).
+- Phase 8 and the rest of Phase 7 may follow within an agreed window after
+  go-live.
+
+**Exit criteria:** the tenant takes real orders and payments for two weeks
+with no cross-tenant incident and no `TenantMismatchError`.
+
+## Phase 10: Sweet Vanilla migration
+
+**Goal:** Sweet Vanilla runs on this backend and `sw-db-lambda` is retired.
+
+**Scope** (planned in its own doc when started):
+- Sweet Vanilla tenant with `table_prefix=""` against its existing tables,
+  and `legacy_token_secret` with the same master secrets as `sw-db-lambda`,
+  so live pay-links and order links keep working.
+- Backfill `tenant_id` on every Sweet Vanilla row (migration runner). Once
+  that's done, turn off `allow_untagged_records`.
+- New registry keys for Sweet Vanilla's admin console and storefront, or
+  moving them onto the shared console and `nahoana-core-front`.
+- `PORTING.md` caught up to `sw-db-lambda`'s head.
+- A cut-over plan with a rollback path back to `sw-db-lambda`.
+
+**Exit criteria:** Sweet Vanilla runs on this backend for an agreed period
+with no regressions, and `sw-db-lambda` is decommissioned.
+
+---
+
+## Single-tenant leftovers and the phase that removes each
+
+| Leftover in the seeded code | Phase |
+|---|---|
+| Table names fixed at import (`__init_subclass__`, ~25 `.table_name` reads) | 1 |
+| Two global API keys with no tenant | 1 |
+| No `tenant_id` on records | 1 |
+| Store, tax, delivery, email and URL settings in global `config` | 2 |
+| Sweet Vanilla branding in templates and subjects | 2 |
+| One SES sender for everyone | 2 |
+| One token secret for everyone | 2 |
+| Geocoding User-Agent `py-sw-online-order` | 2 |
+| `POST /api/setup-db` and scripts are single-tenant | 3 (setup-db), 7 (scripts) |
+| Staff login has no tenant; roles not enforced by the backend | 4 |
+| Single `NB_TAX_RATE`; hard-coded FR/EN; no tenant time zone or currency | 5 |
+| Logs and metrics have no tenant; no throttling | 6 |
+| No suspend, offboard, export, backup or cross-tenant migration path | 7 |
+| No usage data per tenant | 8 |
+| `ECOM_ALLOWED_ROUTES` global (same storefront routes for all tenants) | Open decision |
+
+## Open decisions
+
+The full, numbered list of open questions lives in each phase's record
+([multi-tenancy/](multi-tenancy/README.md)). This table keeps only the
+cross-phase decisions.
+
+| Decision | Needed by | Notes |
+|---|---|---|
+| ~~Same AWS account as Sweet Vanilla, or separate?~~ **Decided 2026-12-07: same account** (the owner created the prod function there) | Phase 3 | Consequences: shared account limits; IAM must never grant Sweet Vanilla's unprefixed tables before Phase 10; every deployment of this repo must use a non-empty `TABLE_PREFIX` until Phase 1 lands; Phase 10 needs no cross-account copy. |
+| Staff login tenant identifier: slug field or subdomain | Phase 4 | A subdomain needs per-tenant DNS and console routing. A slug is simpler. |
+| Data residency | Phase 3 | Everything is `ca-central-1` today. A tenant needing another region needs a regional deployment. |
+| Rate limits and email caps | Phase 6 | Platform defaults, overridable per tenant. |
+| Offboarding retention period | Phase 7 | How long exported data and tables are kept before deletion. |
+| Per-tenant `ECOM_ALLOWED_ROUTES` (feature flags) | After Phase 2 | Only if tenants need different storefront features (e.g. markets or pay-link off). |

@@ -1,0 +1,221 @@
+class MarketType:
+    SEASONAL = "seasonal"
+    PERMANENT = "permanent"
+    ONE_TIME = "pop-up"
+
+
+class MarketStatus:
+    ACTIVE = "Active"
+    INACTIVE = "Inactive"
+
+
+class OrderStatus:
+    DRAFT = "Draft"
+    PLACED = "Placed"
+    CONFIRMED = "Confirmed"
+    DEPOSIT_RECEIVED = "Deposit Received"
+    PAYMENT_RECEIVED = "Payment Received"
+    CANCELED = "Canceled"
+    IN_PREPARATION = "In Preparation"
+    READY_FOR_PICKUP = "Ready for pick-up"
+    READY_FOR_DELIVERY = "Ready for delivery"
+    IN_TRANSIT = "In Transit"
+    DELIVERED = "Delivered"
+    COMPLETED = "Completed"  # Pickup-flow terminal status: customer has picked up the order.
+    # Parallel to DELIVERED (the delivery-flow terminal status) — same rank in _ORDER,
+    # since an order is exclusively pickup or delivery and the two are never compared directly.
+
+    # Define the order of statuses
+    _ORDER = [
+        DRAFT,
+        PLACED,
+        CONFIRMED,
+        DEPOSIT_RECEIVED,
+        PAYMENT_RECEIVED,
+        IN_PREPARATION,
+        READY_FOR_PICKUP,
+        READY_FOR_DELIVERY,
+        IN_TRANSIT,
+        DELIVERED,
+        COMPLETED,  # Pickup-flow terminal status, parallel to DELIVERED
+        CANCELED,  # Canceled can happen at any time, but typically considered final
+    ]
+
+    @classmethod
+    def is_greater_than(cls, status1, status2):
+        """Check if status1 comes after status2 in the order."""
+        if status1 not in cls._ORDER or status2 not in cls._ORDER:
+            raise ValueError("Invalid status value")
+        return cls._ORDER.index(status1) > cls._ORDER.index(status2)
+
+    @classmethod
+    def get_order_index(cls, status):
+        """Get the index of a status in the order."""
+        return cls._ORDER.index(status)
+
+
+class DeliveryMethod:
+    PICKUP = "Pickup"
+    DELIVERY = "Delivery"
+
+
+class InvoiceStatus:
+    DRAFT = "Draft"
+    PENDING = "Pending"
+    SENT = "Sent"
+    PAID = "Paid"
+    OVERDUE = "Overdue"
+    CANCELLED = "Cancelled"
+    REFUNDED = "Refunded"
+    CREDITED = "Credited"
+    # Legacy alias kept for backward-compat reads from DynamoDB
+    ISSUED = "Issued"
+
+    # Canonical set of valid (non-legacy) statuses used for validation
+    VALID_STATUSES = {
+        DRAFT,
+        PENDING,
+        SENT,
+        PAID,
+        OVERDUE,
+        CANCELLED,
+        REFUNDED,
+        CREDITED,
+    }
+
+
+class PaymentType:
+    CREDIT_CARD = "Credit Card"
+    DEBIT_CARD = "Debit Card"
+    IN_PERSON = "Square (in-person card)"
+    CASH = "Cash"
+    ETRANSFER = "E-Transfer"
+    ACH = "ACH"
+
+
+class PaymentSource:
+    """
+    Identifies the processor / gateway / channel that actually handled the transaction.
+    Used to determine the correct refund route:
+      - HELCIM   → reverse via Helcim API
+      - SQUARE   → reverse via Square API
+      - CASH     → manual in-store reversal
+      - ETRANSFER → manual bank-side reversal
+      - INTERNAL → internal adjustment (gift card, store credit, admin override)
+    """
+
+    HELCIM = "Helcim"
+    SQUARE = "Square"
+    CASH = "Cash"
+    ETRANSFER = "E-Transfer"
+    INTERNAL = "Internal"
+
+
+class PaymentStatus:
+    PENDING = "Pending"
+    COMPLETED = "Completed"
+    FAILED = "Failed"
+    REFUNDED = "Refunded"
+    CANCELED = "Canceled"
+
+
+class PaymentMethod:
+    ONLINE = "Online"
+    OFFLINE = "Offline"
+
+
+class PaymentStage:
+    PARTIAL = "Partial"
+    FULL = "Full"
+    REFUND = "Refund"
+
+
+class DiscountStatus:
+    ACTIVE = "active"
+    INACTIVE = "inactive"
+    SUSPENDED = "suspended"
+    CANCELED = "canceled"
+    EXPIRED = "expired"
+    DELETED = "deleted"
+
+
+class DiscountScope:
+    ORDER = "order"
+    ITEM = "item"
+    CATEGORY = "category"
+    ASSOCIATED_ITEMS = "associated_items"
+
+
+class DiscountType:
+    PERCENT = "percent"
+    PRICE = "price"  # Price-based discount, not percentage based
+    FIXED = "fixed"  # Fixed amount discount, not percentage or price based
+
+
+class DiscountApplyType:
+    PRE_TAX = "pre_tax"
+    POST_TAX = "post_tax"
+    NONE = "none"  # No tax applied, discount is flat
+
+
+class CategoryStatus:
+    ACTIVE = "active"
+    INACTIVE = "inactive"
+    SUSPENDED = "suspended"
+    ARCHIVED = "archived"
+    DELETED = "deleted"
+
+
+class clientType:
+    INDIVIDUAL = "individual"
+    BUSINESS = "business"
+
+
+class ClientStatus:
+    ACTIVE = "active"
+    INACTIVE = "inactive"
+    DELETED = "deleted"
+    MERGED = "merged"
+
+
+class ClientType:
+    INDIVIDUAL = "individual"
+    BUSINESS = "business"
+    ORGANIZATION = "organization"
+    GOVERNMENT = "government"
+
+
+class ItemBundleType:
+    SINGLE = "single"
+    COMBO = "combo"
+    TRIO = "trio"
+
+
+class ItemStatus:
+    ACTIVE = "active"
+    INACTIVE = "inactive"
+    SUSPENDED = "suspended"
+    ARCHIVED = "archived"
+    DELETED = "deleted"
+
+
+class UserRole:
+    SUPER_ADMIN = "SUPER_ADMIN"
+    ADMIN = "ADMIN"
+    MANAGER = "MANAGER"
+    VIEWER = "VIEWER"
+
+
+class UserMFA:
+    NONE = "none"
+    EMAIL = "email"
+    SMS = "sms"
+    PUSH = "push"
+    OTP = "otp"
+
+
+class UserStatus:
+    ACTIVE = "active"
+    INACTIVE = "inactive"
+    SUSPENDED = "suspended"
+    DELETED = "deleted"

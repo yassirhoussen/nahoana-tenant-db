@@ -1,0 +1,82 @@
+# Phase 1: Tenant foundation
+
+| | |
+|---|---|
+| Status | **Done** 2026-12-07 (not committed, not deployed) |
+| Scope | [Roadmap, Phase 1](../MULTI_TENANCY_ROADMAP.md#phase-1-tenant-foundation-done-2026-12-07) |
+| Previous / next | [Phase 0](PHASE_00_SEED.md) / [Phase 2](PHASE_02_SETTINGS_AND_BRANDING.md) |
+
+## Questions and answers
+
+| # | Date | Question | Answer (owner) |
+|---|---|---|---|
+| 1.1 | 2026-12-07 | Should every record carry a `tenant_id`, checked on every read, in addition to tables per tenant? | **Yes: separate tables plus the `tenant_id` check** (two independent barriers). |
+| 1.2 | 2026-12-07 | (Raised by the owner, looking at `src/models/client.py`) Why is there no tenant on the `Client` model? | No code existed yet at that point. By design the table is the boundary; question 1.1 then added `tenant_id` as a second barrier. It lives in the storage layer, not on the models (see Resolution). |
+| 1.3 | 2026-12-07 | Start with Phase 1, or set up AWS and deploy the seed first? | **Start Phase 1.** |
+
+## Decisions made while building
+
+| # | Decision | Why |
+|---|---|---|
+| 1.D1 | The `tenant_id` stamp and check live in `src/services/dynamodb_service.py`, not in each model's `to_dict()`. | It's the one layer every read and write passes through. Most models hand-write `to_dict()`, so a model-level stamp would be easy to miss. |
+| 1.D2 | `tenant_id` is **stripped** on read. | Models and API responses never carry it, so the payload shapes stay compatible with `sw-db-lambda`, and a `tenant_id` sent in a request body can't reach storage. |
+| 1.D3 | Untagged records are governed by a new tenant flag, `allow_untagged_records`, not by `legacy_token_secret` as the roadmap first said. | Trusting untagged data and signing links with the old secret are separate concerns for Sweet Vanilla's migration and should be switched independently. |
+| 1.D4 | `BaseModel.table_name` was **removed**, not kept as an alias. | Any reader still using it fails loudly instead of addressing an unprefixed table, which in this AWS account would be Sweet Vanilla's. |
+| 1.D5 | A record from another tenant makes the request fail with `500`, not `404`. | It means barrier 1 failed, so it's an alarm condition, not a normal "not found". It is logged as critical. |
+| 1.D6 | `BaseDAO` re-raises `TenantContextError` / `TenantMismatchError` unwrapped. | It previously wrapped every error in a plain `Exception`, which hid tenant-barrier failures. Found by the isolation tests. |
+| 1.D7 | Generated IDs use `base_table_name` (`clients_ab12cd`). | An ID never reveals its tenant or environment. Before this, `TABLE_PREFIX=test_` produced IDs like `test_clients_…`. |
+| 1.D8 | The isolation tests run on **moto** (in-process DynamoDB), added in `requirements-dev.txt`. | Docker isn't installed on the development machine. moto keeps the tests offline with no AWS needed. It's never shipped in the Lambda package. |
+| 1.D9 | Platform tables are created by a separate `POST /api/platform/setup-db` (platform key). `POST /api/setup-db` is tenant-admin only and creates that tenant's tables. | Platform operations need a platform credential, never a tenant one. |
+| 1.D10 | Scripts take a required `--tenant` (`src/utils/tenant_cli.py`). | There's no default tenant; a script must name the tables it touches. |
+| 1.D11 | Suggested a single commit covering Phases 0 and 1. | Phase 0 was never committed on its own. The pristine seed can be reproduced from `sw-db-lambda`'s commit `e180593`. |
+
+## Resolution
+
+- **New files:**
+  - `src/utils/tenant_context.py`: a ContextVar, `get_current_tenant()`
+    (raises when none is set) and `tenant_scope()`
+  - `src/utils/tenant_cli.py`
+  - `src/models/tenant.py` and `src/models/tenant_api_key.py` (platform
+    tables, `tenant_scoped = False`)
+  - `src/dao/tenant_dao.py`: `TenantDAO`, plus `TenantApiKeyDAO` with
+    `issue()` and `find_active()`; both cached
+- **Authentication** (`check_api_key()` in `quart_app.py`):
+  - SHA-256 of the key → `TenantApiKeys` → `Tenants`; both must be active,
+    otherwise `401`
+  - sets `g.api_scope`, `g.tenant` and the tenant context
+  - the context is cleared at the start and teardown of every request
+  - the platform key (`X_API_KEY_PLATFORM`) reaches only `/api/platform/*`
+  - `X_API_KEY_ADMIN` / `X_API_KEY_ECOM` removed
+- **Barrier 1:** `BaseModel.get_table_name()` builds
+  `TABLE_PREFIX + tenant.table_prefix + base_table_name` per request. All
+  ~25 readers were moved over. Both caches (the DAO TTL cache and the boto3
+  Table cache) are keyed by the resolved name.
+- **Barrier 2:** `tenant_id` is stamped on `put_item`, `put_item_if_absent`
+  and `transact_put`, and checked by `check_tenant_items()` on every read
+  path. That includes `BaseDAO.batch_get` and `PaymentClaimDAO`'s raw read.
+- **Docs:** `CLAUDE.md` (new "Multi-tenancy" section; auth, config, DB setup
+  and removed-code sections), `API_CONTRACT.md` v7.0, the roadmap, the design
+  doc.
+
+## Verification
+
+All pass, run 2026-12-07:
+
+| Suite | Checks |
+|---|---|
+| `tests/test_tenant_isolation.py` (new) | `check_auth` (no, unknown or revoked key and suspended tenant → 401) · `check_scopes` (ecom allowlist, platform key isolation) · `check_cross_tenant` (B gets 404 or a list without A's record; body `tenant_id` ignored; record physically in A's table, stamped `a`; no `tenant_id` in responses; IDs unprefixed) · `check_record_barrier` (A's record planted in B's table refused by get, scan, batch_get, find and list_page; API returns 500; untagged record refused unless `allow_untagged_records`) · `check_no_context` · `check_cache_isolation` |
+| `tests/test_payment_integrity.py` | 7 checks, now run inside a test tenant, plus an assertion that both items of a transactional write are stamped |
+| `tests/test_preorder_client_identity.py` | 4 checks, unchanged |
+
+## Open questions
+
+None blocking.
+
+## Follow-ups
+
+- Copy `API_CONTRACT.md` v7.0 to `nahoana-core-front`. The owner does this,
+  per that repo's working agreement.
+- Tenants and keys are created by hand (`TenantDAO`,
+  `TenantApiKeyDAO.issue()`) until `provision_tenant.py` arrives in
+  [Phase 3](PHASE_03_PROVISIONING_AND_TEST_ENV.md).
+- Nothing is deployed. See Phase 3 for the AWS setup.

@@ -1,0 +1,193 @@
+# WORK_STATE
+
+## Resume here
+
+**Project state (2026-12-07):** Phases 0 (seed) and **1 (tenant foundation)**
+are done, **nothing committed**. The remote
+`https://github.com/yassirhoussen/nahoana-tenant-db.git` is still empty.
+Phase 1: API key → tenant, tables per tenant, `tenant_id` stamped and checked
+on every record, fail-closed context. `tests/test_tenant_isolation.py` passes
+offline (moto); the seeded suites still pass. Nothing deployed.
+
+**What this repo is:** the multi-tenant backend for Nahoana customers, forked
+from Sweet Vanilla's `sw-db-lambda` @ `e180593`. Design:
+`docs/MULTI_TENANCY_REQUEST.md`.
+
+**Decisions (owner, 2026-12-07):**
+1. Multi-tenancy model: **one shared Lambda, tables per tenant**. The API key
+   identifies the tenant; the tenant's `table_prefix` selects its tables.
+2. Scale: 2–10 tenants in 12 months, onboarded by us (provisioning by script,
+   no self-serve).
+3. **Do not change `sw-db-lambda`.** Build multi-tenancy in this new repo,
+   forked from it, rather than from scratch.
+4. Sweet Vanilla migrates onto this backend **later, once proven**. Keep
+   payloads, token formats, env var names and base table names compatible.
+   The table prefix `""` is reserved for Sweet Vanilla.
+5. Repo: `nahoana-tenant-db`, local path `nahoana-tenants/nahoana-tenant-db`,
+   next to `nahoana-core-front`.
+6. **Records carry `tenant_id`**, stamped on write and checked on every read,
+   in addition to tables per tenant (two independent barriers).
+7. **One shared admin console** for all tenants. Staff log in to a tenant
+   and get a tenant-scoped staff session; roles are enforced by the backend.
+8. The roadmap covers tenant lifecycle, usage metering, observability and
+   noisy-neighbour limits, and localization. Phases 0–10 are in
+   `docs/MULTI_TENANCY_ROADMAP.md`.
+
+**Standing rules:** see the "This repository" section of `CLAUDE.md`. In
+short:
+- never touch Sweet Vanilla resources
+- don't edit `sw-db-lambda`; log upstream fixes in `PORTING.md`
+- record decisions here and in `TODO.md` as they happen
+- never commit AWS identifiers or secrets
+
+**AWS (2026-12-07):** the owner created the prod Lambda for this repo in the
+**same AWS account and region as Sweet Vanilla's `sw-db-lambda`**. This
+settles the AWS-account open decision. The identifiers are only in the
+git-ignored `.deploy.env`.
+
+Its state when checked (console defaults, nothing deployed):
+- the handler is the console default, not `quart_app.handler`
+- 128 MB memory and a 3 s timeout
+- a different Python runtime from `sw-db-lambda`
+- no env vars
+- the role has CloudWatch Logs only, with no DynamoDB or SES access
+- public Function URL (the app's API-key check is the gate)
+- **test function** created by the owner the same day: 512 MB, 900 s
+  timeout, reserved concurrency 2. Like prod, it still has the console's
+  default handler and Python runtime, no env vars, and a Logs-only role.
+
+**Safety:** because the account is shared, the seeded code with an empty
+`TABLE_PREFIX` would address Sweet Vanilla's production tables (`Orders`,
+`Clients`, …). Today only the role's lack of DynamoDB permissions prevents
+that. Before any deploy:
+1. set a non-empty `TABLE_PREFIX`
+2. grant IAM only on that prefix, never on unprefixed tables
+
+**Open questions:** numbered per phase in `docs/multi-tenancy/` (index:
+`docs/multi-tenancy/README.md`). The next phase's questions (Phase 2: 2.Q1–Q5,
+or Phase 3: 3.Q1–Q5 if AWS setup comes first) need answers before that work.
+
+**Next action:**
+1. Owner reviews the Phase 1 changes.
+2. Owner commits and pushes. Suggested message: "Seed from sw-db-lambda @
+   e180593 + multi-tenancy Phase 1 (tenant foundation)". Phase 0 was never
+   committed on its own; the pristine seed can always be reproduced with
+   `git -C <sw-db-lambda> archive e180593`.
+3. Copy `API_CONTRACT.md` (v7.0) to `nahoana-core-front` (owner, per that
+   repo's working agreement).
+4. Then either Phase 2 (tenant settings and branding), or AWS setup and a
+   first deploy to the test function (see `TODO.md`).
+
+## Session log
+
+### 2026-12-07: Phase 0, seed
+- Cloned the empty remote. Extracted `git archive e180593` from
+  `sw-db-lambda` (tracked files only: no `.env`, build output, local DB data
+  or untracked docs).
+- `build_lambda.sh`:
+  - no default function name; `--func_name` is required to deploy or sync env
+  - refuses `sw-db-lambda` and `test-sw-db-lambda`
+- `src/config/config.py`: Sweet Vanilla defaults removed (store address,
+  phone, emails, `SES_SOURCE_EMAIL`, `STORE_NAME`). The order-number prefix
+  defaults to `NH`.
+- `src/business_logic/payment_logic.py`:
+  - the internal payment notification goes to `STORE_EMAIL` (skipped with a
+    warning when unset) instead of a hard-coded Sweet Vanilla address
+  - email subjects use `STORE_NAME`
+- `scripts/seed_from_csv.py`: usage examples renamed away from
+  `test-sw-db-lambda`.
+- Docs:
+  - `CLAUDE.md`: "This repository" header, defaults corrected, API contract
+    sync retargeted to `nahoana-core-front`
+  - `docs/MULTI_TENANCY_REQUEST.md`: moved from `sw-db-lambda` and rewritten
+    for this repo
+  - `PORTING.md`, this file, `TODO.md` section
+- `sw-db-lambda`: the uncommitted design doc and `CLAUDE.md` section I had
+  added there were removed. It's back to its prior state.
+- Verified:
+  - `tests/test_payment_integrity.py` and
+    `tests/test_preorder_client_identity.py` pass (throwaway venv with
+    `requirements.txt` + boto3)
+  - `GET /api/health` returns 200; an unauthenticated list call returns 401
+  - `build_lambda.sh` guards checked with `--build false`
+
+### 2026-12-07: CLAUDE.md and TODO.md cleanup
+- `TODO.md` (692 → 450 lines):
+  - removed inherited `__FIXED__` and `__SUPERSEDED__` history, and the Sweet
+    Vanilla-only deploy-coordination item
+  - kept the multi-tenancy section, the two open items
+    (`client_id` check on `/orders/create`, the `DYNAMODB_HOST` mismatch) and
+    the ideas roadmap
+  - new rule: resolved items are deleted, not marked fixed
+- `CLAUDE.md`:
+  - Sweet Vanilla consumer names (`sw-admin-console`, `sw-shop-front-lambda`,
+    `sw-ecom-lambda`) replaced with "the admin console" and "the storefront"
+  - `test-sw-db-lambda` references made generic
+  - PR references removed; the wrong "(dev default)" note on the API keys
+    fixed
+  - deploy section no longer names Sweet Vanilla's functions
+  - the "This repository" rules and the API contract rule still name Sweet
+    Vanilla on purpose
+
+### 2026-12-07: multi-tenancy roadmap
+- Owner decisions 6–8 above (record `tenant_id`, shared admin console,
+  roadmap scope).
+- New `docs/MULTI_TENANCY_ROADMAP.md`: principles, Phases 0–10 with goal,
+  scope, key files and exit criteria, the go-live gate, a leftover-to-phase
+  table and open decisions.
+- `docs/MULTI_TENANCY_REQUEST.md`: record `tenant_id` barrier and shared
+  console added; rollout now points to the roadmap; acceptance criterion 10
+  added.
+- `CLAUDE.md` links the roadmap. `TODO.md` tracks one status line per phase.
+
+### 2026-12-07: prod Lambda created by the owner
+- The function exists in the same account and region as `sw-db-lambda`.
+  Identifiers are in the git-ignored `.deploy.env` (added to `.gitignore`).
+- Read-only checks only; no AWS changes made. Gaps before a first deploy are
+  listed in "Resume here".
+- Test function created by the owner (identifiers in `.deploy.env`):
+  reserved concurrency 2, 512 MB / 900 s. Handler, runtime, env vars and
+  IAM still need setting, the same as prod.
+
+### 2026-12-07: Phase 1, tenant foundation
+- New:
+  - `src/utils/tenant_context.py` (ContextVar, fail-closed, `tenant_scope()`)
+  - `src/utils/tenant_cli.py` (`--tenant` for scripts)
+  - `src/models/tenant.py`, `src/models/tenant_api_key.py`
+  - `src/dao/tenant_dao.py` (`TenantDAO`, `TenantApiKeyDAO.issue()` / `find_active()`)
+  - `tests/test_tenant_isolation.py`, `requirements-dev.txt` (moto)
+- Changed:
+  - `quart_app.py`: `check_api_key()` resolves key → tenant; platform key
+    for `/api/platform/*`; context cleared per request; new
+    `POST /api/platform/setup-db`; `POST /api/setup-db` is tenant-admin only
+  - `BaseModel`: `table_name` → `base_table_name` plus `get_table_name()`
+    per request; IDs no longer carry prefixes
+  - `dynamodb_service.py`: `tenant_id` stamped on every write and checked,
+    then stripped, on every read (`check_tenant_items()`)
+  - `BaseDAO`: per-tenant cache namespace; `batch_get` checked; tenant errors
+    re-raised unwrapped
+  - `PaymentClaimDAO`: raw read checked
+  - `db_setup.py`: `setup_platform_tables()`
+  - `config.py`: `X_API_KEY_ADMIN` / `X_API_KEY_ECOM` replaced by
+    `X_API_KEY_PLATFORM`
+  - scripts: `--tenant`; `seed_from_csv.py` reads `TENANT_ADMIN_API_KEY`
+- Design adjustment: untagged records are governed by a new
+  `allow_untagged_records` tenant flag, separate from `legacy_token_secret`.
+- Docs: `CLAUDE.md` ("Multi-tenancy" section, auth, config, DB setup,
+  removed code), `API_CONTRACT.md` v7.0, roadmap Phase 1 marked done with
+  "as built" notes, design doc, `TODO.md`.
+- Verified: `test_tenant_isolation.py` (6 checks), `test_payment_integrity.py`
+  (7, now inside a test tenant, plus an assertion that transactional writes
+  are stamped), `test_preorder_client_identity.py` (4). All pass.
+
+### 2026-12-07: per-phase records
+- New `docs/multi-tenancy/`: `README.md` (index and upkeep rules) plus one
+  record per phase (`PHASE_00` … `PHASE_10`).
+- Phases 0 and 1: every question with the owner's dated answer, the
+  decisions made while building (1.D1–D11), resolution and verification.
+- Phases 2–10: answers already given (e.g. same AWS account, shared admin
+  console, Sweet Vanilla migrates later), prerequisites and numbered open
+  questions.
+- The roadmap links each phase to its record. Phase 1's "as built" notes
+  moved to its record. `CLAUDE.md` now requires recording answers and
+  decisions there in the same turn.

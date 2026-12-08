@@ -1,0 +1,6 @@
+from src.dao.base_dao import BaseDAO
+from src.models.market import Market
+
+
+class MarketDAO(BaseDAO):
+    model_cls = Market

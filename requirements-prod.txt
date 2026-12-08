@@ -1,0 +1,5 @@
+# Production dependencies — deployed to Lambda
+# boto3 is excluded: pre-installed in the Lambda Python runtime
+quart
+aiohttp
+mangum

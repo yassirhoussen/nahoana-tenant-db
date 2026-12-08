@@ -1,0 +1,5 @@
+# Dev dependencies — includes everything needed to run locally
+# Use: pip install -r requirements.txt
+-r requirements-prod.txt
+boto3
+python-dotenv

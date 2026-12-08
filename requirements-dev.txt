@@ -1,0 +1,4 @@
+# Dev/test only — never shipped in the Lambda zip.
+-r requirements.txt
+boto3
+moto[dynamodb]

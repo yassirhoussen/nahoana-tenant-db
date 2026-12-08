@@ -1,0 +1,1007 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## This repository
+
+`nahoana-tenant-db` is the **multi-tenant backend** for all Nahoana customers. It was seeded from Sweet Vanilla's `sw-db-lambda` at commit `e180593` (fresh git history), the same way `nahoana-core-front` was seeded from `sw-shop-front-lambda`. **Multi-tenancy Phase 1 (tenant foundation) is implemented** — see "Multi-tenancy" under Key Patterns. Sections not yet touched by the later phases still describe the seeded app's behaviour (e.g. business settings from env until Phase 2). Design: [docs/MULTI_TENANCY_REQUEST.md](docs/MULTI_TENANCY_REQUEST.md). All phases (0–10), exit criteria and the go-live gate: [docs/MULTI_TENANCY_ROADMAP.md](docs/MULTI_TENANCY_ROADMAP.md). **Each phase has its own record in [docs/multi-tenancy/](docs/multi-tenancy/README.md)**: every question asked and the owner's answer (dated), decisions made while building, the resolution and its verification, and the questions still open. Record an answer or decision in the phase's file in the same turn it happens (rules in that folder's README). Current state and next step: the "Resume here" block in [WORK_STATE.md](WORK_STATE.md).
+
+- **Never deploy to, write to, or reuse credentials of any Sweet Vanilla resource**: the `sw-db-lambda` and `test-sw-db-lambda` functions, Sweet Vanilla's DynamoDB tables, its SES identity, its API keys and its token secrets. `build_lambda.sh` has no default function name and refuses those two function names.
+- **Do not edit `sw-db-lambda` from here.** Record its later fixes that need porting in [PORTING.md](PORTING.md).
+- **Compatibility rule:** Sweet Vanilla moves onto this backend later, and `nahoana-core-front`'s `backend-swdb` adapter talks to it unchanged. Keep these compatible with `sw-db-lambda`: routes, request and response payloads, token formats (`X-Order-Token`, the `<exp>.<scope>.<hmac>` link token, `X-Pay-Link-Token`), env var names and base table names.
+- **Sweet Vanilla values were removed from the seed.** Store address, store name and email, SES sender and the internal payment-notification address now default to empty. Set them per deployment until they move to tenant settings. The order-number prefix defaults to `NH`. Email templates still carry Sweet Vanilla branding; see `TODO.md`.
+- Everything worth remembering (decisions, answers, open questions) is written into `WORK_STATE.md` and `TODO.md` as it happens, never only in the conversation. Never record AWS identifiers or secrets in a committed file.
+
+## Project Overview
+
+**nahoana-tenant-db** (seeded from **sw-db-lambda**) is an async REST API backend for a retail/e-commerce platform, originally built for **Sweet Vanilla**. It handles clients, orders, items, categories, discounts, payments, invoices, analytics, and multi-location (market) management.
+
+Built with **Quart** (async Flask-like framework), backed by **DynamoDB**, and deployed as an **AWS Lambda function** via Mangum. Local development uses a Docker-based local DynamoDB instance.
+
+## Development Commands
+
+```bash
+# Install dependencies
+pip install -r requirements.txt
+
+# Start local DynamoDB
+docker-compose up -d
+
+# Run the app locally (http://localhost:5001)
+python quart_app.py
+
+# Initialize DB tables (idempotent — safe to re-run; skips tables that already exist)
+# 1. Platform tables (Tenants, TenantApiKeys) — platform key
+curl -X POST -H "X-API-KEY: $X_API_KEY_PLATFORM" http://localhost:5001/api/platform/setup-db
+# 2. A tenant's own tables — that tenant's admin key (needs SETUP_COMPLETED absent or false)
+curl -X POST -H "X-API-KEY: <tenant admin key>" http://localhost:5001/api/setup-db
+# (Creating a tenant and issuing its keys: TenantDAO / TenantApiKeyDAO.issue() for now;
+#  scripts/provision_tenant.py arrives in roadmap Phase 3.)
+
+# Build and deploy Lambda (--func_name is required; region defaults to ca-central-1)
+./build_lambda.sh
+
+# Build only, no deploy
+./build_lambda.sh false
+
+# Build and deploy to a specific function / region
+./build_lambda.sh true <function-name> <region>
+
+# Sync .env against a deployed function's env vars without building/deploying
+./build_lambda.sh --build false --env_action diff --func_name <function-name> --region <region>
+```
+
+Tests are plain scripts, run from the repo root (dev dependencies: `pip install -r requirements-dev.txt`):
+
+```bash
+python3 tests/test_tenant_isolation.py        # multi-tenancy barriers, offline via moto (no Docker/AWS)
+python3 tests/test_payment_integrity.py       # atomic duplicate-transaction rejection
+python3 tests/test_preorder_client_identity.py
+```
+
+## Architecture
+
+### Layer Stack
+```
+Handlers (Blueprints) → Business Logic → DAO → DynamoDB Service → DynamoDB
+```
+
+- **`src/handlers/`** — Quart Blueprints, one per domain. Each registers routes with a URL prefix (`/api/orders`, `/api/clients`, etc.) and is registered in `quart_app.py`.
+- **`src/business_logic/`** — Complex multi-step operations. `order_logic.py` handles pricing, tax, delivery cost calculations. `invoice_logic.py` handles invoice generation. `payment_logic.py` handles payment creation (validation, status cascade, notification emails), shared by `POST /api/payments/create` and the pay-link payments endpoint — see "Payment Flow" and "Pay-Link Payment Flow".
+- **`src/dao/`** — Repository pattern. `base_dao.py` provides generic CRUD (get, create, update, save, delete, soft_delete, batch_get) **plus paginated variants** (`list_page`, `list_page_by_gsi`). Specialized DAOs extend it for GSI queries and domain-specific operations.
+- **`src/services/dynamodb_service.py`** — Low-level DynamoDB wrapper (put_item, get_item, query_by_gsi, batch_get, scan, delete_item, **scan_table_paginated**, **query_by_gsi_paginated**). Lazy singleton via `get_dynamodb()`.
+- **`src/utils/db_setup.py`** — Idempotent DynamoDB table bootstrap. `setup_all_tables()` iterates all domain models and calls `_ensure_table()` on each: creates the table if missing, skips silently if it already exists and has data. Called by `POST /api/setup-db` in `quart_app.py` for the calling tenant's tables. `setup_platform_tables()` creates the platform tables (`Tenants`, `TenantApiKeys`), called by `POST /api/platform/setup-db`.
+- **`src/utils/tenant_context.py`** — Per-request tenant (`ContextVar`). `get_current_tenant()` raises `TenantContextError` when none is set; `tenant_scope(tenant)` for scripts/tests (`src/utils/tenant_cli.py`'s `script_tenant_scope(tenant_id)` wraps it for scripts with a `--tenant` flag). See "Multi-tenancy" below.
+- **`src/services/email_service.py`** — SES-backed email sending (OTP, password reset, order notifications). Templates live in `src/email_template/`: `OTP.py`, `password_reset.py`, `password_reset_link.py`, `order_confirmation.py`, `order_updated.py`, `order_payment_received.py`, `customer_payment_receipt.py`, `inquiry_internal.py`, `inquiry_confirmation.py`. All order-related templates render flavor/customization selections under each line item using the `customizations[].summary` string from the order summary.
+- **`src/services/auth_service.py`** — Defines `require_auth` and `role_required` decorators. Currently **not applied** to any route — all endpoint auth is handled globally by `check_api_key()` in `quart_app.py`.
+- **`src/services/session_service.py`** — Quart session helpers. Currently **not active** — session calls in handlers are commented out. Do not add new session-based auth; use the `X-API-KEY` middleware instead.
+- **`src/models/`** — Data objects extending `BaseModel`. Each model defines its DynamoDB table schema (key_schema, GSIs) and implements `from_dict()` / `to_dict()` / `hydrate()`.
+
+### Key Patterns
+
+**Request/Response**: Always use `success_response(message, data, status_code, pagination=None)` and `error_response(message, status_code)` from `src/utils/response.py`. Both return consistent `{"message": ..., "data": ...}` JSON. Paginated responses include a `"pagination"` key alongside `"data"`.
+
+**Authentication**: Global `check_api_key()` `before_request` hook in `quart_app.py` validates the `X-API-KEY` header on every request and resolves it to **one tenant** (see "Multi-tenancy" below). Endpoints at `/api/health` and `/` are exempt. There is no per-route auth decorator in use — do not import `require_auth` or `role_required` from `auth_service` into new handlers; they are not wired up.
+
+Each tenant has its own keys, stored hashed in the `TenantApiKeys` table, each with a scope: `admin` (unrestricted within its tenant) or `ecom` (the storefront, restricted to `ECOM_ALLOWED_ROUTES`, resolved in `src/config/config.py` — anything not on that list returns `403`). A route reachable by the storefront must be added to that allowlist explicitly; it is default-deny, not default-allow. `g.api_scope` (`"admin"` or `"ecom"`) and `g.tenant` are set by `check_api_key()` and read downstream. A third, env-only key, `X_API_KEY_PLATFORM`, reaches only routes under `/api/platform/` (scope `"platform"`, no tenant); tenant keys never reach those routes.
+
+### Multi-tenancy (roadmap Phase 1 — implemented)
+
+Design: `docs/MULTI_TENANCY_REQUEST.md`; phases: `docs/MULTI_TENANCY_ROADMAP.md`.
+
+- **Tenant resolution**: `check_api_key()` hashes the key (SHA-256) → `TenantApiKeys` (`key_hash`, `tenant_id`, `scope`, `status`) → `Tenants` (`tenant_id`, `name`, `status`, `table_prefix`, `settings`, `legacy_token_secret`, `allow_untagged_records`). Key and tenant must both be `active`, else `401`. Both DAOs are cached (60 s TTL, `src/services/cache.py`): a revocation or suspension takes effect within that. The tenant context is cleared at the start and teardown of every request.
+- **Barrier 1 — tables per tenant**: models declare `base_table_name` (there is no `table_name` attribute); `BaseModel.get_table_name()` resolves `TABLE_PREFIX` + `tenant.table_prefix` + `base_table_name` per request (e.g. `test_` + `acme_` + `Orders`). Platform models set `tenant_scoped = False` and get only `TABLE_PREFIX`. Always pass the **model class**, never a table-name string, to `dynamodb_service` functions — a string bypasses both barriers.
+- **Barrier 2 — `tenant_id` on every record**: `dynamodb_service` stamps `tenant_id` from the context on every write (`put_item`, `put_item_if_absent`, `transact_put`) — never from the payload — and checks it on every read (`check_tenant_items()`), raising `TenantMismatchError` (logged critical) for any other value, then strips it, so models and API responses never carry `tenant_id`. A record with no `tenant_id` is accepted only for a tenant with `allow_untagged_records` (Sweet Vanilla before its backfill, Phase 10). Raw reads through `get_table(...)` must pass their items through `check_tenant_items()` (see `PaymentClaimDAO`, `BaseDAO.batch_get`).
+- **Fail closed**: tenant data with no tenant in context raises `TenantContextError`. `BaseDAO` re-raises `TenantContextError` / `TenantMismatchError` unwrapped (its other errors are wrapped in a plain `Exception`).
+- **IDs** (`generate_object_id()`) use `base_table_name`, so an ID never reveals its tenant or environment (`clients_ab12cd`).
+- **Caches** (`BaseDAO` TTL cache, `get_table()`'s `_table_cache`) are keyed by the resolved physical table name, so tenants never share an entry.
+- **Scripts** take `--tenant <tenant_id>` (`script_tenant_scope()`); there is no default tenant.
+- Not yet done (later phases): business settings still come from env (Phase 2), no provisioning script (Phase 3), staff sessions for a shared admin console (Phase 4).
+
+**Order capability token**: order/invoice/payment endpoints that resolve to a specific order and are reachable by the ecom key also require an `X-Order-Token` header, checked via `order_access_allowed()` in `src/utils/access_control.py` against `Order.access_token_hash` (SHA-256; the plaintext token is never persisted). The admin key bypasses this check entirely. New order-scoped endpoints exposed to the ecom key must call `order_access_allowed(order, g.get("api_scope"), request)` themselves — it is not a decorator, there's no automatic enforcement. The plaintext token exists only in the `POST /api/orders/create` / `POST /api/preorders/create` response (`access_token` field, shown once) — it cannot be recovered later, so any later flow needing a working order link (e.g. a new email template, a resend action) must either be issued during that same creation request or go through the admin key.
+
+**Soft deletes**: Items are marked `deleted=True` or `status="deleted"` — not hard-deleted from DynamoDB.
+
+**Environment-aware DynamoDB**: Uses `DYNAMODB_HOST=http://localhost:8000` for local dev; omits the endpoint for AWS prod.
+
+**Boolean normalization**: Use `normalize_bool()` from `src/utils/utils.py` when handling boolean fields from request payloads (e.g., `is_taxable`). Without it, JSON `false` may be treated as truthy Python string `"false"`.
+
+**Decimal serialization**: `quart_app.py` registers a `DecimalEncoder` on the app so all `Decimal` values are automatically serialized to strings in JSON responses. Model `to_dict()` methods should use `safe_decimal()` for numeric fields so DynamoDB receives `Decimal` objects (never raw floats).
+
+**Pagination**: All `/list` endpoints support cursor-based pagination via `?limit=N&cursor=<str>`. Use `parse_pagination_params(request.args)` and `build_pagination(limit, cursor, next_cursor)` from `src/utils/utils.py` in every list handler. Page size limits come from `config["PAGINATION"]`.
+
+### Configuration (`src/config/config.py`)
+
+All config comes from environment variables with defaults:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `DYNAMODB_HOST` | `http://localhost:8000` | DynamoDB endpoint — **note:** `config.py` actually reads env var `host` (lowercase, no prefix), not `DYNAMODB_HOST`. Pre-existing mismatch, unresolved — see TODO.md. |
+| `X_API_KEY_PLATFORM` | _(none)_ | Platform key — reaches only `/api/platform/*` (e.g. `POST /api/platform/setup-db`). Unset means no platform access. Tenant keys are not env vars: they live hashed in `TenantApiKeys`. |
+| `ECOM_ALLOWED_ROUTES` | Built-in `_DEFAULT_ECOM_ALLOWED_ROUTES` list in `config.py` | JSON array of `[method, route_rule]` pairs defining the routes the ecom key may call. Falls back to the built-in default (fail-safe, not fail-open) if unset or unparseable. Lets an ecom route be added/removed via `./build_lambda.sh --build false --env_action push` (or `diff`) — no code deploy needed. Route rule strings must match the exact Quart/Werkzeug rule (blueprint `url_prefix` + route path). Whole-list replace, not incremental. Background: `docs/ECOM_ALLOWED_ROUTES_ENV_CONFIG.md`. |
+| `AWS_REGION` | `ca-central-1` | AWS region |
+| `ADMIN_URL` | `http://localhost:4000/` | Base URL for the admin frontend — used to build password reset links sent by email (`?email=...&reset_code=...`) |
+| `NB_TAX_RATE` | `0.15` | Tax rate (15%) |
+| `DELIVERY_BASE_PRICE` | `6.00` | Starting point for distance-based delivery pricing |
+| `DELIVERY_PER_KM_PRICE` | `0.40` | Per-km delivery rate |
+| `DELIVERY_FREE_THRESHOLD` | `250.00` | Order total for free delivery |
+| `DELIVERY_MAX_DISTANCE_KM` | `50` | Max delivery distance |
+| `DELIVERY_DEFAULT_PRICE` | `15.00` | Flat fallback delivery charge when geocoding fails |
+| `MAX_PAGE_SIZE` | `100` | Maximum items per paginated response |
+| `DEFAULT_PAGE_SIZE` | `20` | Default items per paginated response |
+| `SNS_TOPIC_ARN` | — | Email notifications via SNS |
+| `DELIVERY_TAXABLE` | `False` | Whether delivery charge is taxable |
+| `TIP_TAXABLE` | `False` | Whether tip amount is taxable |
+| `STORE_EMAIL` | `""` | Recipient for internal inquiry and payment-received notification emails. When empty, the internal payment notification is skipped with a warning. |
+| `STORE_NAME` | `""` | Store display name used in email subjects and customer-facing emails |
+| `CUSTOM_PRODUCT_SUBJECT` | `Custom Order Inquiry` | Default subject line for inquiry emails |
+| `SETUP_COMPLETED` | `False` | When `true`, `POST /api/setup-db` returns 400 and refuses to run |
+| `SEND_ORDER_CONFIRMATION_EMAIL` | `True` | Global kill switch for the order confirmation email, checked inside `send_order_confirmation()` (`notification_management.py`) — the single choke point shared by `POST /api/notifications/order-confirmation` and preorder creation's fire-and-forget send. Set to `false` for test/staging environments (e.g. the test function's `.env.test`) to stop real emails going out during testing without touching the per-request `suppress_confirmation` payload flag. When disabled, both call sites get back `{"success": False, "skipped": True, "reason": "disabled via SEND_ORDER_CONFIRMATION_EMAIL"}` instead of attempting a send. |
+| `SEND_ORDER_UPDATE_EMAIL` | `False` | Global switch for the order **update** email (separate flag from the one above — opt-in, no prior default to preserve), checked inside `send_order_update_notification()` (`notification_management.py`). Called fire-and-forget from all three order-update handlers: `PUT /orders/update/<id>`, `PUT /orders/update/<id>/items`, `PUT /orders/update/<id>/tip`. |
+| `ORDER_UPDATE_LINK_TTL_SECONDS` | `604800` (7 days) | TTL for the derived order-view link token minted into the order-update email's "View my order" link — the real `access_token` can't be reused here since it only exists in memory during order creation. Capped at `MAX_ORDER_LINK_TTL_SECONDS` the same way the admin mint endpoint is. |
+| `TABLE_PREFIX` | `""` | **Environment** prefix, before the tenant's own prefix: `TABLE_PREFIX` + `tenant.table_prefix` + base name (`BaseModel.get_table_name()`, resolved per request). Platform tables get only this prefix. No longer affects generated IDs. Set to `test_` on the test function. **This repo's deployments share an AWS account with Sweet Vanilla's**, so never leave the effective prefix (environment + tenant) empty outside Sweet Vanilla's migration: an empty one addresses Sweet Vanilla's production tables. |
+| `PAY_LINK_TOKEN_SECRET` | _(none — required)_ | Signs/verifies `X-Pay-Link-Token`. **No default value** — unlike `X_API_KEY_PLATFORM`, a source-baked fallback here would let anyone with repo access mint valid payment-authorizing tokens. All three `/api/pay-link/...` handlers return `500` if this is unset, checked per-request (no app-startup validation hook exists in this codebase). Never shared with any consumer. |
+| `MAX_PAY_LINK_TTL_SECONDS` | `2592000` (30 days) | Maximum lifetime of a minted pay-link token, enforced by the mint endpoint's `exp` sanity check |
+| `ORDER_LINK_TOKEN_SECRET` | _(none — required)_ | Signs/verifies the derived, read-only order-view link token (a second form of `X-Order-Token`). **No default value**, same fail-closed reasoning as `PAY_LINK_TOKEN_SECRET`. `GET /api/orders/<order_id>/link-token` returns `500` if unset. Never shared with any consumer. |
+| `MAX_ORDER_LINK_TTL_SECONDS` | `604800` (7 days) | Maximum lifetime of a minted order-view link token, enforced by the mint endpoint's `exp` sanity check |
+| `ORDER_NUMBER_TENANT_PREFIX` | `NH` | 2–3 char tenant prefix for human-readable `Order.order_number` / `Invoice.invoice_number` (see "Order & Invoice Numbers" below). Shared by both — one tenant, one prefix. |
+
+Store address (lat/long, street, city, postal code) is also sourced from config and used in delivery distance calculations (`src/utils/address_calc.py`). All `STORE_ADDRESS_*` values default to empty in this repo, so set them per deployment: delivery distance pricing fails without the store latitude and longitude.
+
+### Blueprint URL Prefixes
+
+| Blueprint | Prefix |
+|---|---|
+| client_management | `/api/clients` |
+| order_management | `/api/orders` |
+| item_management | `/api/items` |
+| category_management | `/api/categories` |
+| discount_management | `/api/discounts` |
+| payment_management | `/api/payments` |
+| invoice_management | `/api/invoices` |
+| preorder_management | `/api/preorders` |
+| user_management | `/api/users` |
+| admin_management | `/api/admin` |
+| order_tracking | `/api/tracking` |
+| analytics | `/api/stats` |
+| market_management | `/api/markets` |
+| notification_management | `/api/notifications` |
+| pay_link_management | `/api/pay-link` |
+
+### Order Flow
+
+Orders go through status transitions defined in `src/models/constants.py` (`OrderStatus` enum). Pricing is assembled in `order_logic.py`: item subtotal → delivery cost (distance-based via geocoding) → tax (`NB_TAX_RATE`) → final total. Invoice generation is triggered separately via `invoice_logic.py`.
+
+**Terminal statuses**: `Delivered` and `Completed` are both terminal, flow-specific, and never both applicable to the same order. `Delivered` is reached only from `In Transit` (delivery flow). `Completed` is reached only from `Ready for pick-up` (pickup flow) — it does not alias `Delivered`. Both block further item updates and order cancellation, and both are included in the refund-eligible order-status set on `DELETE /payments/refund/<id>` and `POST /payments/refund/manual/<id>` (alongside `Deposit Received`, `Payment Received`). See [spec](docs/FIX_COMPLETED_STATUS_DOCS_GAP.md) for why this note was added after the fact.
+
+### Order Access Control (ecom key scoping + order capability token)
+
+Added because `order_id`/`client_id`/etc. are only 6 hex chars (`generate_uuid(len=6)`, ~16.7M possible values) — guessable, not secret — and previously any caller holding the single shared API key could act on any order purely by knowing its ID.
+
+**Two key scopes per tenant**, resolved in `check_api_key()` (`quart_app.py`) into `g.api_scope`:
+- `admin` → unrestricted within its tenant, used by the admin console and scripts.
+- `ecom` → used by the storefront, restricted to `ECOM_ALLOWED_ROUTES` (a `{(method, route_rule), ...}` set resolved by `src/config/config.py`, defaulting to a built-in list and overridable via the `ECOM_ALLOWED_ROUTES` env var — see Configuration table). Anything not on that list is `403` before it ever reaches a handler. **Default-deny** — adding a new storefront-facing route requires adding it to that set explicitly, either by editing the built-in default in `config.py` or by pushing an updated `ECOM_ALLOWED_ROUTES` env var (no code deploy needed for the latter).
+
+**Order capability token** (`src/utils/access_control.py`): a 192-bit secret (`secrets.token_urlsafe(24)`), generated once per order at creation time, stored only as a SHA-256 hash (`Order.access_token_hash`) — the plaintext is never persisted anywhere. `POST /api/orders/create` and `POST /api/preorders/create` return the plaintext once, as `access_token` in the response body. Every order/invoice/payment endpoint reachable by the ecom key that resolves to a specific order calls `order_access_allowed(order, g.get("api_scope"), request)` and expects it as the `X-Order-Token` header — `403` if missing or mismatched. Admin scope always passes. Orders created before this existed have `access_token_hash = None`, which always fails the ecom-scope check — those orders are reachable via the admin key only.
+
+This is **not** a decorator or global hook — each handler calls `order_access_allowed()` explicitly after loading the order (or resolving it via `invoice.order_id` / `payment.order_id`). A new order-scoped endpoint must add this call itself; there's nothing that enforces it automatically.
+
+Because the plaintext token only exists in memory for the duration of the creation request, no other code path can ever recover it later — not a "resend confirmation" action, not a new email template added after the fact. `send_order_confirmation()` (`notification_management.py`) is the only place besides the create handlers themselves that has it in scope, because it's invoked in the same request. Anything needing a working customer-facing order link outside that window uses the admin-key-mediated derived order-view link token instead (see "Derived order-view link token" below) — this gap is closed, not open.
+
+Storefront side (capturing and forwarding the token): `nahoana-core-front`'s CLAUDE.md, "order capability token".
+
+**Derived order-view link token (scoped second form of `X-Order-Token`).**
+Added so the admin console's plain "Send by Email" invoice action can link
+to the storefront's order-view page for orders that never had a real
+`access_token` minted (admin-created Draft orders, or any order whose
+plaintext token was never captured by the caller). Design/implementation
+plan: `docs/ORDER_VIEW_LINK_TOKEN_REQUEST.md`,
+`docs/ORDER_VIEW_LINK_TOKEN_DB_LAMBDA_IMPLEMENTATION_PLAN.md`,
+`docs/ORDER_SELF_SERVICE_TIERS_REQUEST.md` (adds the `scope` claim below),
+`docs/ORDER_SELF_SERVICE_EDIT_DB_LAMBDA_IMPLEMENTATION_PLAN.md` (adds `full`
+scope and the two endpoints it unlocks).
+
+- `GET /api/orders/<order_id>/link-token?exp=<unix_ts>&scope=<read|pay|full>`
+  — admin key only (absent from `ECOM_ALLOWED_ROUTES` on purpose, same
+  pattern as the pay-link mint endpoint). Mints a self-describing
+  `<exp>.<scope>.<hmac_hex>` token, HMAC-SHA256-signed over
+  `f"{order_id}:{scope}:{exp}"` with `ORDER_LINK_TOKEN_SECRET`
+  (`mint_order_link_token()` in `src/utils/access_control.py`). `exp` must be
+  in the future and within `MAX_ORDER_LINK_TTL_SECONDS`. `scope` defaults to
+  `"read"` if omitted (fail-closed — an un-updated caller gets the narrower
+  capability); any value outside `ORDER_LINK_SCOPE_HIERARCHY` is rejected
+  with `400` rather than silently downgraded. Overwrites
+  `Order.active_order_link_exp` — supersedes any prior token for that order,
+  **regardless of its scope**.
+- **Hierarchy**: `full` implies `pay` implies `read` — a higher scope
+  satisfies any lower requirement, never the reverse. Defined by
+  `ORDER_LINK_SCOPE_HIERARCHY = ("read", "pay", "full")` in
+  `access_control.py` (ascending; rank comparison via `.index()`, same
+  pattern the admin console's `config/roles.js` `ROLE_HIERARCHY` already
+  uses). **One exception to "higher always works":** `PUT
+  .../items` requires `full` specifically — a `pay`-scope token does not
+  satisfy it, even though `full` satisfies everything `pay` does. `PUT
+  .../tip` requires only `pay` (satisfied by `pay` or `full`).
+- `order_access_allowed(order, scope, request, required_scope=None)`
+  returns one of `None` (denied), `"admin"`, `"real"` (matched
+  `access_token_hash`), or `"derived"` (matched a valid, scope-satisfying
+  derived token) — every non-`None` value is truthy, so existing
+  `if not order_access_allowed(...)` call sites are unaffected; only a call
+  site that needs to know *which* credential matched inspects the string.
+  `required_scope` **defaults to `None`** (fail-closed) so a write endpoint
+  that forgets to touch its call site never gains derived-token acceptance
+  by accident. The four read endpoints pass `required_scope="read"`: `GET
+  /orders/full/<id>`, `GET /orders/id/<id>`, `GET /invoices/id/<id>` (via the
+  invoice's resolved order), `GET /payments/order/<id>` (via the order).
+  `PUT /orders/update/<id>` (the *general* update endpoint — distinct from
+  `PUT .../items` below), `POST /invoices/create`, and
+  `POST /notifications/order-confirmation` still call it with no argument —
+  the derived form never unlocks them, at any scope.
+- **`PUT /orders/update/<order_id>/items` (`full` scope) — item add/remove/
+  quantity/product changes, pickup↔delivery switching, and promo-code
+  entry** (`discount_ids`). Explicit field allowlist — any other top-level
+  key is rejected with `400`. Admin key OR a `full`-scope derived token; the
+  admin key path is the admin console's existing `Order.EDIT_ORDER_ITEM`
+  call site (pre-existing route, not new — new is the derived-token auth
+  path and the delivery/discount fields). Gated on `order.status ==
+  "Draft"` (`409` otherwise) — the same guard that already implies zero
+  completed payments in this codebase. The `tip` sentinel is rejected here
+  outright (`400`), even for the admin key — tip has exactly one entry
+  point, the endpoint below. Since the caller can therefore never resend an
+  existing tip line through this endpoint, `orderItems`'s full-replace
+  semantics carry any existing tip line(s) forward automatically across the
+  edit — an item/delivery edit no longer silently wipes a tip set moments
+  earlier via `PUT .../tip`. The
+  discount **sentinel** (see "Price trust" below) is rejected here for any
+  non-admin caller.
+- **`PUT /orders/update/<order_id>/tip` (`pay` scope, satisfied by `full`
+  too) — sets or clears the tip line.** `{"tip_amount": <non-negative
+  number>}` only, no `orderItems` array — deliberately narrow so a
+  `pay`-scope caller can never smuggle a real item change in under cover of
+  a tip update. `tip_amount: 0` removes the tip line
+  (`OrderLogic.set_tip()`). Same `order.status == "Draft"` gate, `409` if
+  not.
+- **Both new endpoints resync the linked invoice** (`_resync_invoice_if_exists()`
+  in `order_management.py`) after saving the order — only if an invoice
+  already exists for that order (no invoice yet → nothing to sync, mirrors
+  the admin console's own `OrderController.edit` behavior). Response
+  includes recomputed `order_total` (`summary["total_after_charge"]`) and
+  `balance_due` so the caller doesn't need a second round-trip.
+- **Price trust — real catalogue item prices are always server-derived,
+  unconditionally**, for every caller including the admin key (tightened
+  from the previous "only when customized" behavior — confirmed no admin console
+  workflow depends on submitting an arbitrary plain-item
+  price; every line price it sends is already computed client-side from the
+  catalogue). `_build_validated_order_item()` in `order_management.py` now
+  raises if an `item_id`/`option_id` doesn't resolve against the item
+  master, rather than falling back to trusting the payload.
+- **`OrderLogic.DISCOUNT_SENTINEL = "discount"`** — an admin-console-only
+  line item (same architectural pattern as `TIP_SENTINEL`) for an ad-hoc
+  price reduction the discount-code engine doesn't model. Bypasses the
+  catalogue lookup; price/amount is caller-supplied by design (typically
+  negative — summed directly into `pre_discount_total`, no sign-flip logic
+  needed elsewhere) and therefore can never be made safe for a lower-trust
+  caller the way a real item's price now is. `_build_validated_order_item()`
+  takes `allow_discount_sentinel` (default `False`, fail-closed); every call
+  site passes `g.get("api_scope") == "admin"` — checking the caller's own
+  API key scope, not just whether the order-level auth check passed, since
+  a *real* `access_token` holder is the customer themselves, not staff.
+  Always non-taxable. Never accepted from any derived token, at any scope.
+- **`POST /payments/create` passes `required_scope="pay"`** — the one write
+  endpoint a derived token can reach, and only when its embedded scope is
+  `pay`. This alone is **not sufficient authorization to write a payment**:
+  when `order_access_allowed(...)` returns `"derived"` (not `"real"`, not
+  `"admin"`), the handler additionally requires `payment_source` to be
+  `Helcim` or `Square` and silently forces `payment_method = "Online"` —
+  the same restriction `POST /api/pay-link/<invoice_id>/payments` already
+  applies to its own mailed credential (`X-Pay-Link-Token`), reused here
+  because a `pay`-scope order-view link carries the same "mailed,
+  forwardable" trust tier. Without this, a leaked link could `POST` a
+  fabricated `{"payment_source": "Cash", "status": "Completed"}` and mark
+  an order paid with no money having moved through a gateway. See
+  `docs/ORDER_SELF_SERVICE_TIERS_REQUEST.md`'s "Payment-source restriction
+  on `POST /payments/create`" for the full rationale, including why this is
+  a handler-level guard (`PaymentLogic.create_payment` itself stays
+  unaware of which credential authenticated the request) rather than a
+  redirect through the pay-link namespace.
+- **Single-live, multi-use**: like `Invoice.active_pay_link_exp`, only the
+  most recently minted `active_order_link_exp` is ever valid — re-minting
+  (e.g. staff re-sends the invoice, at any scope) immediately retires the
+  previous token even though its own `exp` hasn't passed. Unlike the
+  pay-link flow there is no consumption ledger — the live token can be used
+  repeatedly (page revisits), not burned on first use.
+- **Revoked on cancellation**: `_revoke_pay_link_if_canceled()` in
+  `order_management.py` (despite its pay-link-specific name, historical)
+  also nulls `Order.active_order_link_exp` the instant an order transitions
+  to `Canceled`, at the same three call sites that already revoke the
+  pay-link (`DELETE /orders/cancel/<id>`, `PATCH /orders/status/<id>`,
+  `PATCH /orders/<id>/override-status`) — an issued link must not outlive
+  the order it points to, regardless of its scope.
+- `ORDER_LINK_TOKEN_SECRET` (no default, fails `500` if unset) and
+  `MAX_ORDER_LINK_TTL_SECONDS` (default 7 days) — see Configuration table.
+
+### Order & Invoice Numbers
+
+`Order.order_number` and `Invoice.invoice_number` (distinct from `order_id`/`invoice_id`, the
+DynamoDB primary keys) use a shared human-readable, collision-checked format:
+`{TENANT_PREFIX}-{YYMMDD}-{RANDOM}`, e.g. `SV-260827-48213`. Design rationale:
+`docs/ORDER_NUMBER_HUMAN_READABLE_REQUEST.md` / `docs/INVOICE_NUMBER_HUMAN_READABLE_REQUEST.md`.
+
+- `TENANT_PREFIX` — `ORDER_NUMBER_TENANT_PREFIX` config value (default `SV`), shared by both
+  order and invoice numbers.
+- `YYMMDD` — creation date, narrowing the collision domain to one tenant-day rather than leaving
+  it unbounded.
+- `RANDOM` — 5 zero-padded digits from `secrets.randbelow()` (`generate_human_number()` in
+  `src/utils/utils.py`). Not a counter — genuinely random per candidate.
+- **Uniqueness is enforced by `BaseModel.generate_unique_number(index_name, key_name)`**
+  (`src/models/base_model.py`), which generates a candidate and checks it against the model's
+  existing GSI (`OrderNumberIndex` / `InvoiceNumberIndex`) before accepting it, retrying up to 5
+  times. Exhausting all attempts raises `RuntimeError` — treated as a bug to investigate (e.g. the
+  GSI query failing), not a routine outcome, given the ~100,000-value daily namespace. Called from
+  `Order.__init__` / `Invoice.__init__` in place of the old `generate_number()` call whenever
+  `order_number`/`invoice_number` isn't explicitly passed in.
+- **Not backfilled** — existing orders/invoices keep their old 16-digit
+  `YYMMDDHHMMSS`+random-4-digit numbers (`generate_number()`, still used nowhere else but kept in
+  `BaseModel` in case other callers are added). Only new records get the new format; lookups by
+  `order_number`/`invoice_number` are exact-match against the GSI regardless of format, so no
+  dual-read logic is needed.
+- **`Order.from_dict()` must pass `order_number=data.get("order_number")` into the constructor** —
+  omitting it (as it did until `docs/FIX_ORDER_NUMBER_REGENERATED_ON_LOAD.md`) makes `__init__`'s
+  `order_number or self.generate_unique_number(...)` fallback regenerate a brand-new random number
+  on every single rehydrate from DynamoDB, including inside update handlers that `.save()` the
+  object afterward — silently overwriting the real stored value on every write. `Invoice.from_dict()`
+  already did this correctly; mirror that pattern for any future model using this same
+  generate-once-on-create convention.
+- **`OrderDAO.save()` backfills a missing/empty `order_number` immediately before every write** —
+  a defensive backstop (not the primary fix above) so any order that still reaches `save()` without
+  one gets healed on its next update instead of being persisted without a number again.
+
+### Order Summary
+
+`OrderLogic.calculate_order_summary(order)` in `src/business_logic/order_logic.py` returns the full breakdown used in all order responses:
+
+- `pre_discount_total` — sum of all line subtotals before discounts (includes tip)
+- `discounted_subtotal` — sum after best-match discount per line
+- `discount_total` — amount saved
+- `taxable_subtotal` / `non_taxable_subtotal` — split by `is_taxable` flag per line
+- `tax` — applied only to taxable lines at `NB_TAX_RATE`
+- `total_before_charge` — discounted subtotal + tax
+- `charge_amount` / `charge_type` — aggregated from payments (e.g. credit card surcharge)
+- `total_after_charge` — final amount owed
+- `tip_amount` — sum of tip line(s) (`item_id == "tip"`)
+- `tip_tax` — tax on tip (driven by `TIP_TAXABLE` config, default `False`)
+- `total_before_tip` — `pre_discount_total − tip_amount` (order subtotal excluding tip)
+- `payment_total` — sum of approved/paid/completed payments
+- `balance_due` — total_after_charge − payment_total
+
+The delivery line item is included in `items` when `delivery_method == "Delivery"` and is built by `OrderLogic.build_delivery_line()`. It is non-taxable by default (`DELIVERY_TAXABLE=False`).
+
+**Tip sentinel** (`item_id = "tip"`): send `{ "item_id": "tip", "quantity": 1, "price": <amount>, "option_id": "<label>" }` in `orderItems`. The sentinel bypasses the item catalogue entirely — no DynamoDB lookup. `option_id` and `option_name` both carry whatever string is stored (e.g. `"10%"`). Taxability is controlled by `TIP_TAXABLE` env var. Tip lines are never discounted. Defined by `OrderLogic.TIP_SENTINEL = "tip"` in `order_logic.py`.
+
+**Discount IDs on orders**: `discount_ids` (array, max one entry) is accepted on `POST /api/orders/create`, `PUT /api/orders/update/:id`, and `POST /api/preorders/create`. Backend validates the discount exists and `is_active` (status = `"active"` and within date range) — returns `422` on violation. On `PUT /update`, the key is optional: present+non-empty replaces the current discount, present+empty clears it, absent leaves it unchanged.
+
+**Discount engine** (`OrderLogic.apply_line_discount` in `order_logic.py`): called per catalogue line during `itemized_lines()`. Tip and delivery lines are never discounted.
+
+| `scope` | Applies to | How amount is computed |
+|---|---|---|
+| `"order"` | Every catalogue line (prorated) | `order_reduction × (line_subtotal / catalogue_subtotal)` |
+| `"item"` | Lines where `item_id` matches `discount.item_id` | Percent or fixed off the line subtotal |
+| `"category"` | Lines where `category_id` matches | Percent or fixed off the line subtotal |
+| `"associated_items"` | Lines whose `item_id` is in `associated_item_ids` | Percent or fixed off the line subtotal |
+
+The discount value field is `discount_value` (not `percent`). `type = "percent"` means `discount_value` is a percentage (e.g. `15` = 15%); `type = "fixed"` means it is a flat dollar amount. Best-match (largest reduction) wins per line. Scope mismatch is a silent no-op — ID stored, no line discounted.
+
+Discount lookup by code: `GET /api/discounts/lookup?code=<str>` uses the `CodeIndex` GSI. Code matching is case-sensitive (exact match against stored value). Returns `404` if unknown, `410` if inactive/expired.
+
+### Pagination
+
+All `/list` endpoints support cursor-based pagination via DynamoDB's `LastEvaluatedKey` mechanism. Cursors are opaque base64-encoded strings — callers pass them back verbatim.
+
+**Query params:** `?limit=N&cursor=<str>` (both optional; defaults from `config["PAGINATION"]`)
+
+**Response envelope** (added to all paginated responses):
+```json
+{
+  "pagination": {
+    "limit": 20,
+    "cursor": null,
+    "next_cursor": "eyJvcm...",
+    "has_more": true
+  }
+}
+```
+`next_cursor: null` means no more pages. Callers that don't send `limit`/`cursor` get the first page with default size — fully backward compatible.
+
+**Implementation pattern for new list endpoints:**
+```python
+from src.utils.utils import parse_pagination_params, build_pagination
+
+limit, cursor = parse_pagination_params(request.args)
+items, next_cursor = SomeDAO.list_page(limit=limit, cursor=cursor)
+return await success_response(
+    "...", [item.to_dict() for item in items],
+    pagination=build_pagination(limit, cursor, next_cursor),
+)
+```
+
+**Search / filter pattern** — when a list endpoint needs `?q`, `?status`, or similar Python-side filters, use the full-scan + offset-cursor path:
+```python
+import base64 as _b64, json as _json
+
+q = (request.args.get("q") or "").strip().lower()
+status_filter = (request.args.get("status") or "").strip()
+
+if not q and not status_filter:
+    # fast path — DynamoDB-paginated scan
+    items, next_cursor = SomeDAO.list_page(limit=limit, cursor=cursor)
+else:
+    # filtered path — full scan + Python filter + offset cursor
+    all_items = SomeDAO.scan()
+    if status_filter:
+        all_items = [i for i in all_items if (getattr(i, "status", "") or "") == status_filter]
+    if q:
+        all_items = [i for i in all_items if q in (getattr(i, "name", "") or "").lower()]
+    start = 0
+    if cursor:
+        try: start = int(_json.loads(_b64.b64decode(cursor).decode()).get("offset", 0))
+        except Exception: start = 0
+    page = all_items[start : start + limit]
+    next_cursor = _b64.b64encode(_json.dumps({"offset": start + limit}).encode()).decode() \
+        if start + limit < len(all_items) else None
+```
+
+**Endpoints with search/filter support** (as of v3.5):
+
+| Endpoint | `?q` searches | Extra filters |
+|---|---|---|
+| `GET /api/items/list` | `name`, `sku` | `?status` |
+| `GET /api/orders/list` | `order_id`, `order_number`, client full name ([spec](docs/FIX_ORDERS_LIST_ORDER_NUMBER_SEARCH.md)) | `?status`, `?from`, `?to`, `?source`, `?delivery_date_from`, `?delivery_date_to`, `?sort`, `?order` (delivery-date range filter + sort — [spec](docs/FIX_ORDERS_LIST_DELIVERY_DATE_FILTER_SORT.md), (docs/FIX_ORDERS_LIST_DELIVERY_METHOD_FILTER.md) |
+| `GET /api/categories/list` | `name`, `description` | `?status` |
+| `GET /api/discounts/list` | `code`, `name` | `?status`, `?type` |
+| `GET /api/users/list` | `username`, `email`, `firstname`, `lastname` | `?status`, `?role` |
+| `GET /api/markets/list` | `name` | `?status` |
+
+**DAO methods:**
+- `BaseDAO.list_page(limit, cursor, filter_attr=None, filter_value=None, exclude_filter=False)` — paginated full-table scan with optional single-attribute filter. When `exclude_filter=True` the FilterExpression uses `ne()` instead of `eq()` (e.g. exclude merged clients).
+- `BaseDAO.list_page_by_gsi(index_name, key_name, key_value, limit, cursor)` — paginated GSI query
+
+> **Note:** DynamoDB `Scan` with `Limit` applies the limit *before* filter expressions — a page may return fewer items than `limit` even when `has_more=True`. GSI queries (`list_page_by_gsi`) don't have this issue. The Python-filter path (used when `?q` or `?status` are present) scans all items first so offset cursors are stable within a result set.
+
+### Geocoding
+
+All geocoding uses the free Nominatim (OpenStreetMap) API via `src/utils/address_calc.py`. The shared entry point for all order/preorder address resolution is `resolve_delivery_address()` in `src/utils/geocoding.py`.
+
+**Async geocoding**: `geocode_address()` is `async` and uses `aiohttp` (not `requests`). Every function in the call chain that reaches it must also be `async` and `await` it — this includes `resolve_delivery_address`, `OrderLogic.calculate_order_summary`, `OrderLogic.itemized_lines`, `OrderLogic.build_delivery_line`, `OrderLogic.create_delivery_line_item`, `OrderLogic.is_delivery_address_in_area`, `OrderLogic._calculate_delivery_price`, `OrderLogic.generate_payment_summary`, `OrderLogic.preview_order_summary`, `OrderLogic.recalculate_totals`, `InvoiceLogic.generate_invoice_data`, `_enrich_invoice_items_with_customizations`, `send_order_confirmation`, and `_geocode_location`. Do not add new sync callers anywhere in this chain.
+
+**Decision tree** (applied on order create, order update, and preorder create):
+
+| Scenario | Behaviour |
+|---|---|
+| Pickup order | No geocoding. Address stored as-is. |
+| Delivery + payload has lat/lng | Use payload coords. `geocode_source = "payload"`. |
+| Delivery + no payload coords + address changed or coords missing | Call Nominatim. `geocode_source = "nominatim"`. |
+| Delivery + no payload coords + address unchanged | Copy existing coords forward. No API call. |
+| Geocoding fails (any reason) | Address stored without coords. Delivery charge falls back to `DELIVERY_DEFAULT_PRICE`. |
+| Address outside delivery area (coords available) | `ValueError` raised, delivery line blocked. |
+
+**`geocode_source` field** on `Address` model tracks the origin of coordinates: `"nominatim"`, `"payload"`, or `""` (failed/not attempted). Persisted to DynamoDB.
+
+**Market geocoding** (`src/handlers/market_management.py`):
+- On create: location is geocoded once via `_geocode_location()`.
+- On update: `_address_changed()` diffs civic_number, street_name, town, postal_code, province, country. Re-geocodes only if address fields changed; otherwise carries existing coords forward.
+- Old orders keep the market coords from the time they were placed — market location changes do not cascade to existing orders.
+
+**Client addresses**: never geocoded. Billing address is financial only.
+
+**Known limitation**: No caching layer. Nominatim has a 1 req/sec rate limit. Repeat addresses hit the API every time. A caching layer (in-memory or DynamoDB-backed) is the next planned improvement.
+
+### Preorder Flow
+
+`POST /api/preorders/create` creates a client and an order atomically in a single call. The handler in `src/handlers/preorder_management.py` fetches item master records via `ItemDAO.batch_get()` before building `OrderItem` objects so that `is_taxable` is correctly inherited from the item master — not trusted from the payload.
+
+If `client.client_id` is present in the request body, the existing client is reused **only if the ecom-scoped request's `email` or `phone_number` matches the stored client record** (`client_identity_matches()` in `src/utils/access_control.py`) — otherwise a new client record is created instead, silently, same as if `client_id` had not been sent (any resulting duplicate is reconciled later via the Client Merge Flow). This guards against a guessable `client_id` (6 hex chars) being used to attach a new order to a client the caller has no relationship to. Admin-scoped requests bypass the check and reuse `client_id` unconditionally. Returns `404` if the client does not exist. All other `client` fields are ignored when an existing `client_id` is reused as-is (i.e. on a match or admin bypass).
+
+### Bulk Create/Update Pattern
+
+The following domains support bulk operations via dedicated endpoints:
+
+| Domain | Bulk Create | Bulk Update |
+|---|---|---|
+| Items | `POST /api/items/bulk-create` | `PUT /api/items/bulk-update` |
+| Categories | `POST /api/categories/bulk-create` | `PUT /api/categories/bulk-update` |
+| Discounts | `POST /api/discounts/bulk-create` | `PUT /api/discounts/bulk-update` |
+| Users | `POST /api/users/bulk-create` | `PUT /api/users/bulk-update` |
+| Markets | `POST /api/markets/create` (existing) | — |
+
+All bulk endpoints accept either a single object `{}` or an array `[{}, {}]` in the request body. Handlers normalize both forms to a list before processing.
+
+**Partial success**: update endpoints loop over all entries independently. Entries that fail (missing ID, record not found, validation error) are collected in an `errors[]` array alongside the `updated[]` / `created[]` results — the rest still succeed. The HTTP status is always `200`/`201` as long as the request itself parsed correctly; callers must inspect `errors[]` to detect per-entry failures.
+
+### DB Setup (`POST /api/setup-db`)
+
+`POST /api/setup-db` — **tenant admin key only**; creates the calling tenant's tables. No payload required. Blocked when `SETUP_COMPLETED=true`.
+
+`POST /api/platform/setup-db` — **platform key only**; creates the platform tables (`Tenants`, `TenantApiKeys`). Not gated by `SETUP_COMPLETED`.
+
+All logic lives in **`src/utils/db_setup.py`** (`setup_all_tables()`, `setup_platform_tables()`, `_ensure_table()`). Table names come from `get_table_name()`, resolved for the calling tenant.
+
+**Per-table logic (idempotent):**
+
+| Condition | Outcome |
+|---|---|
+| Table does not exist | Created via `model_cls.create_table()` |
+| Table exists, has ≥ 1 item | Skipped — `"table exists and has data"` |
+| Table exists, is empty | Skipped — `"table exists (empty)"` |
+
+Tables covered (in order): `Categories`, `Items`, `Discounts`, `Clients`, `Orders`, `Payments`, `Invoices`, `Markets`, `Users`, `Inquiries`, `ClientCreditEntry`, `PayLinkConsumption`, `PaymentClaims`. Sub-object classes (`ItemImage`, `ItemSize`, `ItemOption`, `Address`, `CustomizationGroup`, `CustomizationChoice`) are embedded in parent records — they have no standalone tables.
+
+### Item Customization System
+
+Items support a flexible customization model for pick-your-own box products (macarons, pastry boxes, etc.) and any multi-industry configuration scenario.
+
+**Model classes** (`src/models/item.py`):
+- `CustomizationGroup` — a named group of choices attached to an item (e.g. "Flavor Selection"). Embedded in `Item.customization_groups[]`.
+- `CustomizationChoice` — a single selectable option within a group (e.g. "Madagascar Vanilla"). Embedded in `CustomizationGroup.choices[]`.
+
+**`CustomizationGroup` fields:**
+
+| Field | Default | Meaning |
+|---|---|---|
+| `customization_group_id` | auto-generated | Unique ID |
+| `name` | — | Display name (e.g. `"Flavor Selection"`) |
+| `type` | `"slot_fill"` | `"slot_fill"` (pick N total) · `"multi_select"` (pick any combination) |
+| `is_required` | `true` | Whether the customer must submit this group |
+| `min_quantity_per_choice` | `1` | Minimum quantity of the **same** choice a customer can pick (almost always `1`) |
+| `max_quantity_per_choice` | `null` | Maximum quantity of the **same** choice (e.g. `3` = at most 3× the same flavor; `null` = no repeat limit) |
+| `sort_order` | `0` | Display order |
+| `status` | `"active"` | `"active"` or `"inactive"` |
+| `choices` | `[]` | List of `CustomizationChoice` objects |
+
+**`CustomizationChoice` fields:**
+
+| Field | Default | Meaning |
+|---|---|---|
+| `choice_id` | auto-generated | Unique ID |
+| `name` | — | Display name (e.g. `"Madagascar Vanilla"`) |
+| `price_modifier` | `"0.00"` | Added to the option base price when this choice is selected (supports negative) |
+| `sort_order` | `0` | Display order |
+| `status` | `"active"` | `"active"` or `"inactive"` |
+
+**`ItemOption.capacity`** — when set, the total sum of all selection quantities submitted for a group must equal this value exactly. This is how "Box of 6" enforces exactly 6 flavor slots. Set on the `ItemOption`, not the group, because capacity varies by box size.
+
+**Correct data modelling for pick-your-own boxes:**
+```
+ItemOption (e.g. "Box of 6")
+└── capacity: 6            ← total selections must sum to 6
+
+CustomizationGroup (e.g. "Flavor Selection")
+├── min_quantity_per_choice: 1    ← can't pick 0 of a flavor
+├── max_quantity_per_choice: 6    ← can pick all 6 as the same flavor (null = same effect)
+└── choices: [Madagascar Vanilla, Strawberry, ...]
+```
+
+**Validation** (`OrderLogic.validate_customizations` in `src/business_logic/order_logic.py`):
+1. All required groups must be present in the submission.
+2. Unknown or inactive groups/choices are rejected.
+3. If the selected `ItemOption` has `capacity` set, `sum(selection.quantity)` across all selections for that group must equal `capacity` exactly.
+4. Each individual selection quantity must be `>= 1`.
+5. `min/max_quantity_per_choice` constrains repetition of the **same** choice only — not the group total. Do not store box size ranges in these fields.
+
+**Endpoints** (`src/handlers/item_management.py`):
+- `POST /api/items/<item_id>/customization-groups` — create a group with initial choices
+- `GET /api/items/<item_id>/customization-groups` — list all groups
+- `PUT /api/items/<item_id>/customization-groups/<group_id>` — update group metadata (choices immutable via this endpoint)
+- `DELETE /api/items/<item_id>/customization-groups/<group_id>` — deactivate group
+- `POST /api/items/<item_id>/customization-groups/<group_id>/choices` — add choice(s); accepts single object or array
+- `PUT /api/items/<item_id>/customization-groups/<group_id>/choices/bulk-update` — upsert multiple choices in a single DynamoDB write; match by `choice_id` (patch) or omit/`"new"` (create); partial-success with `errors[]`
+- `PUT /api/items/<item_id>/customization-groups/<group_id>/choices/<choice_id>` — update a single choice
+- `DELETE /api/items/<item_id>/customization-groups/<group_id>/choices/<choice_id>` — deactivate a choice
+
+**Order item customizations** (`OrderItem.customizations`): snapshotted at order time via `OrderLogic.snapshot_customizations()` so group/choice names are frozen even if the item master changes later. Shape:
+```json
+[{
+  "customization_group_id": "custgroups_xxx",
+  "group_name": "Flavor Selection",
+  "selections": [
+    { "choice_id": "custchoices_xxx", "choice_name": "Madagascar Vanilla", "quantity": 2 }
+  ]
+}]
+```
+
+**Price resolution** (`OrderLogic.resolve_customization_price`): `final_price = option.price + sum(choice.price_modifier × quantity)` across all selections. Called at order create/update when both `option_id` and `customizations` are present.
+
+Each table runs independently; a single failure is collected in `errors[]` without aborting the rest.
+
+**Response shape:**
+```json
+{
+  "status": "success",
+  "tables": [
+    { "table": "Categories", "status": "created" },
+    { "table": "Items", "status": "skipped", "reason": "table exists and has data" }
+  ],
+  "errors": []
+}
+```
+
+### Category & Item Sort Order
+
+`Category` and `Item` both carry a nullable `sort_order` (int). Request/gap
+detail: `docs/CATEGORY_ITEM_SORT_ORDER_REQUEST.md`.
+
+- `GET /api/categories/list`, `GET /api/items/list`, and
+  `GET /api/items/list/category/<category_id>` always sort ascending by
+  `sort_order`, with name-alpha as the tiebreak when `sort_order` is
+  `null`/equal. `null` rows sort after any row with an explicit value.
+  `Item.sort_order` is only meaningful within one `category_id` — no
+  cross-category uniqueness is enforced.
+- Because ordering must hold across pages and neither `list_page` nor
+  `list_page_by_gsi` support server-side ordering, all three endpoints
+  always run the full-scan-then-sort offset-cursor path (previously used
+  only when `q`/`status` filters were present) — there is no
+  DynamoDB-paginated fast path for these three anymore.
+  `GET /api/items/list/category/<category_id>` uses
+  `ItemDAO.find_by_attribute("category_id", ...)` instead of the
+  `CategoryIndex` GSI query for the same reason.
+- **Append-to-end on create**: `POST /api/categories/create` /
+  `POST /api/items/create` (and their bulk-create counterparts) default an
+  omitted `sort_order` to `max(sort_order in scope) + 1` (`0` if the scope
+  is empty) — never `0` outright, so a newly created row never jumps to
+  the front. Scope is global for categories, per `category_id` for items.
+- **Reorder**: `PUT /api/categories/bulk-update` / `PUT /api/items/bulk-update`
+  — already genuine partial-field updates before this change (confirmed,
+  not modified) — are the intended drag-and-drop mechanism: send just
+  `{id, sort_order}` pairs per moved row.
+- `GET /api/items/<item_id>/customization-groups` sorts groups ascending by
+  `sort_order`, and each group's `choices` array ascending by `sort_order`,
+  on every read. The write side already stored the field correctly; this
+  was a read-side-only gap.
+- **Backfill**: existing rows have `sort_order = None`. Run
+  `scripts/backfill_sort_order.py` once per environment after deploy — it
+  assigns `sort_order` to any row that doesn't already have one, ranked by
+  name-alpha (globally for categories, per `category_id` for items, per
+  `item_id` for options — see below). Idempotent — rows that already have
+  an explicit `sort_order` are left untouched, so it's safe to re-run.
+- **`ItemOption.sort_order`** (Gap 4, scope extension): same nullable-int,
+  append-to-end-on-create, name-alpha-tiebreak-on-read convention, scoped
+  within one `item_id` (an option's order only matters among its own
+  item's other options). Settable via `POST /api/items/create` (inline
+  `options[]`), `POST /api/items/create-item-option`,
+  `PUT /api/items/update-item-option/<item_id>`, and
+  `PUT /api/items/update/<item_id>` (the full-`options[]`-resubmission path
+  the admin console already uses on every item edit save — no new endpoint
+  needed there, the existing naive `setattr` update already round-trips
+  whatever `sort_order` each option carries). `Item.to_dict()` always
+  returns `options[]` sorted ascending by `sort_order` via
+  `Item._sorted_options()` — applies uniformly to every endpoint that
+  returns an Item, not a separate opt-in. `_assign_option_append_sort_order()`
+  / `_assign_new_option_sort_order()` in `item_management.py` compute the
+  append-to-end default for whole-item-create and add-options paths
+  respectively; `_update_item_cmp()`'s upsert path computes it inline.
+  `scripts/backfill_sort_order.py`'s `backfill_item_options()` covers
+  existing rows.
+
+### Inquiry Flow
+
+`POST /api/notifications/inquiry` accepts a custom-product / contact-us inquiry from the shop front, persists it to the `Inquiries` DynamoDB table, then **fire-and-forgets** two transactional emails. Email failures never surface to the caller or affect the `201` response.
+
+**Model** (`src/models/inquiry.py`): `Inquiry` — stored in the `Inquiries` table with primary key `inquiry_id`.
+
+Key fields:
+- `received_at` — when the request arrived (set server-side, not from payload)
+- `internal_email_status` / `internal_email_sent_at` — outcome of the boutique notification email
+- `customer_email_status` / `customer_email_sent_at` — outcome of the customer confirmation email
+- Email status values: `"pending"` → `"sent"` or `"failed"` (`InquiryEmailStatus` in `src/models/inquiry.py`)
+
+**Email templates**:
+- `src/email_template/inquiry_internal.py` — boutique notification sent to `STORE_EMAIL`
+- `src/email_template/inquiry_confirmation.py` — customer confirmation sent to the submitter's email
+
+**Config keys added**:
+- `STORE_EMAIL` (env `STORE_EMAIL`, default empty) — recipient for internal notifications
+- `STORE_NAME` (env `STORE_NAME`, default empty)
+- `CUSTOM_PRODUCT_SUBJECT` (env `CUSTOM_PRODUCT_SUBJECT`, default `"Custom Order Inquiry"`)
+
+**Admin read endpoints**:
+- `GET /api/notifications/inquiries` / `GET /api/notifications/inquiries/list` — paginated list (supports `?limit` / `?cursor`; both URLs are equivalent)
+- `GET /api/notifications/inquiries/<inquiry_id>` — single record
+
+### Payment Flow
+
+`POST /api/payments/create` resolves and access-checks the order/invoice,
+then delegates to `PaymentLogic.create_payment(data, order, invoice)`
+(`src/business_logic/payment_logic.py`) — the shared payment-creation
+business logic also used by the pay-link payments endpoint (see "Pay-Link
+Payment Flow" below). `PaymentLogic.create_payment`:
+1. Rejects (`409`, `PaymentRejectedError`) if `PaymentLogic.is_payable(order,
+   invoice)` is false — `order.status == Canceled` or `invoice.status` in
+   `{Cancelled, Refunded, Credited}`. Money is never accepted into a dead
+   order/invoice.
+2. Rejects (`409`, `code: "duplicate_transaction"`) if a non-refund,
+   `Completed` payment already exists with the same `transaction_number`
+   (`TransactionNumberIndex` GSI). This lookup is only a fast path — see
+   "Atomic duplicate rejection" below.
+3. Computes the outcome via `OrderLogic.compute_payment_outcome(...)`, saves
+   the `Payment`, then marks the linked invoice `Paid`/`Pending` and updates
+   the order status accordingly. If either subsequent save fails, an
+   unclaimed payment is deleted (compensation); a claimed one is kept.
+4. Sends an internal notification email to `STORE_EMAIL` (skipped with a warning if unset) with full order, invoice, client, and payment details (HTML + plain-text). This step is **fire-and-forget** — wrapped in its own `try/except` so any email failure is logged but never surfaces to the API caller or rolls back the payment.
+5. Sends a customer receipt email to the client's email address (same fire-and-forget block).
+
+Route handlers stay responsible for their own auth gate before calling
+`PaymentLogic.create_payment` — `order_access_allowed(...)` for
+`POST /api/payments/create`, `validate_pay_link_token(...)` for the
+pay-link endpoint. `PaymentLogic` itself has no awareness of
+`request`/`g`/scope.
+
+**Atomic duplicate rejection** ([spec](docs/PAYMENT_INTEGRITY_BACKEND_REQUEST.md)).
+For a non-refund, `Completed` payment with a `Helcim`/`Square`
+`payment_source` and a non-empty `transaction_number`,
+`PaymentDAO.save_with_claim()` writes a `PaymentClaims` row
+(`txn#<number>`) and the `Payment` in one `TransactWriteItems`
+(`transact_put()`), retrying `TransactionConflict`. Nothing with a side
+effect may precede that write. Claims are never released. Store credit,
+cash and e-transfer are not claimed (`STORE-CREDIT-<invoice_id>` is not
+unique by construction). Because a claimed payment can't be re-submitted,
+the invoice/order saves are retried and, if they still fail, the payment
+stays and a `[payment_follow_up_failed]` critical log records the intended
+statuses. `POST /invoices/<id>/reconcile-status` repairs only part of that
+(it never advances an order from `Draft`/`Placed`/`Confirmed`); use
+`PATCH /orders/<id>/override-status` for the rest.
+
+Deploying to a new environment: the `PaymentClaims` table must exist before
+the code does, or every gateway payment fails. Run
+`scripts/backfill_payment_claims.py --env-file <file>` (creates the table,
+backfills, reports duplicates) before **and** after the deploy. The Lambda
+role needs `dynamodb:PutItem` and `dynamodb:GetItem` on `PaymentClaims`.
+Offline check: `python3 tests/test_payment_integrity.py`.
+
+**Email templates:**
+- `src/email_template/order_payment_received.py` — `generate_order_payment_received_email(data)` — internal team notification. Takes `{order, invoice, payment, client, timestamp}`.
+- `src/email_template/customer_payment_receipt.py` — `generate_customer_payment_receipt_email(data)` — customer receipt. Takes `{order, invoice, payment, client, timestamp}`.
+- `src/email_template/order_confirmation.py` — `generate_order_confirmation_email(data)` — sent on order creation via `send_order_confirmation()` in `notification_management.py`. Takes `{order, client, summary, order_url}`. Includes a bilingual "not an invoice" notice banner.
+- `src/email_template/order_updated.py` — `generate_order_update_email(data)` — same `{order, client, summary, order_url}` contract and layout as `order_confirmation.py`, "update" wording instead of "confirmation" so the two are distinguishable in an inbox. Sent fire-and-forget via `send_order_update_notification()` in `notification_management.py` from all three order-update handlers (`PUT /orders/update/<id>`, `.../items`, `.../tip`), gated behind `SEND_ORDER_UPDATE_EMAIL` (default off). Since the real `access_token` can't be recovered post-creation, the "View my order" link uses a freshly minted `read`-scope derived order-view link token (`mint_order_link_token()`, TTL `ORDER_UPDATE_LINK_TTL_SECONDS`) instead — per the single-live-token design, this supersedes any previously issued order-view link for that order on every update send. If `ORDER_LINK_TOKEN_SECRET` isn't configured, the email still sends but without a link (logged as a warning) rather than failing the update request.
+
+All three templates render flavor/customization selections beneath each line item. The `customizations` field on each summary/invoice line item is `[{"group_name": "...", "summary": "Choice A ×1, Choice B ×2"}]` — use `cg.get("summary")` to render it (do not iterate `selections`).
+
+The `Payment` model maps the `"amount"` field from Helcim payloads to the internal `total` field. `payment_stage`, `payment_method`, and `discount` are also read from the payload.
+
+`Payment.client_id` — denormalized field added in v1.6. Populated when the payment payload includes `client_id`, and carried forward from the original payment when creating a refund record. Older records may have `client_id = null`; the merge endpoint handles this by resolving payments via `order_id` (OrderIdIndex GSI) rather than relying on `client_id` alone.
+
+`Payment.payment_source` — added in v1.7. Identifies the gateway or channel that processed the transaction. Used to determine the correct refund route. Carried forward automatically when a refund record is created. Older records may have `payment_source = null` — treat as unknown/manual. Defined in `PaymentSource` in `src/models/constants.py`.
+
+**Valid `payment_type` values** (from `PaymentType` in `src/models/constants.py`):
+
+| Constant | Value |
+|---|---|
+| `PaymentType.CREDIT_CARD` | `"Credit Card"` |
+| `PaymentType.DEBIT_CARD` | `"Debit Card"` |
+| `PaymentType.IN_PERSON` | `"Square (in-person card)"` |
+| `PaymentType.CASH` | `"Cash"` |
+| `PaymentType.ETRANSFER` | `"E-Transfer"` |
+| `PaymentType.ACH` | `"ACH"` |
+
+**Valid `payment_source` values** (from `PaymentSource` in `src/models/constants.py`):
+
+| Constant | Value | Refund route |
+|---|---|---|
+| `PaymentSource.HELCIM` | `"Helcim"` | Reverse via Helcim API using `transaction_number` |
+| `PaymentSource.SQUARE` | `"Square"` | Reverse via Square API |
+| `PaymentSource.CASH` | `"Cash"` | Manual in-store cash return |
+| `PaymentSource.ETRANSFER` | `"E-Transfer"` | Manual bank-side e-Transfer back to client |
+| `PaymentSource.INTERNAL` | `"Internal"` | Internal adjustment (gift card, store credit, admin override) |
+
+**Valid `payment_method` values** (`PaymentMethod`): `"Online"` · `"Offline"`
+
+**Valid `payment_stage` values** (`PaymentStage`): `"Full"` · `"Partial"` · `"Refund"`
+
+**Valid `payment_status` values** (`PaymentStatus`): `"Pending"` · `"Completed"` · `"Failed"` · `"Refunded"` · `"Canceled"`
+
+### Refund Flow
+
+There are two refund entry points — choose based on `payment_source`:
+
+**`DELETE /api/payments/refund/manual/<payment_id>`** — legacy gateway-agnostic refund (original endpoint). Creates a refund record and cascades all status updates. Response includes `payment_source` so the caller knows which system to trigger the actual reversal on (Helcim API, Square API, or manual).
+
+**`POST /api/payments/refund/manual/<payment_id>`** — manual/offline refund for `Cash`, `Square`, `E-Transfer`, and `Internal` sources. No gateway call is made — DB-only state update. Staff handle the physical reversal offline.
+
+Both endpoints share the same cascade logic:
+1. Gate on order status — only `Payment Received` or `Delivered` are allowed.
+2. Block double-refund — reject if the payment is already `Refunded`.
+3. Calculate refund amount as `invoice.total_before_charge` (charge_amount is non-refundable). Falls back to `payment.total - payment.charge_amount` when no invoice is linked.
+4. Create a new refund `Payment` record with negative `total` and `payment_stage = "Refund"`. Carries `client_id` forward. `payment_source` is carried from the original on the DELETE endpoint; taken from the request body on the POST endpoint.
+5. Cascade: original payment → `Refunded`, invoice → `Refunded`, order → `Canceled`.
+
+The POST endpoint additionally:
+- Validates `payment_source` is in the manual-only set (`Cash`, `Square`, `E-Transfer`, `Internal`). Returns 400 for `Helcim`.
+- Requires payment `status = Completed` (not just "not Refunded").
+- Returns 409 if invoice is already in a terminal state (`Refunded` or `Cancelled`) or order is already `Canceled`.
+- Appends `reason` and `manual_ref` to `notes` on both the refund record and the original payment.
+- Returns a concise summary (`refund_amount`, `payment_source`, `order_status`, `invoice_status`, `manual_ref`) rather than the full refund payment object.
+
+### Pay-Link Payment Flow
+
+A **separate, self-serve** payment namespace for the storefront's
+customer-facing "pay balance" page — deliberately isolated from the
+`X-Order-Token` gate used by every other order/invoice/payment endpoint,
+since that flow can never obtain one (it's reached from a standalone
+balance-reminder email, not a checkout session that captured an
+`access_token`). Design rationale: `docs/PAY_LINK_ORDER_TOKEN_REQUEST.md`.
+Implementation plan and review: `docs/PAY_LINK_DB_LAMBDA_IMPLEMENTATION_PLAN.md`
+/ `docs/PAY_LINK_DB_LAMBDA_IMPLEMENTATION_PLAN_REVIEW.md`.
+
+**Credential — `X-Pay-Link-Token`:** a self-describing `<exp>.<hmac>` token,
+HMAC-SHA256-signed over `f"{invoice_id}:{order_id}:{exp}"` with
+`PAY_LINK_TOKEN_SECRET` (`src/utils/pay_link_access_control.py`). Unlike
+`X-Order-Token` (a random opaque secret hashed and stored), nothing secret
+is persisted for this token — only the current `exp` is stored, on
+`Invoice.active_pay_link_exp`, so the token can be verified by recomputing
+the HMAC rather than a stored-hash lookup.
+
+**Endpoints** (`src/handlers/pay_link_management.py`, blueprint
+`pay_link_management`, prefix `/api/pay-link`):
+
+| Endpoint | Auth | Purpose |
+|---|---|---|
+| `GET /api/pay-link/<invoice_id>/token?exp=<unix_ts>` | Admin key only — absent from `ECOM_ALLOWED_ROUTES` on purpose | Mints a new token, overwrites `invoice.active_pay_link_exp` (supersedes any prior token). `exp` must be in the future and within `MAX_PAY_LINK_TTL_SECONDS`. Rejects (`409`) if the invoice isn't payable (see below). |
+| `GET /api/pay-link/<invoice_id>` | Ecom key + `X-Pay-Link-Token` | Read-only, narrow response: `{invoice: {invoice_number, balance_due, status}, order: {order_id, allow_partial_payment, status}, client: {first_name, last_name, email}}`. |
+| `POST /api/pay-link/<invoice_id>/payments` | Ecom key + `X-Pay-Link-Token` | Body: `{amount, payment_source, transaction_number}` required — `payment_source` must be `Helcim` or `Square`; `payment_method` is always hardcoded `Online`; `order_id`/`invoice_id` come from the URL/token, never the body. Charges `min(amount, balance_due)`. Also accepts the same optional fee-breakdown + gateway-audit fields as `POST /api/payments/create` (`sub_total`, `tax`, `discount`, `charge_amount`, `charge_type`, `payment_type`, `transaction_ip`, `payment_datetime`, `status`, `notes`, `transaction_gateway_detail`) — forwarded into `payment_data` when present, so they're stored on the `Payment` record instead of only the aggregate `total`. See `docs/PAY_LINK_PAYMENT_DETAIL_REQUEST.md`. |
+
+**Token validation** (`validate_pay_link_token()`, shared by the read and
+payments endpoints): rejects the admin scope outright (these two routes
+accept only the ecom key + a valid token — staff use
+`POST /api/payments/create` for manual entry instead), then checks header
+presence, `<exp>.<hmac>` shape, expiry, invoice existence, HMAC match,
+supersession (`invoice.active_pay_link_exp == exp`), and — for the read
+endpoint's benefit, since it has no write of its own to gate on — whether a
+`PayLinkConsumption` row already exists for `(invoice_id, exp)`. All failure
+branches return the same generic `403` — never leak which check failed.
+
+**Payability guard** (`PaymentLogic.is_payable`, shared with the general
+payments endpoint): rejects if `order.status == Canceled` or
+`invoice.status` in `{Cancelled, Refunded, Credited}`. Checked by the mint
+endpoint (won't issue a link for a dead order/invoice) and defensively
+again by the payments endpoint (in case the order/invoice died *after* a
+link was already sent). All three of `DELETE /api/orders/cancel/<id>`,
+`PATCH /api/orders/status/<id>`, and `PATCH /api/orders/<id>/override-status`
+also revoke (`active_pay_link_exp = None`) any live pay-link the instant an
+order becomes `Canceled`, via `_revoke_pay_link_if_canceled()` in
+`order_management.py` — an issued link must not outlive the order it pays.
+
+**Single-use enforcement — `PayLinkConsumption`:** a new table
+(`src/models/pay_link_consumption.py`, DAO
+`src/dao/pay_link_consumption_dao.py`), one row per *consumed* link,
+composite key `(invoice_id, exp)`. Nothing is written at mint time — only
+when a payment actually succeeds. The payments endpoint reserves the row
+**before** attempting the charge via `PayLinkConsumptionDAO.create_if_absent(...,
+condition_expr="attribute_not_exists(invoice_id)")` — a genuinely atomic
+DynamoDB conditional write (`BaseDAO.create_if_absent` /
+`put_item_if_absent()` in `dynamodb_service.py`), not a read-then-write
+existence check, so two concurrent requests with the same token can't both
+succeed. If the reservation succeeds but the payment itself then fails, the
+reservation row is deleted (`PayLinkConsumptionDAO.hard_delete(...)`) so a
+legitimate retry with the same still-live token is possible — the charge
+never actually landed. If the payment succeeds, the row is updated
+(ordinary, non-conditional write) with the real `payment_id` for audit.
+
+**Config:** `PAY_LINK_TOKEN_SECRET` (no default — see Configuration table)
+and `MAX_PAY_LINK_TTL_SECONDS` (default 30 days). Both endpoints check
+`config.get("PAY_LINK_TOKEN_SECRET")` is set before doing any token work,
+returning `500` if not — there's no app-startup validation hook in this
+codebase to fail earlier than that.
+
+### Invoice Status Reconciliation
+
+`POST /api/invoices/<invoice_id>/reconcile-status` — idempotent status-repair tool for an invoice whose `status`/`payment_stage` fields have drifted from its own payment records (e.g. a partial cascade failure). This is distinct from `POST /<invoice_id>/resync`:
+
+| | `/resync` | `/reconcile-status` |
+|---|---|---|
+| Re-derives from | Linked order's current line items | Invoice's own existing payment records |
+| Touches `items[]` / money fields | Yes | Never |
+| Touches `status` / `payment_stage` | No (status untouched) | Yes — this is the whole point |
+| Precondition | Order must be `Draft`; blocked (`409`) if any payments exist | Requires payments to exist |
+
+Recomputes, in order: (1) each linked payment's `payment_stage` — walked oldest→newest by `payment_datetime`, the payment whose running total first reaches `invoice.total` becomes `"Full"`, all other `Completed` payments become `"Partial"`; (2) `invoice.status → "Paid"` only if the recomputed balance is `<= 0` and the current status isn't already terminal (`Paid`/`Refunded`/`Credited`/`Cancelled`); (3) `order.status` forward-only — advanced to `Payment Received` only if the order is currently at `Deposit Received` or `Payment Received` **and** step 2 just set the invoice to `Paid` in this call. An order already past `Payment Received` (or `Canceled`) is never regressed — a `skipped_reason` is returned instead. Safe to call repeatedly or speculatively: returns `"changed": false` with no writes when nothing is out of sync.
+
+No per-route auth beyond the global `X-API-KEY` middleware — this backend has no role enforcement or audit-log infrastructure wired up (see "Authentication" above); both would be new infrastructure if ever required for this endpoint.
+
+### Client Merge Flow
+
+`POST /api/clients/<id>/merge` merges one or more duplicate client accounts into a single primary.
+
+**Key behaviours:**
+- Accepts `secondary_ids: ["id1", "id2", ...]` — any number of duplicates in one call. Legacy `secondary_id` (single string) is still accepted.
+- All secondaries are **validated before any write** — if any fails the email-or-phone check, the whole request is rejected with no DB changes.
+- **Atomic rollback** — if a write fails mid-merge, every already-saved order/invoice/payment has its `client_id` reverted to the original secondary before the 500 is returned.
+- Payments are collected via `OrderIdIndex` (by `order_id`) rather than by `client_id` so old records without `client_id` are not missed. A second pass also catches newer payments that carry `client_id` but have no linked order.
+- Secondary records are **not deleted** — marked `status = "merged"`, `merged_into = primary_id` for audit.
+- `GET /api/clients/list` excludes merged records by default. Pass `?include_merged=true` to include them.
+- `GET /api/clients/id/<id>` returns a `duplicate_hint` field when another active client shares the same email or phone — `{ "client_id": "...", "match_reason": "email" | "phone" | "both" }`.
+- `GET /api/clients/<id>/merge-preview` accepts multiple `?secondary_id` params (repeatable or comma-separated). Returns a `secondaries[]` array with per-record counts and `safe_to_merge`, plus a top-level `all_safe` boolean.
+
+## Removed / Dead Code
+
+The following were removed during cleanup — do not recreate them:
+
+| Removed | Reason |
+|---|---|
+| `src/business_logic/old_order_logic.py` | Superseded by `order_logic.py` |
+| `src/models/history.py` | Audit history feature never implemented |
+| `src/services/s3_service.py` | S3 uploads not in use |
+| `src/services/parameter_store_service.py` | Empty placeholder |
+| `src/services/secretmanager_service.py` | Empty placeholder |
+| `src/templates/` | HTML views from an abandoned SSR phase; this is a pure JSON API |
+| `quart_app.py` — `require_api_key()` function | Duplicate of `check_api_key` `before_request`; never applied |
+| `quart_app.py` — `add_header()` function | Was permanently commented out |
+| `quart_app.py` — `SECRET_KEY`, `SESSION_TYPE`, `QUART_CSRF_SECRET_KEY` config | Sessions and CSRF not used |
+| `require_auth` / `role_required` imports in handlers | Decorators defined but never applied to any route |
+| `session_service` imports in `user_management.py` | Session-based auth calls were all commented out |
+| `BaseDAO.update()` | Dead and broken — mutated the class via `setattr(cls, ...)` instead of the instance passed in; nothing called it. `save()` remains the one write path; `create_if_absent()` was added alongside it for the one case (pay-link single-use) that needs a conditional write. |
+| `X_API_KEY_ADMIN` / `X_API_KEY_ECOM` env keys | Replaced in multi-tenancy Phase 1 by per-tenant keys stored hashed in `TenantApiKeys`. Do not reintroduce a deployment-wide tenant key. |
+| `BaseModel.table_name` and its import-time `TABLE_PREFIX` prefixing (`__init_subclass__`) | Replaced in Phase 1 by `base_table_name` + per-request `get_table_name()`. Removed rather than kept as an alias so a stale reader fails loudly instead of hitting an unprefixed table. |
+
+## API Contract Sync
+
+`API_CONTRACT.md` in this repo is the source of truth. **After every new endpoint or any change to an existing endpoint's request/response shape**, copy the updated file to this backend's consumer repo:
+
+```
+nahoana-core-front/API_CONTRACT.md   (../nahoana-core-front)
+```
+
+Never copy it into Sweet Vanilla's repos (`sw-admin-console`, `sw-shop-front-lambda`); they follow `sw-db-lambda`'s contract. A multi-tenant admin console doesn't exist yet; add it here when it does.
+
+Also add a revision-history row (version, date, author, one-line summary) to the `## Revision History` table at the top of `API_CONTRACT.md` before copying.
+
+## Documentation Sync Rule
+
+Whenever `API_CONTRACT.md` — or any other doc in this repo (this file, `TODO.md`, files under `docs/`) — is updated, **this file (`CLAUDE.md`) must be updated in the same change** if the update affects anything CLAUDE.md documents (endpoints, config, architecture, flows, conventions). Don't let CLAUDE.md drift out of sync with the docs it's meant to summarize.
+
+**Spec doc per request**: for each non-trivial feature/bugfix request, write a spec doc under `docs/` (e.g. `docs/FIX_<SHORT_NAME>.md` or `docs/<FEATURE_NAME>_REQUEST.md`, matching the existing naming pattern in that directory) capturing the request, the gap/bug found, the requested change, and the acceptance criteria. Reference the new doc from the relevant CLAUDE.md section (or add one) so future work can find the rationale without digging through git history or chat logs.
+
+## Lambda Deployment
+
+`build_lambda.sh` installs dependencies into `lambda_package/`, copies source files, zips everything into `lambda_deploy.zip`, and deploys the **same zip** to one or both target functions via `aws lambda update-function-code`. The production entry point is `handler = Mangum(app)` in `quart_app.py`.
+
+**Dependencies** (`requirements.txt`): `quart`, `aiohttp`, `mangum`, `python-dotenv`. `boto3`/`botocore` and `quart-cors` are intentionally excluded:
+- `boto3` is pre-installed in the Lambda Python runtime — do not add it back to `requirements.txt`. The build script also explicitly strips `boto3/`, `botocore/`, `s3transfer/`, and `quart_cors/` from `lambda_package/` as a safety net in case a transitive dependency pulls them in.
+- `quart-cors` was removed — CORS is a browser mechanism and this API is never called directly from a browser. Postman/EchoAPI do not enforce CORS.
+
+**Two-step deploy — test then prod (gated).** A deployment has a prod function (`--func_name`) and a test function (`--test_func_name`, default `test-<func_name>`), both in `--region` (see `docs/TEST_LAMBDA_TABLE_PREFIX_REQUEST.md` for the original design). No function exists yet for this repo; see `WORK_STATE.md`. One build produces one zip; the script deploys it to the test function automatically, then only deploys to prod behind an approval gate:
+
+```bash
+./build_lambda.sh [deploy] [func_name] [region]                     # legacy positional — pinned to --stage prod
+./build_lambda.sh --build true|false --deploy true|false \
+  --stage test|prod|both --func_name <name> --test_func_name <name> \
+  --region <region> --approve_prod true|false \
+  --env_action push|add-missing|diff|skip                           # named flags
+```
+
+| Positional | Flag | Default | Description |
+|---|---|---|---|
+| 1 | `--deploy true\|false` | `true` | Pass `false` to build without deploying |
+| 2 | `--func_name <name>` | _(none — required to deploy or sync env)_ | Prod Lambda function name. `sw-db-lambda` and `test-sw-db-lambda` are refused. |
+| 3 | `--region <region>` | `ca-central-1` | AWS region, shared by both functions |
+| — | `--stage test\|prod\|both` | `both` | Which function(s) to deploy the built zip to. Legacy positional invocations force this to `prod` (old single-function behavior, unchanged). |
+| — | `--test_func_name <name>` | `test-<func_name>` | Test Lambda function name. |
+| — | `--approve_prod true\|false` | _(unset)_ | Gates **both** the prod code deploy and the prod env var sync (whichever is actually requested this run) behind one approval decision — so `--deploy false --env_action push --stage prod` still requires it. `true` approves without prompting (CI); `false` skips without prompting; unset prompts interactively — type `yes` to proceed, anything else (or no TTY) skips it. **The test deploy/sync never prompts** — only prod is gated. |
+| — | `--build true\|false` | `true` | Pass `false` to skip packaging entirely. Forces `--deploy` off (no zip to push). Env sync below is unaffected — `--build false --env_action diff` syncs env vars only, no build/deploy. |
+| — | `--env_action <mode>` | `skip` | See below. `--sync_env true\|false` is kept as a legacy alias for `push`/`skip`. |
+
+```bash
+./build_lambda.sh --stage both                        # build once, auto-deploy test, prompt before prod
+./build_lambda.sh --stage test                         # test only, never touches prod
+./build_lambda.sh --stage both --approve_prod false    # CI: always test, never prod without the flag
+```
+
+**Env var sync** (`--env_action`, backed by `scripts/sync_lambda_env.py`): syncs an env file against the target function's environment variables, once per stage selected by `--stage` (independent of whether the deploy step actually ran — safe to call with `--build false`). Prod syncs from `.env` and reuses the same `--approve_prod` decision as the prod code deploy (see above) — an env-only run against prod still needs approval. Test syncs from `.env.test` if present (falls back to `.env` with a warning, since plain `.env` won't carry `TABLE_PREFIX=test_`) — never gated, since the test function is the disposable target.
+
+| Mode | Behavior |
+|---|---|
+| `push` | Merge the env file into Lambda's env vars. Local values win on conflict; keys that only exist on Lambda are preserved (never clobbered). |
+| `add-missing` | Add only keys present in the env file but missing on Lambda, seeded with an **empty placeholder** — doesn't push real values blind. |
+| `diff` | Walk every differing/missing key and prompt per key: keep local, keep remote, delete, or type a brand-new value (written to **both** the env file and Lambda). One confirmation before anything is written. |
+| `skip` | Default — env vars untouched. |
+
+Uses `aws lambda get-function-configuration` / `update-function-configuration` with a JSON `file://` payload (not the CLI's comma-delimited `Variables={...}` string, which breaks on values containing commas or quotes).
+
+`.env.test` (gitignored, same as `.env`) is the test function's env file — `ENVIRONMENT=production` (real AWS DynamoDB, not a local endpoint) with `TABLE_PREFIX=test_` so it reads/writes an isolated set of tables. See the `TABLE_PREFIX` row in Configuration and `docs/TEST_LAMBDA_TABLE_PREFIX_REQUEST.md`.
