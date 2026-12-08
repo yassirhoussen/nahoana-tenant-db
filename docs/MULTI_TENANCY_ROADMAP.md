@@ -1,6 +1,6 @@
 # Multi-Tenancy Roadmap: every phase to true multi-tenancy
 
-> Status (2026-12-07): **Phases 0, 1 and 2 done** and pushed to `main`; nothing deployed. Phase 2 has open follow-ups (admin console request). Phases 3–10 are not started. **2026-12-07: tables are shared by all tenants, not per tenant** (owner clarification, Phase 3 record 3.8). The Phase 3 preliminary change that implements this is built (Phase 3 record 3.D5); the Phase 1 scope below is kept as originally planned, with notes where it was superseded.
+> Status (2026-12-07): **Phases 0, 1 and 2 done** and pushed to `main`; nothing deployed. Phase 2 has open follow-ups (admin console request). **Phase 3 in progress**: its code is done (shared tables, build fix, provisioning and key-rotation scripts; records 3.D3–3.D7), the AWS setup, first deploy and real-DynamoDB isolation run are left. Phases 4–10 are not started. **2026-12-07: tables are shared by all tenants, not per tenant** (owner clarification, Phase 3 record 3.8). The Phase 3 preliminary change that implements this is built (Phase 3 record 3.D5); the Phase 1 scope below is kept as originally planned, with notes where it was superseded.
 > Core design and rationale: [MULTI_TENANCY_REQUEST.md](MULTI_TENANCY_REQUEST.md).
 > Current state and next action: the "Resume here" block in [../WORK_STATE.md](../WORK_STATE.md).
 > **Per-phase records** (questions, answers, decisions, resolution): [multi-tenancy/](multi-tenancy/README.md).
@@ -235,11 +235,13 @@ calculations use its own settings.
   transaction number) are per tenant. IDs have a 12-character random part.
   Lists query the tenant's partition instead of scanning. The cache is one
   dictionary per tenant.
-- `scripts/provision_tenant.py` takes `--env-file`, `--tenant-id`, `--name`
-  and `--settings <json>`. It:
+- `scripts/provision_tenant.py` (built, record 3.D6) takes `--env-file`,
+  `--tenant-id`, `--name` and `--settings <json>`. It:
   - refuses an invalid or reserved tenant ID (`validate_tenant_id()`) and
     `legacy_token_secret`
-  - upserts the tenant
+  - creates the tenant (refused if it exists); for an existing tenant it
+    only issues more keys (`--issue-keys`), settings change via
+    `scripts/tenant_settings.py`
   - generates admin and ecom keys, writes them once to a git-ignored file
     under `.tenant-keys/` and stores their hashes
   - creates no tables: the shared tables exist once per environment, created
@@ -359,7 +361,8 @@ one at a time or all together.
   - update settings
   - suspend and reactivate (instant through the cache TTL; suspended
     returns `401`)
-  - rotate keys (issue new, overlap window, revoke old)
+  - rotate keys (issue new, overlap window, revoke old); until then
+    `scripts/tenant_keys.py` (Phase 3 record 3.D7) does it by hand
 - **Offboarding:**
   - export the tenant's partition of every shared table to JSON in S3
     (`scripts/export_tenant.py`)

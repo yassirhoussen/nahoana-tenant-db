@@ -79,10 +79,10 @@ answers before that work.
 0. Phase 2 follow-ups, when the owner picks them up: the admin console
    request items (feature flags, `TenantSlugs`, `config_version`,
    `GET /api/tenants/current`).
-1. Set everything up first (owner, 2026-12-07). Next in Phase 3: owner
-   `scripts/provision_tenant.py` (keys to `.tenant-keys/`), IAM
-   policies, a first deploy to the test function (each AWS step confirmed)
-   and the isolation run on real DynamoDB. Phase 2's
+1. Set everything up first (owner, 2026-12-07). Next in Phase 3: IAM
+   policies, a first deploy to the test function (each AWS step confirmed),
+   provisioning `alpha` / `beta` with `scripts/provision_tenant.py`, and the
+   isolation run on real DynamoDB. Phase 2's
    deploy prerequisites (shared SES sender, tenant settings) are in its
    record's follow-ups.
 2. Only after setup: copy `API_CONTRACT.md` to `nahoana-core-front`. This is
@@ -339,3 +339,25 @@ answers before that work.
 - `requirements-prod.txt` pinned: quart 0.23.1, aiohttp 3.14.5, mangum 0.22.0.
 - Verified: build-only run passes (all `cpython-315-x86_64-linux-gnu`, 3.8 MB
   zip); the old host-wheel build is rejected (darwin `.so` listed, no zip).
+
+### 2026-12-07: provisioning script (Phase 3 record 3.D6)
+- `scripts/provision_tenant.py`: new tenant = row + admin and ecom keys;
+  existing tenant = `--issue-keys` only. Checks the tables exist (creates
+  none), validates the tenant ID and settings, asks for the tenant ID to be
+  typed (`--yes` to skip). Keys appended to
+  `.tenant-keys/<prod|test|local>/<tenant_id>.txt` (0600) before their
+  hashes are stored; never printed.
+- `TenantApiKeyDAO.new_key()`, `TenantDAO.create_if_absent()`;
+  `scripts/tenant_settings.py --env-file`.
+- `tests/test_provision_tenant.py` (6 checks) passes; all seven suites pass.
+
+### 2026-12-07: key rotation script (Phase 3 record 3.D7)
+- `scripts/tenant_keys.py list|issue|revoke` (owner request). Rotation:
+  issue new, switch the consumer, revoke old by `key_id` (first 12 hex of
+  the hash). Revoke refuses the last active key of a scope unless
+  `--allow-last`, and marks the keys-file line `# REVOKED <date>`.
+- `TenantApiKey.key_id` / `revoked_at`; `TenantApiKeyDAO.list_for_tenant()` /
+  `revoke()`; keys-file helpers moved to `src/utils/tenant_key_file.py`
+  (new `key_id` column).
+- `check_rotation` passes (revoked key → 401 through the app); all seven
+  suites pass.

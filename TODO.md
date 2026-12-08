@@ -20,7 +20,7 @@ Phases come from `docs/MULTI_TENANCY_ROADMAP.md`, which holds the scope and exit
   - Never returns secrets, `legacy_token_secret`, or API keys or their hashes.
   - Needs `Tenant.config_version` first. Optional: an `X-Tenant-Config-Version` response header on every console call, so the console notices changes without polling.
   - Spec: `docs/ADMIN_CONSOLE_TENANT_SETTINGS_REQUEST.md` §4.3 and §4.4. Add to `API_CONTRACT.md` when built.
-- `[missing]` Phase 3: provisioning and test environment (`provision_tenant.py`, test Lambda, IAM)
+- `[missing]` Phase 3: provisioning and test environment (left: IAM, function configuration, env vars, SES sender, first deploy to the test function, tables, `alpha`/`beta` provisioning, isolation run on real DynamoDB; code done: 3.D3–3.D7)
 - `[missing]` Phase 4: staff auth for the shared admin console (console key, tenant-scoped staff session, server-side roles)
 - `[missing]` Phase 5: localization (locales, currency, time zone, multi-component tax)
 - `[missing]` Phase 6: observability and noisy-neighbour limits (tenant-tagged logs and metrics, rate limits, email caps)
@@ -32,7 +32,7 @@ Phases come from `docs/MULTI_TENANCY_ROADMAP.md`, which holds the scope and exit
 - `[missing]` **Before the first deploy to the prod function** (same AWS account as Sweet Vanilla):
   - set the handler to `quart_app.handler`; Python 3.15, 900 s timeout, 512 MB memory, 512 MB ephemeral storage, reserved concurrency 2 on both functions (Phase 3 record 3.5)
   - set env vars: `X_API_KEY_PLATFORM`, `TABLE_PREFIX` (**`nh_` prod, `nh_test_` test**, enforced at startup), new token secrets (never Sweet Vanilla's), `SES_SHARED_SENDER` (a verified identity in the account, never Sweet Vanilla's)
-  - create every table, platform and shared, once per environment (`POST /api/platform/setup-db`) and the first test tenant and its keys (by hand until `provision_tenant.py`, Phase 3), then its settings (`scripts/tenant_settings.py set` and `validate`)
+  - create every table, platform and shared, once per environment (`POST /api/platform/setup-db`) then the test tenants and their keys (`scripts/provision_tenant.py --env-file .env.test`), then their settings (`scripts/tenant_settings.py --env-file .env.test … set` and `validate`)
   - add IAM for DynamoDB on that prefix only (`nh_*` with a deny on `nh_test_*` for prod; `nh_test_*` for test; indexes included, 3.4), plus SES send
   - test function exists (`test-nahoana-tenant-db`, reserved concurrency 2) and needs the same handler, runtime, env vars (its own `TABLE_PREFIX`, `nh_test_`) and IAM
 - `[idea]` `sw-db-lambda`'s untracked request docs at fork time

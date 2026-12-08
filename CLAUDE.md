@@ -34,8 +34,23 @@ python quart_app.py
 # the platform tables and the shared tenant tables. Platform key; once per environment,
 # adding a tenant creates no table.
 curl -X POST -H "X-API-KEY: $X_API_KEY_PLATFORM" http://localhost:5001/api/platform/setup-db
-# (Creating a tenant and issuing its keys: TenantDAO / TenantApiKeyDAO.issue() for now;
-#  scripts/provision_tenant.py arrives in roadmap Phase 3.)
+
+# Provision a tenant (Phase 3 record 3.D6): registry row + one admin and one ecom key.
+# Asks you to type the tenant ID first (--yes to skip). Creates no table. Plaintext keys
+# are appended to .tenant-keys/<prod|test|local>/<tenant_id>.txt (git-ignored, 0600),
+# written BEFORE their hashes are stored; never printed.
+python3 scripts/provision_tenant.py --env-file .env.test --tenant-id alpha --name "Alpha Test Bakery" [--settings alpha.json]
+# Existing tenant: name/settings change via tenant_settings.py, never provision_tenant.py
+# Keys and rotation (3.D7): list (key_id = first 12 hex of the hash, never plaintext),
+# issue (same as --issue-keys), revoke (marks the keys-file line "# REVOKED <date>";
+# refuses the tenant's last active key of a scope unless --allow-last).
+# Rotate: issue new -> switch the consumer -> revoke old. A revoked key gets 401;
+# warm containers may accept it for up to 60 s (platform cache TTL).
+python3 scripts/tenant_keys.py --env-file .env.test --tenant alpha list
+python3 scripts/tenant_keys.py --env-file .env.test --tenant alpha issue --scopes ecom --label "rotation 2027-01"
+python3 scripts/tenant_keys.py --env-file .env.test --tenant alpha revoke --key-id 3f9a1c07b2de
+# Then its settings
+python3 scripts/tenant_settings.py --env-file .env.test --tenant alpha set --file alpha.json
 
 # Build and deploy Lambda (--func_name is required; region defaults to ca-central-1)
 ./build_lambda.sh
@@ -56,6 +71,10 @@ Tests are plain scripts, run from the repo root (dev dependencies: `pip install 
 python3 tests/test_tenant_isolation.py        # multi-tenancy barriers, offline via moto (no Docker/AWS)
 python3 tests/test_payment_integrity.py       # atomic duplicate-transaction rejection
 python3 tests/test_preorder_client_identity.py
+python3 tests/test_tenant_settings.py
+python3 tests/test_typed_models_and_dao.py
+python3 tests/test_email_escaping.py          # pure rendering, no AWS
+python3 tests/test_provision_tenant.py        # provision_tenant.py + tenant_keys.py (rotation, revoked -> 401), moto; keys to a temp dir
 ```
 
 ## Architecture
@@ -113,7 +132,7 @@ Record: `docs/multi-tenancy/PHASE_02_SETTINGS_AND_BRANDING.md`.
 - Sections added for the shared admin console (`docs/ADMIN_CONSOLE_TENANT_SETTINGS_REQUEST.md`, decisions 2.7–2.11): `LocaleSettings` (`timezone` default `UTC`, `locales`, `currency` default `CAD`, `country`, `default_region`), `FeatureSettings` (per-tenant flags, **enforced by the backend** where the feature has an endpoint, 2.9), `PartialPaymentSettings`, `LinkSettings` (customer link lifetimes, capped by the platform `MAX_*_TTL_SECONDS`; the order-update email link uses `links.order_view_expiry_seconds`), `BoardSettings` / `PrepSheetSettings` / `MarketSettings` (console only), `PaymentSettings` (non-secret gateway settings; tokens never stored here). `email.orders_group` / `email.prep_group` and `branding.tagline` / `branding.login_hero_url` were added to existing sections. Branding colour defaults are Sweet Vanilla's palette (2.8). Internal notifications go to `settings.internal_orders_email()` (`email.orders_group`, else `store.email`).
 - Each class declares its fields and defaults in `__init__`, has hand-written `to_dict()` / `from_dict()`, and lists each field's validation rule in `RULES` (field → converter from `src/utils/settings_validators.py`, required); nested sections in `SECTIONS`. **Required** (2.1): `store.name`, `store.email`, `store.address.{street_name, city, postal_code, country, latitude, longitude}`, `tax.rate` — each is a property that raises `TenantSettingsError` (naming the field) when not set, never falls back. `TenantSettings.validate(raw_dict, require_complete)` checks a dict before it's stored; unknown keys are errors.
 - Helpers in `src/config/tenant_settings.py`: `current_settings()`, `get_branding()` (dict for the templates), `delivery_pricing()` / `store_coordinates()` (floats for the delivery maths).
-- **Edit** with `scripts/tenant_settings.py --tenant <id> show|set --file x.json [--accept-cache-risk "<who>"]|validate|verify-sender` (2.5). `set` deep-merges and validates before writing; changing `email.sender` resets `email.sender_verified`, which only `verify-sender` (checks SES) can set.
+- **Edit** with `scripts/tenant_settings.py [--env-file .env.test] --tenant <id> show|set --file x.json [--accept-cache-risk "<who>"]|validate|verify-sender` (2.5). `set` deep-merges and validates before writing; changing `email.sender` resets `email.sender_verified`, which only `verify-sender` (checks SES) can set.
 - **Email sender** (`resolve_sender()` in `src/services/email_service.py`, 2.2): the tenant's own `email.sender` if set **and** verified; else the shared `SES_SHARED_SENDER`. Display name = `store.name`, Reply-To = `store.email`. An own sender that isn't verified fails the send (logged `[email_sender_unavailable]`), never falls back. `EmailService.send_email()` never raises for this, so the triggering request is unaffected.
 - **Branding** (2.3): every template in `src/email_template/` reads `data.get("branding") or get_branding()` — name, contact email, phone, website, footer address, logo URL, `primary_color` / `light_color` / `background_color`. Values that reach HTML are validated free of `<`, `>`, `"`, and escaped again when rendered (2.D20). FR/EN wording is still hard-coded (Phase 5).
 - Tests: `tests/test_tenant_settings.py` (offline, moto). Typed models and the DAO guard: `tests/test_typed_models_and_dao.py`.

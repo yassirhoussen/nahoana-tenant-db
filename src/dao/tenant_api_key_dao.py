@@ -1,7 +1,9 @@
 import secrets
+from datetime import datetime
 
 from src.dao.base_dao import BaseDAO
-from src.models.tenant_api_key import ApiKeyScope, TenantApiKey
+from src.models.tenant_api_key import ApiKeyScope, ApiKeyStatus, TenantApiKey
+from src.services.dynamodb_service import scan_by_attribute
 
 
 class TenantApiKeyDAO(BaseDAO):
@@ -26,10 +28,28 @@ class TenantApiKeyDAO(BaseDAO):
         return record
 
     @classmethod
-    def issue(cls, tenant_id, scope, label=None):
+    def list_for_tenant(cls, tenant_id):
+        """Every key of a tenant (active and revoked), oldest first. Reads the
+        whole platform table (no tenant index; it holds a few keys per tenant)."""
+        keys = scan_by_attribute(TenantApiKey, "tenant_id", tenant_id)
+        return sorted(keys, key=lambda k: str(k.created_at or ""))
+
+    @classmethod
+    def revoke(cls, record):
+        """Mark a key revoked. Effective at once in this process; other warm
+        Lambda containers keep their cached copy for up to the cache TTL (60 s)."""
+        record.status = ApiKeyStatus.REVOKED
+        record.revoked_at = datetime.now().isoformat(timespec="seconds")
+        cls.save(record)
+        return record
+
+    @staticmethod
+    def new_key(tenant_id, scope, label=None):
         """
-        Create a new key for a tenant. Returns (plaintext, record). The
-        plaintext exists only in this return value; it is never stored.
+        Generate a key without storing it. Returns (plaintext, record); store
+        the record with create(). Lets a caller hand the plaintext over first
+        (provision_tenant.py writes it to its keys file), so a stored hash
+        never exists without its plaintext having been kept.
         """
         if scope not in ApiKeyScope.ALL:
             raise ValueError(f"Unknown API key scope: {scope}")
@@ -40,5 +60,14 @@ class TenantApiKeyDAO(BaseDAO):
             scope=scope,
             label=label,
         )
+        return plaintext, record
+
+    @classmethod
+    def issue(cls, tenant_id, scope, label=None):
+        """
+        Create and store a new key for a tenant. Returns (plaintext, record).
+        The plaintext exists only in this return value; it is never stored.
+        """
+        plaintext, record = cls.new_key(tenant_id, scope, label)
         cls.create(record)
         return plaintext, record

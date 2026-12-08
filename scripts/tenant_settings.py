@@ -7,8 +7,10 @@ TenantSettings and its section classes in src/models/tenant_settings.py
 (fields, defaults, required fields and validation rules). Until the
 platform API exists (roadmap Phase 7), this script is how they're edited.
 
-Usage (from the repo root, with the same env vars as the app):
+Usage (from the repo root). --env-file picks the environment (e.g. .env.test);
+without it, the process env vars are used (plus .env in development):
 
+    python3 scripts/tenant_settings.py --env-file .env.test --tenant acme show
     python3 scripts/tenant_settings.py --tenant acme show
     python3 scripts/tenant_settings.py --tenant acme set --file acme.json
     python3 scripts/tenant_settings.py --tenant acme set --file acme.json --replace
@@ -46,7 +48,17 @@ from decimal import Decimal
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-if os.getenv("ENVIRONMENT", "development") == "development":
+# The env file must be loaded before src.config is imported, so --env-file is
+# read here, ahead of the full argument parsing in main().
+_pre = argparse.ArgumentParser(add_help=False)
+_pre.add_argument("--env-file")
+_env_file = _pre.parse_known_args()[0].env_file
+if _env_file:
+    if not os.path.isfile(_env_file):
+        sys.exit(f"env file not found: {_env_file}")
+    from dotenv import load_dotenv
+    load_dotenv(_env_file, override=True)
+elif os.getenv("ENVIRONMENT", "development") == "development":
     from dotenv import load_dotenv
     load_dotenv()
 
@@ -202,6 +214,7 @@ def cmd_verify_sender(tenant, _args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--env-file", help="environment to run against, e.g. .env.test (loaded before anything else)")
     parser.add_argument("--tenant", required=True, help="tenant_id")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("show")

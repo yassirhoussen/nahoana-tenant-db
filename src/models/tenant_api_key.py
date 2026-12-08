@@ -34,13 +34,23 @@ class TenantApiKey(BaseModel):
     global_secondary_indexes = None
     provisioned_throughput = None
 
-    def __init__(self, key_hash, tenant_id, scope, status=ApiKeyStatus.ACTIVE, label=None, created_at=None):
+    KEY_ID_LENGTH = 12  # hex characters of key_hash shown as the key's ID
+
+    def __init__(self, key_hash, tenant_id, scope, status=ApiKeyStatus.ACTIVE, label=None, created_at=None,
+                 revoked_at=None):
         self.key_hash = key_hash
         self.tenant_id = tenant_id
         self.scope = scope
         self.status = status
         self.label = label
         self.created_at = created_at or datetime.now().isoformat()
+        self.revoked_at = revoked_at
+
+    @property
+    def key_id(self):
+        """Short, non-secret ID of the key (start of its hash): shown by
+        scripts/tenant_keys.py and written next to the key in the keys file."""
+        return self.key_hash[: self.KEY_ID_LENGTH]
 
     @staticmethod
     def hash_key(plaintext: str) -> str:
@@ -58,6 +68,7 @@ class TenantApiKey(BaseModel):
             "status": self.status,
             "label": self.label,
             "created_at": to_iso(self.created_at),
+            "revoked_at": to_iso(self.revoked_at),
         }
 
     @classmethod
@@ -69,4 +80,5 @@ class TenantApiKey(BaseModel):
             status=data.get("status", ApiKeyStatus.ACTIVE),
             label=data.get("label"),
             created_at=data.get("created_at"),
+            revoked_at=data.get("revoked_at"),
         )

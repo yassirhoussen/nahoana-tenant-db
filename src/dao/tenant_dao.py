@@ -22,6 +22,11 @@ class TenantDAO(BaseDAO):
         return super().create(tenant)
 
     @classmethod
+    def create_if_absent(cls, tenant, condition_expr="attribute_not_exists(tenant_id)"):
+        validate_tenant_id(tenant.tenant_id)
+        return super().create_if_absent(tenant, condition_expr)
+
+    @classmethod
     def save(cls, tenant):
         validate_tenant_id(tenant.tenant_id)
         return super().save(tenant)
