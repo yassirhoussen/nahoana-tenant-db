@@ -15,6 +15,8 @@ SYNC_ENV="false"
 ENV_ACTION=""
 STAGE="both"
 APPROVE_PROD=""
+ARCH=""                    # x86_64 | arm64; empty = read from the target function(s)
+LAMBDA_PYTHON="3.15"       # runtime of both functions (Phase 3 record 3.5)
 
 # -------------------------
 # Argument parsing
@@ -39,6 +41,12 @@ APPROVE_PROD=""
 #       true    Approve prod action(s) without prompting (e.g. CI).
 #       false   Skip prod action(s) without prompting (e.g. CI dry runs).
 #       unset   Prompt interactively: type "yes" to proceed, anything else skips it.
+#   --arch x86_64|arm64        (default: read from the target function(s); x86_64 for a
+#                               build-only run). Dependencies are installed as Linux
+#                               wheels for Python $LAMBDA_PYTHON on this architecture,
+#                               never for the build machine (Phase 3 record 3.D3).
+#                               When deploying, every target function must have this
+#                               architecture and runtime python$LAMBDA_PYTHON.
 #   --sync_env true|false      (default: false) — legacy alias for --env_action push|skip
 #   --env_action <mode>        (default: skip, or push if --sync_env true)
 #       push         Merge the stage's env file into Lambda's env vars — local values win
@@ -72,9 +80,10 @@ while [[ $# -gt 0 ]]; do
     --approve_prod)      APPROVE_PROD="$2";      shift 2 ;;
     --sync_env)          SYNC_ENV="$2";          shift 2 ;;
     --env_action)        ENV_ACTION="$2";        shift 2 ;;
+    --arch)              ARCH="$2";              shift 2 ;;
     --*)
       echo "❌ Unknown flag: $1" >&2
-      echo "Usage: $0 [--build true|false] [--deploy true|false] [--stage test|prod|both] [--func_name <name>] [--test_func_name <name>] [--region <region>] [--approve_prod true|false] [--env_action push|add-missing|diff|skip]" >&2
+      echo "Usage: $0 [--build true|false] [--deploy true|false] [--stage test|prod|both] [--func_name <name>] [--test_func_name <name>] [--region <region>] [--approve_prod true|false] [--env_action push|add-missing|diff|skip] [--arch x86_64|arm64]" >&2
       exit 1
       ;;
     *)
@@ -144,8 +153,50 @@ if [ "$BUILD" != "true" ] && [ "$DEPLOY" = "true" ]; then
   DEPLOY="false"
 fi
 
+# -------------------------
+# Target platform (Phase 3 record 3.D3). One zip goes to every target
+# function, so they must all share one architecture and the runtime this
+# build targets. Read-only AWS calls; nothing is changed here.
+# -------------------------
+case "$ARCH" in
+  ""|x86_64|arm64) ;;
+  *) echo "❌ Invalid --arch: $ARCH (must be x86_64|arm64)" >&2; exit 1 ;;
+esac
+
+if [ "$BUILD" = "true" ]; then
+  TARGETS=()
+  if [ "$DEPLOY" = "true" ]; then
+    { [ "$STAGE" = "test" ] || [ "$STAGE" = "both" ]; } && TARGETS+=("$TEST_FUNCTION_NAME")
+    { [ "$STAGE" = "prod" ] || [ "$STAGE" = "both" ]; } && TARGETS+=("$FUNCTION_NAME")
+  fi
+  for fn in "${TARGETS[@]}"; do
+    read -r fn_arch fn_runtime < <(aws lambda get-function-configuration \
+      --function-name "$fn" --region "$AWS_REGION" \
+      --query '[Architectures[0], Runtime]' --output text) \
+      || { echo "❌ Could not read the configuration of '$fn'" >&2; exit 1; }
+    if [ "$fn_runtime" != "python$LAMBDA_PYTHON" ]; then
+      echo "❌ '$fn' runs '$fn_runtime'; this build targets python$LAMBDA_PYTHON" >&2
+      exit 1
+    fi
+    if [ -z "$ARCH" ]; then
+      ARCH="$fn_arch"
+    elif [ "$fn_arch" != "$ARCH" ]; then
+      echo "❌ '$fn' is $fn_arch but the build targets $ARCH (one zip goes to every target function)" >&2
+      exit 1
+    fi
+  done
+  if [ -z "$ARCH" ]; then
+    ARCH="x86_64"
+    echo "ℹ️  Build only, no --arch: targeting x86_64 (both functions' architecture, 3.D3)"
+  fi
+fi
+
+# pip and the compiled-file names say aarch64 where Lambda says arm64.
+if [ "$ARCH" = "arm64" ]; then PIP_ARCH="aarch64"; else PIP_ARCH="$ARCH"; fi
+PY_TAG="cp${LAMBDA_PYTHON/./}"
+
 echo "🚀 Building Lambda package..."
-echo "   build=$BUILD | deploy=$DEPLOY | stage=$STAGE | func_name=$FUNCTION_NAME | test_func_name=$TEST_FUNCTION_NAME | region=$AWS_REGION | env_action=$ENV_ACTION"
+echo "   build=$BUILD | deploy=$DEPLOY | stage=$STAGE | func_name=$FUNCTION_NAME | test_func_name=$TEST_FUNCTION_NAME | region=$AWS_REGION | env_action=$ENV_ACTION | target=python$LAMBDA_PYTHON/$ARCH"
 
 if [ "$BUILD" = "true" ]; then
   # -------------------------
@@ -161,7 +212,16 @@ if [ "$BUILD" = "true" ]; then
   # -------------------------
   # Install dependencies
   # -------------------------
-  pip3 install --no-cache-dir -r requirements-prod.txt -t lambda_package
+  # Linux wheels for Lambda's Python, never the build machine's. Binary only:
+  # if a compiled dependency has no wheel for this Python and architecture,
+  # pip fails here instead of shipping something that breaks on cold start.
+  pip3 install --no-cache-dir -r requirements-prod.txt -t lambda_package \
+    --python-version "$LAMBDA_PYTHON" \
+    --implementation cp \
+    --abi "$PY_TAG" \
+    --platform "manylinux2014_${PIP_ARCH}" \
+    --platform "manylinux_2_28_${PIP_ARCH}" \
+    --only-binary=:all:
 
   # -------------------------
   # Copy source files
@@ -188,6 +248,34 @@ if [ "$BUILD" = "true" ]; then
   # boto3/botocore are provided by the Lambda runtime — strip them if a transitive
   # dependency pulled them back in, to keep the zip small.
   rm -rf lambda_package/boto3 lambda_package/botocore lambda_package/s3transfer lambda_package/quart_cors
+
+  # -------------------------
+  # Check every compiled file targets Lambda (3.D3)
+  # -------------------------
+  if [ "$PIP_ARCH" = "aarch64" ]; then ELF_ARCH="aarch64"; else ELF_ARCH="x86-64"; fi
+  BAD=()
+  while IFS= read -r -d '' f; do
+    name="$(basename "$f")"
+    case "$f" in
+      *.libs/*) name="" ;;                                 # bundled C library: ELF check only
+    esac
+    case "$name" in
+      "") ;;
+      *.abi3.so) ;;                                        # stable ABI: any 3.x
+      *.cpython-${LAMBDA_PYTHON/./}-${PIP_ARCH}-linux-gnu.so) ;;
+      *) BAD+=("$f (name)"); continue ;;
+    esac
+    desc="$(file -b "$f")"
+    if [[ "$desc" != ELF* || "$desc" != *"$ELF_ARCH"* ]]; then
+      BAD+=("$f ($desc)")
+    fi
+  done < <(find lambda_package \( -name "*.so" -o -name "*.so.*" -o -name "*.dylib" -o -name "*.pyd" \) -type f -print0)
+  if [ ${#BAD[@]} -gt 0 ]; then
+    echo "❌ Compiled files not built for python$LAMBDA_PYTHON on Linux $ARCH:" >&2
+    printf '   %s\n' "${BAD[@]}" >&2
+    exit 1
+  fi
+  echo "🔍 Compiled files checked: all python$LAMBDA_PYTHON / Linux $ARCH"
 
   # -------------------------
   # Zip package

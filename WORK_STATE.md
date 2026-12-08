@@ -80,8 +80,7 @@ answers before that work.
    request items (feature flags, `TenantSlugs`, `config_version`,
    `GET /api/tenants/current`).
 1. Set everything up first (owner, 2026-12-07). Next in Phase 3: owner
-   review and commit of the shared-tables change (3.D5), then the build fix
-   (3.D3), `scripts/provision_tenant.py` (keys to `.tenant-keys/`), IAM
+   `scripts/provision_tenant.py` (keys to `.tenant-keys/`), IAM
    policies, a first deploy to the test function (each AWS step confirmed)
    and the isolation run on real DynamoDB. Phase 2's
    deploy prerequisites (shared SES sender, tenant settings) are in its
@@ -325,3 +324,18 @@ answers before that work.
 - Docs: `CLAUDE.md`, `API_CONTRACT.md` 7.5, roadmap, design-doc banner,
   Phase 1/3/7/10 records, `TODO.md`.
 - All six suites pass offline (moto).
+
+### 2026-12-07: function architecture read (Phase 3 record 3.D3)
+- One read-only `aws lambda get-function-configuration` per function: both
+  `x86_64`, `python3.15`, 512 MB / 900 s / 512 MB ephemeral (as in 3.5).
+- Build fix design recorded in 3.D3.
+
+### 2026-12-07: build fix done (Phase 3 record 3.D3)
+- `build_lambda.sh`: Linux wheels for Python 3.15 (`--python-version 3.15
+  --implementation cp --abi cp315 --platform manylinux2014_<arch>
+  --platform manylinux_2_28_<arch> --only-binary=:all:`); `--arch` flag, else
+  read from the deploy targets (must all match and run `python3.15`), else
+  `x86_64`; compiled-file check before zipping.
+- `requirements-prod.txt` pinned: quart 0.23.1, aiohttp 3.14.5, mangum 0.22.0.
+- Verified: build-only run passes (all `cpython-315-x86_64-linux-gnu`, 3.8 MB
+  zip); the old host-wheel build is rejected (darwin `.so` listed, no zip).

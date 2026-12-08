@@ -1,5 +1,8 @@
 # Production dependencies — deployed to Lambda
 # boto3 is excluded: pre-installed in the Lambda Python runtime
-quart
-aiohttp
-mangum
+# Pinned so two builds ship the same code. Each version has Python 3.15 Linux
+# wheels (build_lambda.sh installs binary only, 3.D3); check that again before
+# bumping one.
+quart==0.23.1
+aiohttp==3.14.5
+mangum==0.22.0

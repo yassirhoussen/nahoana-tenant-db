@@ -31,7 +31,6 @@ Phases come from `docs/MULTI_TENANCY_ROADMAP.md`, which holds the scope and exit
 - `[missing]` **Copy `API_CONTRACT.md` to `nahoana-core-front`** per the API Contract Sync rule. __BACKLOG__: deferred by the owner on 2026-12-07 until setup is complete (Phase 1 record, 1.4). The owner applies it in that repo.
 - `[missing]` **Before the first deploy to the prod function** (same AWS account as Sweet Vanilla):
   - set the handler to `quart_app.handler`; Python 3.15, 900 s timeout, 512 MB memory, 512 MB ephemeral storage, reserved concurrency 2 on both functions (Phase 3 record 3.5)
-  - build dependencies for Python 3.15 on Lambda's Linux, not the host's (3.D3)
   - set env vars: `X_API_KEY_PLATFORM`, `TABLE_PREFIX` (**`nh_` prod, `nh_test_` test**, enforced at startup), new token secrets (never Sweet Vanilla's), `SES_SHARED_SENDER` (a verified identity in the account, never Sweet Vanilla's)
   - create every table, platform and shared, once per environment (`POST /api/platform/setup-db`) and the first test tenant and its keys (by hand until `provision_tenant.py`, Phase 3), then its settings (`scripts/tenant_settings.py set` and `validate`)
   - add IAM for DynamoDB on that prefix only (`nh_*` with a deny on `nh_test_*` for prod; `nh_test_*` for test; indexes included, 3.4), plus SES send

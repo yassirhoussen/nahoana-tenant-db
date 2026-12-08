@@ -970,7 +970,9 @@ Whenever `API_CONTRACT.md` — or any other doc in this repo (this file, `TODO.m
 
 `build_lambda.sh` installs dependencies into `lambda_package/`, copies source files, zips everything into `lambda_deploy.zip`, and deploys the **same zip** to one or both target functions via `aws lambda update-function-code`. The production entry point is `handler = Mangum(app)` in `quart_app.py`.
 
-**Dependencies** (`requirements.txt`): `quart`, `aiohttp`, `mangum`, `python-dotenv`. `boto3`/`botocore` and `quart-cors` are intentionally excluded:
+**Built for Lambda, not the build machine** (Phase 3 record 3.D3). Dependencies are installed as Linux wheels for the functions' runtime (`LAMBDA_PYTHON=3.15` in the script): `pip3 install --python-version 3.15 --implementation cp --abi cp315 --platform manylinux2014_<arch> --platform manylinux_2_28_<arch> --only-binary=:all:`. Binary only: a compiled dependency with no 3.15 Linux wheel fails the build instead of shipping a macOS `.so`. The architecture comes from `--arch x86_64|arm64`, else from the target functions (read-only `get-function-configuration`; every target must match it and run `python3.15`, since one zip goes to all of them), else `x86_64` for a build-only run. Both functions are `x86_64` today. Before zipping, every compiled file must be named `*.cpython-315-<arch>-linux-gnu.so` (or `*.abi3.so`, or sit in a bundled `*.libs/` directory) and be an ELF file for that architecture; anything else stops the build. `requirements-prod.txt` is pinned to versions that have 3.15 Linux wheels; check again before bumping one. Changing the functions' runtime means changing `LAMBDA_PYTHON` too.
+
+**Dependencies** (`requirements-prod.txt`, pinned: `quart`, `aiohttp`, `mangum`; `requirements.txt` adds `boto3` and `python-dotenv` for local runs). `boto3`/`botocore` and `quart-cors` are intentionally excluded:
 - `boto3` is pre-installed in the Lambda Python runtime — do not add it back to `requirements.txt`. The build script also explicitly strips `boto3/`, `botocore/`, `s3transfer/`, and `quart_cors/` from `lambda_package/` as a safety net in case a transitive dependency pulls them in.
 - `quart-cors` was removed — CORS is a browser mechanism and this API is never called directly from a browser. Postman/EchoAPI do not enforce CORS.
 
@@ -993,6 +995,7 @@ Whenever `API_CONTRACT.md` — or any other doc in this repo (this file, `TODO.m
 | — | `--test_func_name <name>` | `test-<func_name>` | Test Lambda function name. |
 | — | `--approve_prod true\|false` | _(unset)_ | Gates **both** the prod code deploy and the prod env var sync (whichever is actually requested this run) behind one approval decision — so `--deploy false --env_action push --stage prod` still requires it. `true` approves without prompting (CI); `false` skips without prompting; unset prompts interactively — type `yes` to proceed, anything else (or no TTY) skips it. **The test deploy/sync never prompts** — only prod is gated. |
 | — | `--build true\|false` | `true` | Pass `false` to skip packaging entirely. Forces `--deploy` off (no zip to push). Env sync below is unaffected — `--build false --env_action diff` syncs env vars only, no build/deploy. |
+| — | `--arch x86_64\|arm64` | _(read from the target functions; `x86_64` for build only)_ | Architecture of the Linux wheels installed. Every deploy target must match it. |
 | — | `--env_action <mode>` | `skip` | See below. `--sync_env true\|false` is kept as a legacy alias for `push`/`skip`. |
 
 ```bash
