@@ -2,11 +2,7 @@ import hashlib
 from datetime import datetime
 
 from src.models.base_model import BaseModel
-
-
-def _iso(value):
-    """BaseDAO.create/save set timestamps as datetime; DynamoDB needs strings."""
-    return value.isoformat() if isinstance(value, datetime) else value
+from src.utils.model_fields import to_iso
 
 
 class ApiKeyScope:
@@ -61,7 +57,7 @@ class TenantApiKey(BaseModel):
             "scope": self.scope,
             "status": self.status,
             "label": self.label,
-            "created_at": _iso(self.created_at),
+            "created_at": to_iso(self.created_at),
         }
 
     @classmethod

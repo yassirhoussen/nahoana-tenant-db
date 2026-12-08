@@ -5,6 +5,7 @@ from src.services.dynamodb_service import get_item_by_key
 
 class PayLinkConsumptionDAO(BaseDAO):
     model_cls = PayLinkConsumption
+    requires_tenant = True  # tenant table: every method raises TenantNotSetError without a tenant
 
     @classmethod
     def get_by_composite_key(cls, invoice_id, exp):
@@ -14,4 +15,5 @@ class PayLinkConsumptionDAO(BaseDAO):
         not a direct key lookup. Use get_item_by_key directly instead, which
         passes the key dict straight through to DynamoDB's GetItem.
         """
+        cls.require_tenant_id()
         return get_item_by_key(cls.model_cls, {"invoice_id": invoice_id, "exp": int(exp)})

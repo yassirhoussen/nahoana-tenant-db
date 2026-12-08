@@ -50,7 +50,7 @@ class Address(BaseModel):
             civic_number=data.get("civic_number"),
             town=data.get("town"),
             postal_code=data.get("postal_code"),
-            province=data.get("province", "NB"),
+            province=data.get("province"),  # no default: tenants aren't all in NB
             latitude=data.get("latitude", None),
             longitude=data.get("longitude", None),
             country=data.get("country", "Canada"),

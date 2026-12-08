@@ -229,7 +229,7 @@ within the cache TTL.
 
 ### 4. Tenant settings instead of global config
 
-- New `get_setting(key)` (`src/config/tenant_settings.py`) reads from
+- *(As built: typed `TenantSettings` classes read with `current_settings()`; see the Phase 2 record, 2.D10.)* New `get_setting(key)` (`src/config/tenant_settings.py`) reads from
   `get_current_tenant().settings`. Platform-wide keys stay in the global
   `config` and are read as today: AWS credentials and region, pagination,
   `MAX_*_TTL_SECONDS`, `ECOM_ALLOWED_ROUTES`, `TABLE_PREFIX`.

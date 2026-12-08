@@ -15,6 +15,7 @@ from src.email_template.order_updated import generate_order_update_email
 from src.email_template.inquiry_internal import generate_inquiry_internal_email
 from src.email_template.inquiry_confirmation import generate_inquiry_confirmation_email
 from src.config.config import config
+from src.config.tenant_settings import current_settings
 from src.utils.access_control import order_access_allowed, mint_order_link_token, TOKEN_HEADER
 import logging
 logger = logging.getLogger(__name__)
@@ -30,7 +31,8 @@ def _build_order_url(order_id: str, access_token: str = None) -> str:
     # hand out a broken one.
     if not access_token:
         return ""
-    origin = config.get("SHOP_CANONICAL_ORIGIN", "").rstrip("/")
+    # The tenant's own storefront if set, else the shared platform storefront.
+    origin = (current_settings().urls.shop or config.get("SHOP_CANONICAL_ORIGIN", "")).rstrip("/")
     return f"{origin}/order/{order_id}?t={access_token}"
 
 
@@ -39,8 +41,8 @@ async def send_order_confirmation(order_id: str, client_id: str, access_token: s
     Core logic shared by the REST endpoint and the fire-and-forget helper.
     Returns {"success": True, "email": "..."} or {"success": False, "error": "..."}.
     """
-    if not config.get("SEND_ORDER_CONFIRMATION_EMAIL", True):
-        return {"success": False, "skipped": True, "reason": "disabled via SEND_ORDER_CONFIRMATION_EMAIL"}
+    if not current_settings().email.send_order_confirmation:
+        return {"success": False, "skipped": True, "reason": "disabled by tenant setting email.send_order_confirmation"}
 
     order = OrderDAO.get({"order_id": order_id})
     if not order:
@@ -63,7 +65,8 @@ async def send_order_confirmation(order_id: str, client_id: str, access_token: s
     })
 
     order_number = order.order_number or order_id
-    subject = f"Votre commande Sweet Vanilla – #{order_number} / Your Sweet Vanilla order"
+    store_name = current_settings().store.name
+    subject = f"Votre commande {store_name} – #{order_number} / Your {store_name} order"
 
     result = EmailService().send_email(
         to_address=client.email,
@@ -98,8 +101,8 @@ async def send_order_update_notification(order) -> dict:
     should still wrap this in try/except since EmailService/DynamoDB calls
     underneath can still fail unexpectedly.
     """
-    if not config.get("SEND_ORDER_UPDATE_EMAIL", False):
-        return {"success": False, "skipped": True, "reason": "disabled via SEND_ORDER_UPDATE_EMAIL"}
+    if not current_settings().email.send_order_update:
+        return {"success": False, "skipped": True, "reason": "disabled by tenant setting email.send_order_update"}
 
     client = ClientDAO.get({"client_id": order.client_id})
     if not client:
@@ -110,7 +113,7 @@ async def send_order_update_notification(order) -> dict:
 
     order_url = ""
     if config.get("ORDER_LINK_TOKEN_SECRET"):
-        exp = int(time.time()) + config.get("ORDER_UPDATE_LINK_TTL_SECONDS")
+        exp = int(time.time()) + current_settings().links.order_view_expiry_seconds
         token = mint_order_link_token(order, exp, "read")
         order.active_order_link_exp = exp
         OrderDAO.save(order)
@@ -134,7 +137,8 @@ async def send_order_update_notification(order) -> dict:
     })
 
     order_number = order.order_number or order.order_id
-    subject = f"Votre commande Sweet Vanilla a été mise à jour – #{order_number} / Your Sweet Vanilla order was updated"
+    store_name = current_settings().store.name
+    subject = f"Votre commande {store_name} a été mise à jour – #{order_number} / Your {store_name} order was updated"
 
     result = EmailService().send_email(
         to_address=client.email,
@@ -214,8 +218,7 @@ async def submit_inquiry():
             return await error_response("Message must be 1000 characters or fewer", 400)
 
         # --- build and persist inquiry ---
-        store_cfg = config.get("STORE_ADDRESS", {})
-        default_subject = config.get("CUSTOM_PRODUCT_SUBJECT", "Custom Order Inquiry")
+        default_subject = current_settings().email.custom_product_subject
 
         inquiry = Inquiry(
             first_name=body["first_name"].strip()[:100],
@@ -232,7 +235,7 @@ async def submit_inquiry():
 
         # --- fire-and-forget: internal notification ---
         try:
-            store_email = config.get("STORE_EMAIL", store_cfg.get("email", ""))
+            store_email = current_settings().internal_orders_email()
             plain_int, html_int = generate_inquiry_internal_email({
                 "first_name": inquiry.first_name,
                 "last_name": inquiry.last_name,
@@ -261,13 +264,10 @@ async def submit_inquiry():
 
         # --- fire-and-forget: customer confirmation ---
         try:
-            store_name = config.get("STORE_NAME", "")
+            store_name = current_settings().store.name
             plain_cust, html_cust = generate_inquiry_confirmation_email({
                 "first_name": inquiry.first_name,
                 "message": inquiry.message,
-                "store_name": store_name,
-                "store_phone": store_cfg.get("phone", ""),
-                "store_email": store_cfg.get("email", ""),
             })
             result_cust = EmailService().send_email(
                 to_address=inquiry.email,

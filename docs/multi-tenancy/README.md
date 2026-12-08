@@ -12,7 +12,7 @@ here says **what happened**:
 |---|---|---|---|
 | 0 | [Seed](PHASE_00_SEED.md) | Done 2026-12-07 | 0 |
 | 1 | [Tenant foundation](PHASE_01_TENANT_FOUNDATION.md) | Done 2026-12-07 | 0 |
-| 2 | [Settings and branding](PHASE_02_SETTINGS_AND_BRANDING.md) | Not started | 5 |
+| 2 | [Settings and branding](PHASE_02_SETTINGS_AND_BRANDING.md) | Done 2026-12-07 (follow-ups open) | 1 |
 | 3 | [Provisioning and test environment](PHASE_03_PROVISIONING_AND_TEST_ENV.md) | Not started | 4 |
 | 4 | [Staff auth for the shared admin console](PHASE_04_STAFF_AUTH_SHARED_CONSOLE.md) | Not started | 5 |
 | 5 | [Localization](PHASE_05_LOCALIZATION.md) | Not started | 4 |
@@ -20,7 +20,7 @@ here says **what happened**:
 | 7 | [Tenant lifecycle](PHASE_07_TENANT_LIFECYCLE.md) | Not started | 4 |
 | 8 | [Usage metering](PHASE_08_USAGE_METERING.md) | Not started | 3 |
 | 9 | [First production tenant](PHASE_09_FIRST_PRODUCTION_TENANT.md) | Not started | 4 |
-| 10 | [Sweet Vanilla migration](PHASE_10_SWEET_VANILLA_MIGRATION.md) | Not started | 5 |
+| 10 | [Sweet Vanilla migration](PHASE_10_SWEET_VANILLA_MIGRATION.md) | Not started | 4 |
 
 ## How to keep these current
 

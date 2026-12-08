@@ -53,6 +53,25 @@ _DEFAULT_ECOM_ALLOWED_ROUTES = [
 ]
 
 
+# Routes no ecom key may ever reach, whatever a tenant's settings say
+# (settings.api_access.ecom_allow is validated against this, and
+# check_api_key() removes them again at request time). Exact rules, then
+# prefixes. They mint signed links, create tables, or manage staff users and
+# platform data: a leaked storefront key must never reach them.
+ECOM_NEVER_ALLOWED_ROUTES = {
+    ("GET", "/api/pay-link/<invoice_id>/token"),
+    ("GET", "/api/orders/<order_id>/link-token"),
+    ("POST", "/api/setup-db"),
+}
+ECOM_NEVER_ALLOWED_PREFIXES = ("/api/platform/", "/api/users/", "/api/admin/")
+
+
+def ecom_route_never_allowed(method, rule):
+    return (method, rule) in ECOM_NEVER_ALLOWED_ROUTES or any(
+        (rule or "").startswith(p) for p in ECOM_NEVER_ALLOWED_PREFIXES
+    )
+
+
 def _load_ecom_allowed_routes():
     """Parse ECOM_ALLOWED_ROUTES env var (JSON array of [method, route] pairs).
 
@@ -70,7 +89,9 @@ def _load_ecom_allowed_routes():
                 pairs = parsed
         except (ValueError, TypeError):
             pairs = _DEFAULT_ECOM_ALLOWED_ROUTES
-    return {(method, route) for method, route in pairs}
+    routes = {(method, route) for method, route in pairs}
+    # The platform default itself can never open a never-allowed route.
+    return {r for r in routes if not ecom_route_never_allowed(*r)}
 
 
 config = {
@@ -105,70 +126,36 @@ config = {
     "STATIC_BUCKET_NAME": os.getenv("STATIC_BUCKET_NANE", ""),
     "STATIC_BUCKET_PATH": os.getenv("STATIC_BUCKET_PATH", ""),
     "BUCKET_PATH_SET": True if os.getenv("STATIC_BUCKET_NANE") is not None else False,
-    "SES_SOURCE_EMAIL": os.getenv(
-        "SES_SOURCE_EMAIL", os.getenv("SOURCE_EMAIL", "")
-    ),
+    # Shared platform sender (Phase 2 record, 2.2): used by every tenant
+    # without its own verified sender, with the tenant's store name as
+    # display name and its contact email as reply-to. Must be a verified SES
+    # identity. Never Sweet Vanilla's sender.
+    "SES_SHARED_SENDER": os.getenv("SES_SHARED_SENDER", ""),
+    # Nominatim User-Agent, one platform value for all tenants (2.4).
+    "GEOCODING_USER_AGENT": os.getenv("GEOCODING_USER_AGENT", "nahoana-tenant-db/1.0"),
+    # Shared storefront origin, used for order-view links when a tenant has
+    # no `urls.shop` setting of its own.
     "SHOP_CANONICAL_ORIGIN": os.getenv(
         "SHOP_CANONICAL_ORIGIN", "http://localhost:3000"
     ),
     "SES_ARN_TOPIC": os.getenv("SES_ARN_TOPIC", ""),
-    "NB_TAX_RATE": os.getenv("NB_TAX_RATE", 0.15),
-    "DELIVERY_TAXABLE": _env_bool("DELIVERY_TAXABLE", default=False),
-    "TIP_TAXABLE": _env_bool("TIP_TAXABLE", default=False),
-    "STORE_ADDRESS": {
-        "street_name": os.getenv("STORE_ADDRESS_STREET_NAME", ""),
-        "city": os.getenv("STORE_ADDRESS_CITY", ""),
-        "state": os.getenv("STORE_ADDRESS_STATE", "NB"),
-        "latitude": os.getenv("STORE_ADDRESS_LATITUDE", ""),
-        "longitude": os.getenv("STORE_ADDRESS_LONGITUDE", ""),
-        "postal_code": os.getenv("STORE_ADDRESS_POSTAL_CODE", ""),
-        "country": os.getenv("STORE_ADDRESS_COUNTRY", "CANADA"),
-        "phone": os.getenv("STORE_ADDRESS_PHONE", ""),
-        "email": os.getenv("STORE_ADDRESS_EMAIL", ""),
-    },
-    "DELIVERY_PRICING": {
-        "base_price": float(os.getenv("DELIVERY_BASE_PRICE", 6.00)),
-        "per_km_price": float(os.getenv("DELIVERY_PER_KM_PRICE", 0.55)),
-        "max_distance_km": int(os.getenv("DELIVERY_MAX_DISTANCE_KM", 50)),
-        "free_delivery_threshold": float(os.getenv("DELIVERY_FREE_THRESHOLD", 250.00)),
-        "default_price": float(os.getenv("DELIVERY_DEFAULT_PRICE", 15.00)),
-    },
+    # Business settings (store, tax, delivery pricing, email flags,
+    # order-number prefix, branding) are per tenant: Tenant.settings, read
+    # with current_settings() from src/config/tenant_settings.py (Phase 2).
     "PAGINATION": {
         "MAX_PAGE_SIZE": int(os.getenv("MAX_PAGE_SIZE", 100)),
         "DEFAULT_PAGE_SIZE": int(os.getenv("DEFAULT_PAGE_SIZE", 20)),
     },
-    "STORE_EMAIL": os.getenv("STORE_EMAIL", ""),
-    "STORE_NAME": os.getenv("STORE_NAME", ""),
-    "CUSTOM_PRODUCT_SUBJECT": os.getenv(
-        "CUSTOM_PRODUCT_SUBJECT", "Custom Order Inquiry"
-    ),
+    # In-memory read cache (src/services/cache.py), one per Lambda container.
+    # MAX_ENTRIES bounds the whole cache; MAX_ENTRIES_PER_OWNER bounds one
+    # tenant (or the platform tables), so one tenant can't evict the others.
+    "CACHE": {
+        "TTL_SECONDS": int(os.getenv("CACHE_TTL_SECONDS", 60)),
+        "MAX_ENTRIES": int(os.getenv("CACHE_MAX_ENTRIES", 5000)),
+        "MAX_ENTRIES_PER_OWNER": int(os.getenv("CACHE_MAX_ENTRIES_PER_OWNER", 1000)),
+    },
     "SETUP_COMPLETED": _env_bool("SETUP_COMPLETED", default=False),
-    # Global kill switch for the order confirmation email — gated inside
-    # send_order_confirmation() (notification_management.py), the single
-    # choke point shared by POST /api/notifications/order-confirmation and
-    # preorder creation's fire-and-forget send. Defaults to on so prod
-    # behavior is unchanged; set to false for test/staging environments
-    # (e.g. test-sw-db-lambda's .env.test) to stop real emails going out
-    # during testing without touching per-request payload flags.
-    "SEND_ORDER_CONFIRMATION_EMAIL": _env_bool("SEND_ORDER_CONFIRMATION_EMAIL", default=True),
-    # Global kill switch for the order UPDATE email — separate flag from the
-    # one above since this is new behavior with no prior default to
-    # preserve. Off by default (opt-in) — gated inside
-    # send_order_update_notification() (notification_management.py), called
-    # fire-and-forget from the three order-update handlers
-    # (PUT /orders/update/<id>, .../items, .../tip).
-    "SEND_ORDER_UPDATE_EMAIL": _env_bool("SEND_ORDER_UPDATE_EMAIL", default=False),
-    # TTL for the derived order-view link token minted into that update
-    # email's "View my order" link (the real access_token can't be reused
-    # for this — it only ever exists in memory during order creation).
-    # Capped at MAX_ORDER_LINK_TTL_SECONDS at mint time, same as the
-    # admin-triggered mint endpoint.
-    "ORDER_UPDATE_LINK_TTL_SECONDS": int(os.getenv("ORDER_UPDATE_LINK_TTL_SECONDS", 7 * 24 * 60 * 60)),
     "ECOM_ALLOWED_ROUTES": _load_ecom_allowed_routes(),
-    # Tenant prefix for human-readable order/invoice numbers
-    # ("{PREFIX}-{YYMMDD}-{RANDOM}", see docs/ORDER_NUMBER_HUMAN_READABLE_REQUEST.md).
-    # Shared by Order.order_number and Invoice.invoice_number — one tenant, one prefix.
-    "ORDER_NUMBER_TENANT_PREFIX": os.getenv("ORDER_NUMBER_TENANT_PREFIX", "NH"),
 }
 
 

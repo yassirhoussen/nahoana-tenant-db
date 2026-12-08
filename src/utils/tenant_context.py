@@ -19,13 +19,7 @@ carry over between requests in the same Lambda container.
 from contextlib import contextmanager
 from contextvars import ContextVar
 
-
-class TenantContextError(RuntimeError):
-    """Tenant data was accessed with no tenant resolved for the current request."""
-
-
-class TenantMismatchError(RuntimeError):
-    """A record belonging to another tenant (or to no tenant) was read."""
+from src.exceptions import TenantContextError, TenantMismatchError  # noqa: F401 (re-exported)
 
 
 _current_tenant: ContextVar = ContextVar("current_tenant", default=None)

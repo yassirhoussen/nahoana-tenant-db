@@ -223,7 +223,7 @@ async def _create_item_cmp(item_id, type, cls, data):
         cmp_list = []
         # Ensure existing list is always a list of objects, not dicts
         existing = getattr(item, type, [])
-        existing_objs = [cls(**x) if isinstance(x, dict) else x for x in existing]
+        existing_objs = [cls.from_dict(x) if isinstance(x, dict) else x for x in existing]
         key_id = (
             cls.get_key_schema()[0]["AttributeName"]
             if hasattr(cls, "get_key_schema")
@@ -245,7 +245,7 @@ async def _create_item_cmp(item_id, type, cls, data):
             # Ensure each new component gets its own generated key once
             if key_id and not elt.get(key_id):
                 elt[key_id] = cls.generate_object_id()
-            cmp_list.append(cls(**elt))
+            cmp_list.append(cls.from_dict(elt))
         if type == "options":
             _assign_new_option_sort_order(existing_objs, cmp_list)
         # Attach to the item
@@ -443,7 +443,7 @@ async def _update_item_cmp(item_id, type, cls, data):
         # Normalize existing items to objects
         existing_raw = getattr(item, type, []) or []
         existing_items = [
-            cls(**x) if isinstance(x, dict) else x for x in existing_raw if x
+            cls.from_dict(x) if isinstance(x, dict) else x for x in existing_raw if x
         ]
 
         existing_by_id = {}
@@ -495,7 +495,7 @@ async def _update_item_cmp(item_id, type, cls, data):
 
                 updated_items.append(obj)
             else:
-                new_obj = cls(**clean_elt)
+                new_obj = cls.from_dict(clean_elt)
                 if type == "options" and getattr(new_obj, "sort_order", None) is None:
                     new_obj.sort_order = next_option_sort_order
                     next_option_sort_order += 1

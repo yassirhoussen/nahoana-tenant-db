@@ -1,18 +1,57 @@
-import boto3
 import logging
+from email.utils import formataddr
+
+import boto3
+
 from src.config.config import config
+from src.config.tenant_settings import current_settings
+from src.exceptions import SenderUnavailableError, TenantSettingsError
+from src.utils.tenant_context import get_current_tenant_or_none
+
+
+def resolve_sender():
+    """
+    (From header, reply-to address) for the current tenant's emails.
+
+    - The tenant's own sender (`settings.email.sender`) when set. It must be marked
+      verified (`settings.email.sender_verified`, set only by
+      `scripts/tenant_settings.py verify-sender` after checking SES); an
+      unverified own sender fails rather than silently falling back, since
+      setting one is an explicit choice.
+    - Otherwise the shared platform sender (`SES_SHARED_SENDER`).
+    - Display name: the tenant's store name. Reply-to: its contact email, so
+      customer replies reach the tenant even through the shared sender.
+
+    Never another tenant's sender: every value comes from the current
+    tenant's settings or the platform config.
+    """
+    try:
+        settings = current_settings()
+        store_name = settings.store.name
+        reply_to = settings.store.email
+        own = settings.email.sender
+        if own:
+            if not settings.email.sender_verified:
+                raise SenderUnavailableError(f"own sender {own!r} is not verified in SES")
+            address = own
+        else:
+            address = config.get("SES_SHARED_SENDER")
+            if not address:
+                raise SenderUnavailableError("no own sender and SES_SHARED_SENDER is not configured")
+    except TenantSettingsError as e:
+        raise SenderUnavailableError(str(e))
+    return formataddr((store_name, address), charset="utf-8"), reply_to
 
 
 class EmailService:
     def __init__(self):
-        self.source_email = config.get("SES_SOURCE_EMAIL")
         self.ses_client = boto3.client(
             "ses", region_name=config.get("AWS_REGION", "ca-central-1")
         )
         self.logger = logging.getLogger(__name__)
 
     def send_email(self, to_address, subject, body_text, body_html=None):
-        """Send a transactional email via AWS SES.
+        """Send a transactional email via AWS SES, from the current tenant's sender.
 
         Args:
             to_address (str): Recipient email address.
@@ -20,16 +59,29 @@ class EmailService:
             body_text (str): Plain-text body.
             body_html (str, optional): HTML body; falls back to body_text if omitted.
         Returns:
-            dict: {"success": bool, "message_id": str} or {"success": False, "error": str}
+            dict: {"success": True, "message_id": str} or {"success": False, "error": str}.
+            Never raises: a missing sender is logged and reported, so the
+            order or payment request that triggered the email is unaffected.
         """
+        try:
+            source, reply_to = resolve_sender()
+        except SenderUnavailableError as e:
+            tenant = get_current_tenant_or_none()
+            self.logger.error(
+                "[email_sender_unavailable] tenant=%s to=%s: %s",
+                getattr(tenant, "tenant_id", None), to_address, e,
+            )
+            return {"success": False, "error": f"Email sender unavailable: {e}"}
+
         body = {"Text": {"Data": body_text, "Charset": "UTF-8"}}
         if body_html:
             body["Html"] = {"Data": body_html, "Charset": "UTF-8"}
 
         try:
             response = self.ses_client.send_email(
-                Source=self.source_email,
+                Source=source,
                 Destination={"ToAddresses": [to_address]},
+                ReplyToAddresses=[reply_to],
                 Message={
                     "Subject": {"Data": subject, "Charset": "UTF-8"},
                     "Body": body,

@@ -1,6 +1,7 @@
 from datetime import datetime
 from decimal import Decimal
 from src.models.base_model import BaseModel
+from src.utils.model_fields import to_str
 from src.utils import utils
 
 
@@ -59,14 +60,11 @@ class ClientCreditEntry(BaseModel):
         self.redeemed_at = redeemed_at or None  # Updated when credit is used
 
     def to_dict(self):
-        def _str(v):
-            return str(v) if v is not None else None
-
         return {
             "credit_id": self.credit_id,
             "tenant_id": self.tenant_id,
             "client_id": self.client_id,
-            "amount": _str(self.amount),
+            "amount": to_str(self.amount),
             "reason": self.reason,
             "source_payment_id": self.source_payment_id,
             "redeemed_via_payment_id": self.redeemed_via_payment_id,

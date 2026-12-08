@@ -2,25 +2,33 @@
 
 | | |
 |---|---|
-| Status | **Not started** |
+| Status | **Done** 2026-12-07 (committed and pushed to `main`, not deployed). Follow-ups from the admin console request and 2.Q8 still open. |
 | Scope | [Roadmap, Phase 2](../MULTI_TENANCY_ROADMAP.md#phase-2-tenant-settings-and-branding) |
 | Previous / next | [Phase 1](PHASE_01_TENANT_FOUNDATION.md) / [Phase 3](PHASE_03_PROVISIONING_AND_TEST_ENV.md) |
 
 ## Questions and answers
 
-None yet.
+| # | Date | Question | Answer (owner) |
+|---|---|---|---|
+| 2.1 | 2026-12-07 | (2.Q1) Which settings must every tenant have? | **Core required:** store name, contact email, email sender, store address with coordinates, tax rate. Everything else (delivery pricing, tip/delivery taxability, email flags, order-number prefix, URLs) is optional with platform defaults. |
+| 2.2 | 2026-12-07 | (2.Q2) Who handles each tenant's SES sender? | **Shared sender plus own domain.** A tenant without its own domain sends from one shared Nahoana sender, with its store name as display name and reply-to set to its contact email. A tenant with a domain gets it verified by us (the tenant adds the DNS records we give it). |
+| 2.3 | 2026-12-07 | (2.Q3) How much can a tenant customise its emails? | **A branding dict** (name, logo URL, colours, contact email, footer address) on shared templates. No per-tenant templates. |
+| 2.4 | 2026-12-07 | (2.Q4) Geocoding User-Agent: platform or per tenant? | **One platform value.** Not asked; default taken because Nominatim's usage policy is about identifying the application, not its customers. Configurable via env. |
+| 2.5 | 2026-12-07 | (2.Q5) How are settings edited before the platform API (Phase 7)? | **A script**, `scripts/tenant_settings.py --tenant <id> show\|set\|validate`, validating against the same schema the platform API will reuse. |
+| 2.6 | 2026-12-07 | (Owner, after the first build) The settings structure is opaque: model it like `Order` / `OrderItem`, with defined classes, and use that approach for every other and future type. | **Done** (2.D10). Settings are now typed classes; the rule is recorded in `CLAUDE.md` ("Typed models, never opaque dicts"). |
+| 2.7 | 2026-12-07 | (Admin console request, [`ADMIN_CONSOLE_TENANT_SETTINGS_REQUEST.md`](../ADMIN_CONSOLE_TENANT_SETTINGS_REQUEST.md)) Use `tenant_id` as the URL slug, or a separate field? | **A separate `slug`, defaulting to `tenant_id`.** Later, one tenant may have several storefronts with different slugs, so tenant lookups must work by slug. Storage design: see 2.Q6. |
+| 2.8 | 2026-12-07 | (Same request) Defaults for the new locale and branding settings? | **Timezone `UTC`, currency `CAD`, colours: Sweet Vanilla's.** (Branding colour defaults become Sweet Vanilla's palette; the templates themselves stay free of brand values.) |
+| 2.9 | 2026-12-07 | (Same request) Feature flags: console display only, or enforced by the backend? | **Enforced by the backend, per tenant.** Where a flag has a backend endpoint, the backend refuses the call when the flag is off; flags with no backend endpoint (order board, prep sheet, calendar) are console views only. |
+| 2.10 | 2026-12-07 | (Was 2.Q6) Slug storage? | **Agreed: a platform table `TenantSlugs` keyed by `slug`** (→ `tenant_id`, `kind`: `console` / `storefront`), written with a conditional put so uniqueness is atomic, plus `Tenant.slug` as the tenant's primary slug (default `tenant_id`). Several storefront slugs per tenant later need no schema change. Lookup: `slug → tenant_id → Tenant`, both direct key reads, cached. |
+| 2.11 | 2026-12-07 | (Was 2.Q9) Defaults for `locale.country` and `locale.locales`? | `CA` and `["en-CA"]`, as the console's updated request proposes; consistent with `CAD`. Not objected to by the owner. |
+| 2.12 | 2026-12-07 | (Owner) `_DEFAULT_ECOM_ALLOWED_ROUTES` is the default, but each tenant can restrict routes and have routes of its own. | Done (2.D17): `settings.api_access.ecom_allow` / `ecom_deny` on top of the platform default. |
+| 2.13 | 2026-12-07 | (Owner) Some tenants want their records cached longer than 60 s, or for the life of the container. | Done (2.D18): `settings.cache` TTLs per table, seconds or `"container"`. |
+| 2.14 | 2026-12-07 | (Owner) Default cache TTL 60 s; a tenant asking for longer at onboarding has to accept the consequences. | Done (2.D19): explicit 60 s default; TTLs over 60 s need a recorded acceptance. |
+| 2.15 | 2026-12-07 | (Was 2.Q7) Gateway secrets (Helcim, Square): Parameter Store or Secrets Manager? | **SSM Parameter Store, SecureString, one parameter per tenant and gateway: `/nh/<env>/tenants/<tenant_id>/<gateway>`** (`<gateway>` = `helcim` / `square`). Never in DynamoDB, tenant settings, env vars or the repo. `PaymentSettings` keeps only non-secret values. Today the gateway calls are made by the storefront, not this backend; whichever service makes them reads its tenant's parameter, and its IAM role is scoped to `/nh/<env>/tenants/*` (Phase 3). |
 
 ## Open questions
 
-Answer these before or during the phase, then move each one into the table above with its date.
-
-| # | Question |
-|---|---|
-| 2.Q1 | What goes in a tenant's `settings` at minimum, and how is it validated (schema, required keys, defaults)? |
-| 2.Q2 | Each tenant's email sender must be a verified SES identity. Who verifies the domain (us or the tenant), and is a shared platform sender acceptable for tenants without their own domain? |
-| 2.Q3 | Branding in emails: logo URL, colours and footer only, or per-tenant templates? |
-| 2.Q4 | Geocoding (Nominatim) User-Agent: one platform value (e.g. `nahoana-tenant-db/1.0`) or per tenant? |
-| 2.Q5 | How are settings edited before the platform API exists (Phase 7): a script, or directly in the `Tenants` row? |
+See [Open questions](#open-questions-1) at the end (2.Q8).
 
 ## Prerequisites
 
@@ -28,12 +36,75 @@ Answer these before or during the phase, then move each one into the table above
 
 ## Decisions made while building
 
-None yet.
+| # | Decision | Why |
+|---|---|---|
+| 2.D1 | *Superseded by 2.D10.* Settings were first a **nested dict with a schema** (`SCHEMA` keyed by dotted paths), read with `get_setting("tax.rate")`. | One place defines what a tenant can set; the script, provisioning (Phase 3) and the platform API (Phase 7) reuse the same validation. |
+| 2.D2 | A missing **required** setting raises `TenantSettingsError` when read. Optional settings fall back to defaults **in code**, not env. Unknown keys and objects in the wrong place are validation errors. | A half-configured tenant fails loudly on the operation that needs the value instead of using a wrong one. Defaults in code can't differ silently between deployments. |
+| 2.D3 | An own sender (`email.sender`) that isn't marked verified **fails the send**; it never falls back to the shared sender. Only `verify-sender` (which checks SES) sets `email.sender_verified`; changing the sender resets it. | Setting an own sender is an explicit choice; silently sending from another address would confuse the tenant's customers. Exit criterion 4. |
+| 2.D4 | `EmailService.send_email()` returns a failure (and logs `[email_sender_unavailable]`) instead of raising when no sender is usable. | Order, payment and inquiry requests must be unaffected by email configuration (exit criterion 4). |
+| 2.D5 | Every email has the tenant's **store name as display name and its contact email as Reply-To**, whichever sender is used. | Customers' replies reach the tenant even through the shared sender (2.2). |
+| 2.D6 | Token keys are `HMAC(master, "nahoana-tenant-token-key:" + tenant_id)` (`src/utils/token_keys.py`); `legacy_token_secret` tenants use the raw master secret. | One master secret per token type in env, distinct keys per tenant, and Sweet Vanilla's already-sent links keep verifying after migration. |
+| 2.D7 | `ADMIN_URL` stays a platform value; the storefront origin is a tenant setting (`urls.shop`) with the platform `SHOP_CANONICAL_ORIGIN` as fallback. | One shared admin console (Phase 4). Tenants may share the platform storefront or have their own. |
+| 2.D8 | Store name, phone, URLs and emails are validated free of `<`, `>` and `"`. | They're inserted into email HTML. |
+| 2.D10 | Settings are **typed classes** (answer 2.6) in `src/models/tenant_settings.py`: `TenantSettings` embeds `StoreSettings` (→ `StoreAddress`), `TaxSettings`, `DeliverySettings`, `EmailSettings`, `UrlSettings`, `BrandingSettings`. `Tenant.settings` holds a `TenantSettings`. Each class declares fields and defaults in `__init__`, writes `to_dict()` / `from_dict()` by hand, and keeps its validation rules in `RULES` next to the fields. Required fields are properties that raise `TenantSettingsError` with the field's path. Code reads `current_settings().tax.rate`. | The shape is visible in one model file and reviewable like `Order` / `OrderItem`. Same behaviour as 2.D1–2.D2: required fields fail loudly, defaults live in code, unknown keys are rejected. Once a tenant's settings are written, the defaults in effect at that time are stored with them (explicit, visible in the row); a tenant never written keeps getting the code defaults. |
+| 2.D11 | Every setting in the admin console's request (sections 3.1–3.5) is a typed field. New sections: `LocaleSettings`, `FeatureSettings`, `PartialPaymentSettings`, `LinkSettings`, `BoardSettings`, `PrepSheetSettings`, `MarketSettings`, `PaymentSettings`; new fields on `EmailSettings` (`orders_group`, `prep_group`) and `BrandingSettings` (`tagline`, `login_hero_url`). Section names follow the request (`board`, `prep_sheet`, `markets` at top level, not grouped under a console section). Choice fields use constant classes (`SelfServiceMode`, `SwimlaneMode`, `PaymentGateway`). | Matches the console's own names one-to-one, so neither side maps paths. Defaults are the console's current values except timezone `UTC` (2.8). |
+| 2.D12 | The backend uses two of the new settings itself: internal notifications (payment received, inquiries) go to `email.orders_group`, else `store.email` (`TenantSettings.internal_orders_email()`); the order-update email's link lifetime is `links.order_view_expiry_seconds`, replacing the env var `ORDER_UPDATE_LINK_TTL_SECONDS` (removed). | One source of truth shared with the console. |
+| 2.D13 | `links.*_expiry_seconds` are validated against the platform caps (`MAX_PAY_LINK_TTL_SECONDS`, `MAX_ORDER_LINK_TTL_SECONDS`) at write time. `locale.timezone` is checked against the zone database when the runtime has one, else by format. | A tenant can't configure a link the mint endpoints would refuse. Lambda runtimes may lack tzdata. |
+| 2.D14 | Owner request (2026-12-07): the field validators moved out of the model into `src/utils/settings_validators.py` as public functions, used as `check.text`, `check.decimal(0, 1)`, `check.optional(check.email)` in each class's `RULES`; the generic helpers (`required`, `convert_field`, `validate_fields`, `drop_none`) moved with them. Exception classes moved to a new `src/exceptions/` package (`tenant_exceptions.py`: `TenantContextError`, `TenantMismatchError`, `TenantSettingsError`; `payment_exceptions.py`: `PaymentRejectedError`; `email_exceptions.py`: `SenderUnavailableError`), imported as `from src.exceptions import ...`. The old modules re-export them. | The model file holds only the settings classes. Validators are reusable by future typed models; exceptions have one home. No behaviour change; all four offline suites pass. |
+| 2.D15 | Same rule applied to every other model (owner request, 2026-12-07). Moved to `src/utils/model_fields.py`: the duplicated `_iso` (tenant, tenant_api_key), the nested `_iso`/`_dt` (inquiry), `_str` (invoice ×2, client_credit) and `parse_dt`/`parse_sort_order` (category), as `to_iso`, `parse_datetime(value, on_error)`, `to_str`, `optional_int`. `validate_table_prefix` and its regex moved from `tenant.py` to `src/utils/tenant_prefix.py` and now raise `TenantPrefixError` (a `ValueError`, so existing callers are unaffected). `Client.validate_email` / `validate_phone_number` became `is_valid_email` / `is_valid_phone_number` in `src/utils/validators.py`; `Client.validate` stays on the model. Also removed unused imports in the models (including DAO and business-logic imports in `order.py` / `invoice.py`, which made models depend on layers above them) and a duplicated `status` key in `User.to_dict`. | Model files contain only model classes. The many inline `x.isoformat() if x else None` expressions were left as they are (expressions, not helpers). No other model defined an exception class. |
+| 2.D16 | Owner request (2026-12-07): every model typed where applicable. New classes: `OrderItemCustomization` / `CustomizationSelection` (order lines), `InvoiceLineDiscount` / `InvoiceItemCustomization` and an explicit-field `InvoiceItem` (invoices), `MarketExtraDate` (markets); `Market.location` is an `Address`; `ItemOption` / `ItemSize` / `ItemImage` got `from_dict` (they were built with `cls(**dict)`, which crashed on any unknown key). Properties with converting setters on `Item` and `Market` for fields the update handlers `setattr()` from request bodies. `typed_list()` added to `src/utils/model_fields.py`. Not typed: `Payment.transaction_gateway_detail` (external gateway payload), `Item.combo_items` (no shape, no reader), order-summary line dicts (computed responses). Existing bugs fixed on the way: `Market.from_dict` skipped `__init__` (messages stayed dicts, `to_dict()` crashed); `get_active_market_messages` mixed `.get()` and `.to_dict()`; `MarketMessage.to_dict()` called `.isoformat()` on stored strings; `Client.from_dict` read `data["Notes"]` and crashed without a billing address; `Order.from_dict` crashed on `delivery_address: null`. `Address.from_dict` no longer defaults `province` to `NB`. | Stored shapes are unchanged except: order-line customizations and invoice line discounts/customizations keep only their defined keys; a market's `location` gains `address_id` and is `{}` when unset; `extra_dates` entries are `{date, label, hours}` (API_CONTRACT v7.3). Tests: `tests/test_typed_models_and_dao.py`. |
+| 2.D17 | Per-tenant storefront routes (answer 2.12): new section `ApiAccessSettings` (`api_access`) with `ecom_allow` / `ecom_deny`, typed as `EcomRoute`. `check_api_key()` checks the ecom key against `platform default + allow − deny`. Platform never-list in `config.py` (`ECOM_NEVER_ALLOWED_ROUTES`: pay-link and order-link token mints, `POST /api/setup-db`; `ECOM_NEVER_ALLOWED_PREFIXES`: `/api/users/`, `/api/admin/`, `/api/platform/`): `ecom_allow` entries on it fail validation (`check.grantable_ecom_route`), and they're removed again at request time and from the platform default. Deny entries are only format-checked. | A storefront key is the most exposed credential (it lives in the storefront's server). Whatever a tenant opts into, it must never be able to mint signed links, create staff users or reach platform routes with it. Edited by the platform operator (settings script), not by the tenant itself. Unknown rules aren't rejected (they simply never match). Test: `check_ecom_routes_per_tenant`. |
+| 2.D18 | Per-tenant cache TTL (answer 2.13): new section `CacheSettings` (`cache`): `default_ttl`, `items_ttl`, `categories_ttl`, `markets_ttl`; each seconds 0–86400 or `"container"`; unset = platform `CACHE_TTL_SECONDS`. `cache.set(..., ttl=)` accepts seconds or `CONTAINER` (never expires; still subject to the per-tenant and global LRU caps, 1.D14); `ttl=0` stores nothing. `BaseDAO._cache_ttl()` applies it to tenant tables only. | Tenants with a stable catalogue save reads. Platform tables keep the platform TTL so suspensions and key revocations still apply within 60 s. Trade-off documented on `CacheSettings`: a change made in another container or by a script can take up to the TTL (or the container's life) to be seen everywhere, including item prices used when an order is priced. Test: `check_cache_ttl_per_tenant`. |
+| 2.D19 | `CacheSettings.default_ttl` defaults to **60 s** (`DEFAULT_TTL_SECONDS`), explicit on the model. Any TTL over 60 s or `"container"` requires `long_ttl_accepted_by` + `long_ttl_accepted_at`. They're set only by `scripts/tenant_settings.py set --accept-cache-risk "<who>"`, which prints `CacheSettings.CONSEQUENCES` (stale prices/availability across instances, order pricing from cached items, scripts' changes unseen until expiry, no platform correction) and records who and when; a settings file containing them is refused. A new acceptance is needed whenever the TTL values change to include a long one; unrelated edits keep the existing one. `CacheSettings.validate()` rejects a long TTL without acceptance; `ttl_for()` falls back to 60 s if one is stored without it (e.g. written outside the script). | The owner's rule: a longer cache is the tenant's choice and its consequences are theirs, so the acceptance must be explicit, attributable and dated, not a side effect of editing a JSON file. The `who` value is plain text (no `<`, `>` or `"`), e.g. `"Jane Doe, jane@acme.test"`. Test: `check_cache_ttl_per_tenant`. |
+| 2.D20 | Owner request (2026-12-07): escape customer text in email HTML, and fix the OTP and password-reset emails. New `src/utils/html_text.py` `escape_html` (`None` → `""`, quotes escaped). All 10 templates return `(plain_text, html)`; every data value placed in HTML is escaped (loop fragments inline, the rest rebound just before the HTML f-string), including branding values, `order_url`, `reset_link` and the logo URL; plain text stays raw. `OTP.py` and `password_reset.py` were plain text only (with unused branding code): they now have a branded HTML body and the handlers send it. In `user_management.py`: OTP from `secrets.randbelow` instead of `random.randint`; the OTP, the reset code, the reset link and the whole verify-OTP request body are no longer logged; reset links use `urlencode` for `email` and `reset_code`. | Customer text reaches staff inboxes (inquiries, payment notifications) and could inject markup or links there. Branding values are already validated free of `<`, `>`, `"`, but escaping at render time doesn't depend on every writer having validated. Secrets in debug logs outlive the code's TTL and are readable by anyone with log access. Inherited from `sw-db-lambda`; logged in `PORTING.md`. Test: `tests/test_email_escaping.py`. |
+| 2.D9 | FR/EN text in templates and subjects is left as is. | Localization is Phase 5. |
 
 ## Resolution
 
-Not started.
+- **New:**
+  - `src/models/tenant_settings.py`: `TenantSettings` and its section classes (fields, defaults, `RULES`, `validate()`)
+  - `src/config/tenant_settings.py`: `current_settings()`, `get_branding()`, `delivery_pricing()`, `store_coordinates()`
+  - `src/utils/token_keys.py`: per-tenant signing keys
+  - `scripts/tenant_settings.py`: `show`, `set --file [--replace]`, `validate`, `verify-sender`
+  - `tests/test_tenant_settings.py`
+- **Moved to tenant settings:** tax rate and tip/delivery taxability (`order_logic.py`, order and preorder handlers), delivery pricing and store coordinates (`order_logic.py`, `delivery_management.py`), order-number prefix (`base_model.py`), email flags and storefront origin (`notification_management.py`), store name and contact email in every email and subject (`notification_management.py`, `payment_logic.py`, `user_management.py`).
+- **Removed from `config.py`:** `NB_TAX_RATE`, `STORE_ADDRESS`, `STORE_EMAIL`, `STORE_NAME`, `DELIVERY_PRICING`, `DELIVERY_TAXABLE`, `TIP_TAXABLE`, `SES_SOURCE_EMAIL`, `CUSTOM_PRODUCT_SUBJECT`, `SEND_ORDER_CONFIRMATION_EMAIL`, `SEND_ORDER_UPDATE_EMAIL`, `ORDER_NUMBER_TENANT_PREFIX`. **Added:** `SES_SHARED_SENDER`, `GEOCODING_USER_AGENT`.
+- **Email:** `EmailService` resolves the sender per tenant (`resolve_sender()`), sets Reply-To, and never raises for a missing sender.
+- **Templates:** all 10 in `src/email_template/` take branding from `get_branding()` (or `data["branding"]`): name, contact, phone, website, footer address, logo, three colours. No Sweet Vanilla text, contact details or colours remain.
+- **Tokens:** `access_control.py` and `pay_link_access_control.py` sign with `tenant_token_key()`.
+- **Geocoding:** User-Agent from `GEOCODING_USER_AGENT` (default `nahoana-tenant-db/1.0`).
+- **Docs:** `CLAUDE.md` (new "Tenant settings" section, config table, narrative), `API_CONTRACT.md` v7.2, roadmap.
+- **Admin console request (2.7–2.11, 2.D11–2.D13):** all requested settings sections and fields added to `src/models/tenant_settings.py`; `orders_group` and `links.order_view_expiry_seconds` used by the backend.
 
 ## Verification
 
-Not started. Exit criteria: see the roadmap.
+All six suites pass, last run 2026-12-07:
+
+| Suite | Checks |
+|---|---|
+| `tests/test_tenant_settings.py` (new) | `check_no_tenant_values_in_code` (exit 1) · `check_validation` · `check_separate_calculations` (exit 2: tax 15.00 vs 14.00 on the same order, order numbers `AA-`/`BB-`, delivery priced from each tenant's own store) · `check_separate_emails` (exit 2: own vs shared sender, display name and Reply-To, branding in the rendered email) · `check_tokens_per_tenant` (exit 3, plus the legacy key) · `check_unverified_sender` (exit 4: SES never called, inquiry still `201` with `failed` statuses; tenants with verified own/shared senders send) · `check_missing_required_setting` · `check_settings_script` · `check_typed_model` (typed object on `Tenant`, defaults incl. the console request's, round trip, required field raises) · `check_validation` also covers the new sections (schedule sum, time zone, link caps, choices, unknown flags) |
+| `tests/test_tenant_settings.py`, added later the same day | `check_ecom_routes_per_tenant` (2.D17) · `check_cache_ttl_per_tenant` (2.D18 / 2.D19: 60 s default, acceptance required and recorded by the script, fallback to 60 s, platform tables keep the platform TTL) |
+| `tests/test_typed_models_and_dao.py` (new) | DAO tenant guard (1.D13), cache bounds and copies (1.D14), typed models (2.D16) |
+| `tests/test_email_escaping.py` (new, 2.D20) | every template: a hostile value in every text field is escaped in HTML and unchanged in plain text; `order_url`, logo and reset-link attributes escaped; OTP and reset code present in both bodies |
+| `tests/test_tenant_isolation.py` | 7 checks, unchanged |
+| `tests/test_payment_integrity.py` | 7 checks, unchanged |
+| `tests/test_preorder_client_identity.py` | 4 checks, unchanged |
+
+## Open questions
+
+| # | Question |
+|---|---|
+| 2.Q8 | (From the request) Confirm the Phase 4 answers it cites: tenant chosen by a slug in the URL path (4.Q1), console built in `nahoana-tenant-admin` now (4.Q4). |
+
+## Follow-ups
+
+- **Before the first deploy:** set `SES_SHARED_SENDER` to a verified identity in the account (never Sweet Vanilla's), and give each test tenant complete settings (`scripts/tenant_settings.py set` then `validate`). Phase 3's `provision_tenant.py` should call `TenantSettings.validate()`.
+- The password-setup link built from `ADMIN_URL` doesn't say which tenant the user belongs to; the shared admin console needs that ([Phase 4](PHASE_04_STAFF_AUTH_SHARED_CONSOLE.md)).
+- FR/EN wording: [Phase 5](PHASE_05_LOCALIZATION.md).
+- **Admin console request, still to build** ([request](../ADMIN_CONSOLE_TENANT_SETTINGS_REQUEST.md)):
+  - feature-flag enforcement in the backend (2.9): `customization` (customization-group endpoints, orders with customizations), `partial_payment` (`allow_partial_payment`, partial payments, minimum deposit and order value), `store_credit` (credit endpoints, store-credit payment), `sort_order` (sort-order writes), `order_self_service_mode` (caps the link-token scope: `staff_only` → `read`, `pay_only` → `pay`, `full_self_service` → `full`); `403` with code `feature_disabled`
+  - `TenantSlugs` table, `Tenant.slug` (default `tenant_id`) and the slug lookup (2.10)
+  - `Tenant.config_version`, bumped on every tenant write with an optimistic-lock condition
+  - `GET /api/tenants/current` (admin key now, staff session in Phase 4) and the `X-Tenant-Config-Version` header; the public slug lookup and the login `tenant` block wait for Phase 4
+  - the request still describes a slug GSI, `SCHEMA` paths, `America/Moncton` and `HMAC(master, tenant_id)`; its author should update it to the answers above. Its ask 7 concerns `PAY_LINK_URL_SIGNING_SECRET`, a console↔storefront secret this backend never holds; the backend's `PAY_LINK_TOKEN_SECRET` must never be shared with the console
+- ~~Pre-existing: customer-supplied text inserted into email HTML unescaped.~~ Fixed (2.D20).

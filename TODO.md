@@ -14,7 +14,7 @@ history was dropped (it stays in `sw-db-lambda`).
 
 Phases come from `docs/MULTI_TENANCY_ROADMAP.md`, which holds the scope and exit criteria; only status is tracked here.
 
-- `[missing]` Phase 2: tenant settings and branding (`get_setting()`, template branding, SES sender per tenant, per-tenant token keys)
+- `[missing]` Phase 2 follow-ups (admin console request): feature-flag enforcement, `TenantSlugs` + `Tenant.slug`, `Tenant.config_version`, `GET /api/tenants/current`; question 2.Q8 open. Details: Phase 2 record, Follow-ups.
 - `[missing]` Phase 3: provisioning and test environment (`provision_tenant.py`, test Lambda, IAM)
 - `[missing]` Phase 4: staff auth for the shared admin console (console key, tenant-scoped staff session, server-side roles)
 - `[missing]` Phase 5: localization (locales, currency, time zone, multi-component tax)
@@ -27,14 +27,10 @@ Phases come from `docs/MULTI_TENANCY_ROADMAP.md`, which holds the scope and exit
 - `[missing]` **Before the first deploy to the prod function** (same AWS account as Sweet Vanilla):
   - set the handler to `quart_app.handler`, and memory and timeout to working values
   - align the Python runtime with the build
-  - set env vars: `X_API_KEY_PLATFORM`, `TABLE_PREFIX` (**`nh_` prod, `nh_test_` test**, enforced at startup), new token secrets (never Sweet Vanilla's)
-  - create the platform tables (`POST /api/platform/setup-db`) and the first test tenant and its keys (by hand until `provision_tenant.py`, Phase 3)
+  - set env vars: `X_API_KEY_PLATFORM`, `TABLE_PREFIX` (**`nh_` prod, `nh_test_` test**, enforced at startup), new token secrets (never Sweet Vanilla's), `SES_SHARED_SENDER` (a verified identity in the account, never Sweet Vanilla's)
+  - create the platform tables (`POST /api/platform/setup-db`) and the first test tenant and its keys (by hand until `provision_tenant.py`, Phase 3), then its settings (`scripts/tenant_settings.py set` and `validate`)
   - add IAM for DynamoDB on that prefix only, plus SES send
-  - test function exists (`test-nahoana-tenant-db`, reserved concurrency 2) and needs the same handler, runtime, env vars (its own `TABLE_PREFIX`, e.g. `test_nh_`) and IAM
-- `[verify]` `STORE_ADDRESS_*` now defaults to empty, so delivery pricing
-  fails (`haversine_distance` on `""`) until a deployment sets the store
-  latitude and longitude. This is intended fail-loud behaviour; it goes away
-  when the address moves to tenant settings.
+  - test function exists (`test-nahoana-tenant-db`, reserved concurrency 2) and needs the same handler, runtime, env vars (its own `TABLE_PREFIX`, `nh_test_`) and IAM
 - `[idea]` `sw-db-lambda`'s untracked request docs at fork time
   (`CONSENT_RECORD_…`, `PAYMENT_IDEMPOTENCY_…`, `REPORTING_…`, etc., written
   for `nahoana-core-front`) were not copied. Decide whether they're requests

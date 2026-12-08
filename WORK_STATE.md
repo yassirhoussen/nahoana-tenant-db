@@ -2,11 +2,15 @@
 
 ## Resume here
 
-**Project state (2026-12-07):** Phases 0 (seed) and **1 (tenant foundation)**
-are done, **committed and pushed** to `main` (`9f6ecf7`, 2026-12-07).
-Phase 1: API key → tenant, tables per tenant, `tenant_id` stamped and checked
-on every record, fail-closed context. `tests/test_tenant_isolation.py` passes
-offline (moto); the seeded suites still pass. Nothing deployed.
+**Project state (2026-12-07):** Phases 0 (seed), 1 (tenant foundation) and
+**2 (tenant settings and branding)** are done and pushed to `main`
+(Phases 0–1: `9f6ecf7`, `f5e2e1b`; Phase 2 in the commit after them).
+Phase 1: API key → tenant, tables per tenant, `tenant_id` stamped and
+checked on every record (and visible on the models). Phase 2: business
+values are per-tenant settings, per-tenant email sender and branding,
+per-tenant token keys, per-tenant storefront routes and cache TTL, typed
+models, DAO tenant guard, escaped email HTML. All six suites pass offline
+(moto). Nothing deployed.
 
 **What this repo is:** the multi-tenant backend for Nahoana customers, forked
 from Sweet Vanilla's `sw-db-lambda` @ `e180593`. Design:
@@ -20,7 +24,8 @@ from Sweet Vanilla's `sw-db-lambda` @ `e180593`. Design:
 3. **Do not change `sw-db-lambda`.** Build multi-tenancy in this new repo,
    forked from it, rather than from scratch.
 4. Sweet Vanilla migrates onto this backend **later, once proven**. Keep
-   payloads, token formats, env var names and base table names compatible.
+   payloads, token formats, platform env var names and base table names
+   compatible (business env vars became tenant settings in Phase 2).
 5. Repo: `nahoana-tenant-db`, local path `nahoana-tenants/nahoana-tenant-db`,
    next to `nahoana-core-front`.
 6. **Records carry `tenant_id`**, stamped on write and checked on every read,
@@ -62,13 +67,17 @@ IAM should grant `nh_*` (prod, with a deny on `nh_test_*`) and `nh_test_*`
 (test) only (3.Q2).
 
 **Open questions:** numbered per phase in `docs/multi-tenancy/` (index:
-`docs/multi-tenancy/README.md`). The next phase's questions (Phase 2: 2.Q1–Q5,
-or Phase 3: 3.Q1–Q5 if AWS setup comes first) need answers before that work.
+`docs/multi-tenancy/README.md`). The next phase's questions (Phase 3: 3.Q2–Q5) need
+answers before that work.
 
 **Next action:**
-1. Set everything up first (owner, 2026-12-07). Answer the next phase's open
-   questions, then either Phase 2 (tenant settings and branding: 2.Q1–Q5)
-   or AWS setup and a first deploy to the test function (Phase 3: 3.Q1–Q5).
+0. Phase 2 follow-ups, when the owner picks them up: 2.Q8, then the admin
+   console request items (feature flags, `TenantSlugs`, `config_version`,
+   `GET /api/tenants/current`).
+1. Set everything up first (owner, 2026-12-07). Next: AWS setup and a first
+   deploy to the test function (Phase 3), blocked on 3.Q2–Q5. Phase 2's
+   deploy prerequisites (shared SES sender, tenant settings) are in its
+   record's follow-ups.
 2. Only after setup: copy `API_CONTRACT.md` to `nahoana-core-front`. This is
    deferred by the owner (Phase 1 record, 1.4).
 
@@ -209,8 +218,8 @@ or Phase 3: 3.Q1–Q5 if AWS setup comes first) need answers before that work.
   - `get_table_name()` refuses an empty tenant prefix
 - Tests now use `nh_test_` and add `check_prefix_rules`; all 18 checks pass.
 - Consequence: Sweet Vanilla's migration (Phase 10) becomes a data copy into
-  `nh_` tables instead of reusing its tables (10.3). Awaiting owner
-  confirmation (10.Q5).
+  `nh_` tables instead of reusing its tables (10.3). Confirmed by the
+  owner the same day (10.4).
 
 ### 2026-12-07: `tenant_id` visible on the models
 - Owner asked for `tenant_id` to be explicit on the models rather than
@@ -226,3 +235,47 @@ or Phase 3: 3.Q1–Q5 if AWS setup comes first) need answers before that work.
   can't change it, and a model built for A can't be saved under B. The
   payment race test now runs its threads in a copy of the tenant context.
   All three suites pass.
+
+### 2026-12-07: Phase 2 (tenant settings and branding) done
+- Owner answers 2.1–2.5: core required settings; shared sender plus own
+  verified domain; branding dict on shared templates; settings edited with a
+  script. 2.4 (one platform geocoding User-Agent) taken as the default.
+- Built: typed settings model `src/models/tenant_settings.py`
+  (`TenantSettings` + section classes, after owner feedback 2.6: no opaque
+  dicts) read via `current_settings()` in `src/config/tenant_settings.py`, `src/utils/token_keys.py` (per-tenant token keys),
+  `scripts/tenant_settings.py`, per-tenant sender in `EmailService`, all 10
+  templates branded per tenant, business env vars removed from `config.py`
+  (`SES_SHARED_SENDER`, `GEOCODING_USER_AGENT` added).
+- `tests/test_tenant_settings.py` (9 checks) passes, covering all four exit
+  criteria; the other three suites still pass.
+- Decisions 2.D1–2.D10 in the Phase 2 record (2.D10: typed classes, superseding 2.D1). `API_CONTRACT.md` v7.2.
+- Not committed. Next: Phase 3 (AWS setup), blocked on 3.Q2–Q5.
+
+### 2026-12-07: admin console settings request
+- Reviewed `docs/ADMIN_CONSOLE_TENANT_SETTINGS_REQUEST.md` (from
+  `nahoana-tenant-admin`). Owner answers 2.7–2.11: separate `slug` default
+  `tenant_id`, stored in a `TenantSlugs` table (several storefront slugs
+  later); defaults timezone `UTC`, currency `CAD`, Sweet Vanilla colours;
+  feature flags enforced by the backend.
+- Added every requested setting as typed sections (2.D11–2.D13);
+  `orders_group` and `links.order_view_expiry_seconds` now used by the
+  backend (`ORDER_UPDATE_LINK_TTL_SECONDS` removed). All suites pass.
+- Still to build: flag enforcement, `TenantSlugs` + slug lookup,
+  `config_version`, `GET /api/tenants/current`. Open: 2.Q7 (gateway
+  secrets: Parameter Store vs Secrets Manager), 2.Q8 (Phase 4 answers).
+
+### 2026-12-07: Phase 2 hardening and follow-ups (owner requests)
+- Helpers moved out of models into `src/utils/`, exceptions into
+  `src/exceptions/` (2.D14, 2.D15).
+- Every model typed (2.D16); `TenantDAO` / `TenantApiKeyDAO` split; every
+  DAO method checks the tenant explicitly (1.D13); tenant-conditional
+  deletes; cache bounded per tenant with owner checks and copies (1.D14).
+- Per-tenant storefront routes (2.D17) and cache TTL (2.D18), 60 s default
+  with recorded acceptance for longer (2.D19, Phase 3 onboarding checklist).
+- 2.Q7 answered (2.15): gateway credentials in SSM Parameter Store.
+- Email HTML escaping in all templates; OTP and password-reset emails get
+  HTML bodies; OTP from `secrets`; no secrets in logs; reset links
+  URL-encoded (2.D20). Offered back to `sw-db-lambda` via `PORTING.md`.
+- Tests: `test_typed_models_and_dao.py`, `test_email_escaping.py` (new);
+  all six suites pass.
+- Committed and pushed to `main`.

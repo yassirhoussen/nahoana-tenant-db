@@ -1,6 +1,6 @@
 # Multi-Tenancy Roadmap: every phase to true multi-tenancy
 
-> Status (2026-12-07): **Phases 0 and 1 done** (committed `9f6ecf7`). Phases 2–10 are not started.
+> Status (2026-12-07): **Phases 0, 1 and 2 done** and pushed to `main`; nothing deployed. Phase 2 has open follow-ups (admin console request, 2.Q8). Phases 3–10 are not started.
 > Core design and rationale: [MULTI_TENANCY_REQUEST.md](MULTI_TENANCY_REQUEST.md).
 > Current state and next action: the "Resume here" block in [../WORK_STATE.md](../WORK_STATE.md).
 > **Per-phase records** (questions, answers, decisions, resolution): [multi-tenancy/](multi-tenancy/README.md).
@@ -51,7 +51,7 @@ the following hold:
 |---|---|---|---|---|
 | 0 | Seed | Fork of `sw-db-lambda` with Sweet Vanilla defaults removed | — (**done**) | [record](multi-tenancy/PHASE_00_SEED.md) |
 | 1 | Tenant foundation | Every request runs as exactly one tenant, with two data barriers | 0 (**done 2026-12-07**) | [record](multi-tenancy/PHASE_01_TENANT_FOUNDATION.md) |
-| 2 | Tenant settings and branding | Nothing business-specific comes from env | 1 | [record](multi-tenancy/PHASE_02_SETTINGS_AND_BRANDING.md) |
+| 2 | Tenant settings and branding | Nothing business-specific comes from env | 1 (**done 2026-12-07**) | [record](multi-tenancy/PHASE_02_SETTINGS_AND_BRANDING.md) |
 | 3 | Provisioning and test environment | A tenant can be created reliably on a real Lambda | 1, 2, AWS account decision | [record](multi-tenancy/PHASE_03_PROVISIONING_AND_TEST_ENV.md) |
 | 4 | Staff auth for the shared admin console | Staff of tenant A can only act in tenant A, with roles enforced | 1, 3 | [record](multi-tenancy/PHASE_04_STAFF_AUTH_SHARED_CONSOLE.md) |
 | 5 | Localization | Tenants outside NB / Canada work correctly | 2 | [record](multi-tenancy/PHASE_05_LOCALIZATION.md) |
@@ -141,7 +141,39 @@ protected by two independent barriers.
 5. A `tenant_id` sent in a request body is ignored.
 6. The seeded tests still pass.
 
-## Phase 2: Tenant settings and branding
+## Phase 2: Tenant settings and branding (done 2026-12-07)
+
+**As built** (details: [Phase 2 record](multi-tenancy/PHASE_02_SETTINGS_AND_BRANDING.md)):
+all four exit criteria are covered by `tests/test_tenant_settings.py`
+(offline, moto), which passes; the other suites still pass. Differences from
+the plan below:
+- Settings are typed classes (`TenantSettings` and one class per section,
+  `src/models/tenant_settings.py`), read as `current_settings().tax.rate`.
+  Required fields raise when missing, optional fields have defaults in
+  code, unknown keys are rejected (owner decision 2.6).
+- Email sender: own verified sender, **or a shared platform sender**
+  (`SES_SHARED_SENDER`) with the tenant's name and Reply-To (owner decision
+  2.2). An own sender that isn't verified fails the send rather than falling
+  back.
+- `ADMIN_URL` stays platform-wide (one shared admin console). The storefront
+  origin is a tenant setting (`urls.shop`) falling back to the platform's
+  `SHOP_CANONICAL_ORIGIN`.
+- FR/EN wording in templates and subjects is unchanged; it moves with
+  localization (Phase 5).
+- Added during Phase 2 at the owner's request (record 2.D14–2.D20):
+  - models are typed classes throughout (no opaque nested dicts); helpers
+    live in `src/utils/`, exceptions in `src/exceptions/`
+  - every DAO method checks a tenant is set (`TenantNotSetError`), deletes
+    are tenant-conditional, and the cache is bounded per tenant and checks
+    the owner on every hit (Phase 1 record 1.D13 / 1.D14)
+  - per-tenant storefront routes (`settings.api_access`) on top of the
+    platform default, with a platform never-allowed list
+  - per-tenant cache TTL (`settings.cache`, default 60 s); anything longer
+    needs a recorded acceptance of the consequences at onboarding
+  - gateway credentials (Helcim, Square) go in SSM Parameter Store, one
+    SecureString per tenant and gateway (answer 2.15)
+  - every email escapes data values in its HTML; OTP and password-reset
+    emails have an HTML body; OTPs and reset codes are no longer logged
 
 **Goal:** nothing business-specific comes from env; each tenant's emails and
 calculations use its own settings.
@@ -174,7 +206,7 @@ calculations use its own settings.
   `pay_link_access_control.py`). A tenant with `legacy_token_secret` signs
   with the raw master secret.
 - **Geocoding:** replace the User-Agent `py-sw-online-order`
-  (`src/utils/address_calc.py:35`) with a platform value.
+  (`src/utils/address_calc.py:35`) with a platform value (`GEOCODING_USER_AGENT`).
 
 **Exit criteria**
 1. A grep finds no tenant-specific value in `config.py` or the templates.
@@ -393,8 +425,8 @@ with no cross-tenant incident and no `TenantMismatchError`.
 **Scope** (planned in its own doc when started):
 - **Copy** Sweet Vanilla's data into its own `nh_<prefix>_…` tables,
   stamping `tenant_id` during the copy. Its existing tables can't be reused:
-  this backend only addresses `nh_` tables (Phase 10 record, 10.3, pending
-  confirmation 10.Q5). `sw-db-lambda`'s tables stay untouched as the
+  this backend only addresses `nh_` tables (Phase 10 record, 10.3; confirmed by
+  the owner, 10.4). `sw-db-lambda`'s tables stay untouched as the
   rollback.
 - `legacy_token_secret` with the same master secrets as `sw-db-lambda`, so
   live pay-links and order links keep working.
@@ -441,4 +473,4 @@ cross-phase decisions.
 | Data residency | Phase 3 | Everything is `ca-central-1` today. A tenant needing another region needs a regional deployment. |
 | Rate limits and email caps | Phase 6 | Platform defaults, overridable per tenant. |
 | Offboarding retention period | Phase 7 | How long exported data and tables are kept before deletion. |
-| Per-tenant `ECOM_ALLOWED_ROUTES` (feature flags) | After Phase 2 | Only if tenants need different storefront features (e.g. markets or pay-link off). |
+| ~~Per-tenant `ECOM_ALLOWED_ROUTES`~~ **Decided 2026-12-07:** per-tenant allow/deny on top of the platform default (Phase 2 record 2.D17). Feature flags enforced by the backend (2.9) are still to build. | Phase 2 follow-ups | |

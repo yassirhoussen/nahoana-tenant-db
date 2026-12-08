@@ -10,7 +10,6 @@ from src.dao.client_dao import ClientDAO
 from src.dao.order_dao import OrderDAO
 from src.dao.invoice_dao import InvoiceDAO
 from src.dao.payment_dao import PaymentDAO
-from src.services.dynamodb_service import get_table
 import logging
 logger = logging.getLogger(__name__)
 

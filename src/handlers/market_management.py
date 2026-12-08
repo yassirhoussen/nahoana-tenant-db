@@ -137,27 +137,26 @@ def generate_available_dates(market):
 
         current += timedelta(days=1)
 
-    for extra in market.extra_dates or []:
-        if isinstance(extra, dict):
-            extra_date = extra.get("date")
-            if not extra_date:
-                continue
+    for extra in market.extra_dates:
+        extra_date = extra.date
+        if not extra_date:
+            continue
 
-            target = parse_date(extra_date)
+        target = parse_date(extra_date)
 
-            if (
-                start <= target <= end
-                and extra_date not in excluded
-                and not is_past_cutoff(target, market.cutoff_day, market.cutoff_hour)
-            ):
-                available.append(
-                    {
-                        "date": extra_date,
-                        "label": extra.get("label", market.name),
-                        "hours": extra.get("hours", market.hours),
-                        "type": "extra",
-                    }
-                )
+        if (
+            start <= target <= end
+            and extra_date not in excluded
+            and not is_past_cutoff(target, market.cutoff_day, market.cutoff_hour)
+        ):
+            available.append(
+                {
+                    "date": extra_date,
+                    "label": extra.label or market.name,
+                    "hours": extra.hours or market.hours,
+                    "type": "extra",
+                }
+            )
 
     available = sorted(
         {item["date"]: item for item in available}.values(), key=lambda x: x["date"]
@@ -169,12 +168,12 @@ def get_active_market_messages(market):
     today = datetime.now().date()
     active = []
 
-    for msg in market.messages or []:
-        if not msg.get("is_active", True):
+    for msg in market.messages:
+        if not msg.is_active:
             continue
 
-        start = parse_date(msg.get("start_date"))
-        end = parse_date(msg.get("end_date"))
+        start = parse_date(msg.start_date)
+        end = parse_date(msg.end_date)
 
         if start and today < start:
             continue
@@ -345,14 +344,15 @@ async def update(market_id):
             if field in data:
                 if field == "location":
                     new_location = data.get("location") or {}
-                    if _address_changed(market.location, new_location):
+                    old_location = market.location.to_dict() if market.location else {}
+                    if _address_changed(old_location, new_location):
                         new_location = await _geocode_location(new_location)
                     else:
                         # Preserve existing coords — address unchanged
-                        new_location.setdefault("latitude", (market.location or {}).get("latitude", ""))
-                        new_location.setdefault("longitude", (market.location or {}).get("longitude", ""))
-                        new_location.setdefault("geocode_source", (market.location or {}).get("geocode_source", ""))
-                    market.location = new_location
+                        new_location.setdefault("latitude", old_location.get("latitude", ""))
+                        new_location.setdefault("longitude", old_location.get("longitude", ""))
+                        new_location.setdefault("geocode_source", old_location.get("geocode_source", ""))
+                    market.location = new_location  # converted to an Address by Market.location
                 else:
                     setattr(market, field, data.get(field))
 
@@ -386,7 +386,7 @@ async def get_available_date(market_id):
             {
                 "market_id": market.market_id,
                 "name": market.name,
-                "location": market.location,
+                "location": market.location.to_dict() if market.location else {},
                 "dates": dates,
             },
             200,

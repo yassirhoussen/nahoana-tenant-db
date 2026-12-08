@@ -1,116 +1,124 @@
 from datetime import datetime
 from decimal import Decimal
-from src.dao.discount_dao import DiscountDAO
-from src.dao.item_dao import ItemDAO
-from src.dao.order_dao import OrderDAO
-from src.models.payment import PaymentStatus
 from src.utils import utils
 from src.models.base_model import BaseModel
-from src.business_logic.order_logic import OrderLogic
+from src.utils.model_fields import to_str, typed_list
 from src.models.constants import InvoiceStatus
 
-# class InvoiceItem:
-#     def __init__(self, item_id, name, quantity, unit_price, discount_id=None):
-#         """ Initialize an invoice item with item_id, quantity, price, and optional discount_id.
-#         """
-#         self.validate()
-#         self.item_id = item_id
-#         self.name = name  # Will be fetched from ItemDAO if needed
-#         self.quantity = quantity
-#         self.unit_price = unit_price
-#         self.discount_id = None  # Optional, can be set later if needed
-#         self.discounts = None # Will be fetched from DiscountDAO if needed
-#         self.subtotal = Decimal(unit_price) * Decimal(quantity)
-#         self.discounted_subtotal = None  # Initially same as price, can be adjusted later
-#         self.total_price = None  # Total price for this item, calculated as quantity * discounted price
-#         self.apply_discount(discount_id)
-#         self.calculate_total()
+class InvoiceLineDiscount:
+    """The discount applied to one invoice line (OrderLogic.apply_line_discount)."""
 
-#     def calculate_total(self):
-#         """ Calculate the total price for this item based on quantity and discounted price.
-#         """
-#         if self.discouted_price is None:
-#             self.discouted_price = self.unit_price
-#         self.total_price =  self.discouted_price * self.quantity
-#         return self.total_price
-
-
-    # def apply_discount(self, discount):
-    #     """
-    #     Apply a discount to the item price.
-    #     """
-    #     if discount is not None and isinstance(discount, (int, float)):
-    #         discount = Decimal(discount)
-    #     else:
-    #         self.discount = DiscountDAO.get({"discount_id": discount})
-    #     if self.discount:
-    #         match self.discount.type:
-    #             case "percent":
-    #                 self.discouted_unit_price = self.unit_price * (1 - Decimal(self.discount.discount_value) / 100)
-    #             case "price":
-    #                 self.discouted_unit_price = self.unit_price - Decimal(self.discount.discount_value)
-            
-    #     else:
-    #         self.discouted_price = self.price
-    #     return self.discouted_price
-    
-    # def validate(self):
-    #     """
-    #     Validate the item data.
-    #     """
-    #     if not self.item_id or not isinstance(self.quantity, int) or self.quantity <= 0:
-    #         raise ValueError("Invalid item data: item_id must be set and quantity must be a positive integer.")
-    #     if self.price is None or self.price < 0:
-    #         raise ValueError("Invalid item price: must be a non-negative decimal.")
-    
-    # def to_dict(self):
-    #     return {
-    #         "item_id": self.item_id,
-    #         "quantity": self.quantity,
-    #         "unit_price": Decimal(self.unit_price)
-    #         d,
-    #         "discount_id": self.discount_id,
-    #         "discounted_price": Decimal(self.discouted_price)
-        # }
-
-class InvoiceItem:
-
-    def __init__(self, item_dict):
-        self.item_id = item_dict.get("item_id")
-        self.name = item_dict.get("name")
-        self.option_id= item_dict.get("option_id")
-        self.option_name= item_dict.get("option_name")
-        self.quantity = item_dict.get("quantity")
-        self.unit_price = item_dict.get("unit_price")
-        self.subtotal = item_dict.get("subtotal")
-        self.discounts = item_dict.get("discounts", [])
-        self.discounted_subtotal = item_dict.get("discounted_subtotal")
-        self.tax = item_dict.get("tax")
-        self.customizations = item_dict.get("customizations", [])
+    def __init__(self, discount_id=None, name="", scope="", type="", amount=None):
+        self.discount_id = discount_id
+        self.name = name or ""
+        self.scope = scope or ""
+        self.type = type or ""
+        self.amount = amount
 
     def to_dict(self):
-        def _str(v):
-            return str(v) if v is not None else None
+        return {
+            "discount_id": self.discount_id,
+            "name": self.name,
+            "scope": self.scope,
+            "type": self.type,
+            "amount": to_str(self.amount),
+        }
 
+    @classmethod
+    def from_dict(cls, data):
+        return cls(
+            discount_id=data.get("discount_id"),
+            name=data.get("name", ""),
+            scope=data.get("scope", ""),
+            type=data.get("type", ""),
+            amount=data.get("amount"),
+        )
+
+
+class InvoiceItemCustomization:
+    """A customization group as printed on an invoice line: name plus "Choice A ×1, Choice B ×2"."""
+
+    def __init__(self, group_name="", summary=""):
+        self.group_name = group_name or ""
+        self.summary = summary or ""
+
+    def to_dict(self):
+        return {"group_name": self.group_name, "summary": self.summary}
+
+    @classmethod
+    def from_dict(cls, data):
+        return cls(group_name=data.get("group_name", ""), summary=data.get("summary", ""))
+
+
+class InvoiceItem:
+    """One line of an invoice, frozen from the order summary when the invoice is created or resynced."""
+
+    def __init__(
+        self,
+        item_id=None,
+        name=None,
+        option_id=None,
+        option_name=None,
+        quantity=None,
+        unit_price=None,
+        subtotal=None,
+        discounts=None,
+        discounted_subtotal=None,
+        tax=None,
+        customizations=None,
+    ):
+        self.item_id = item_id
+        self.name = name
+        self.option_id = option_id
+        self.option_name = option_name
+        self.quantity = quantity
+        self.unit_price = unit_price
+        self.subtotal = subtotal
+        self.discounts = typed_list(InvoiceLineDiscount, discounts)
+        self.discounted_subtotal = discounted_subtotal
+        self.tax = tax
+        self.customizations = typed_list(InvoiceItemCustomization, customizations)
+
+    @property
+    def total(self):
         try:
-            total = str(Decimal(str(self.discounted_subtotal or "0")) + Decimal(str(self.tax or "0")))
+            return str(Decimal(str(self.discounted_subtotal or "0")) + Decimal(str(self.tax or "0")))
         except Exception:
-            total = None
+            return None
 
+    def to_dict(self):
         return {
             "item_id": self.item_id,
             "name": self.name,
             "option_id": self.option_id,
             "option_name": self.option_name,
-            "quantity": _str(self.quantity),
-            "unit_price": _str(self.unit_price),
-            "subtotal": _str(self.subtotal),
-            "discounts": self.discounts,
-            "discounted_subtotal": _str(self.discounted_subtotal),
-            "tax": _str(self.tax),
-            "total": total,
-            "customizations": self.customizations if self.customizations else [],
+            "quantity": to_str(self.quantity),
+            "unit_price": to_str(self.unit_price),
+            "subtotal": to_str(self.subtotal),
+            "discounts": [d.to_dict() for d in self.discounts],
+            "discounted_subtotal": to_str(self.discounted_subtotal),
+            "tax": to_str(self.tax),
+            "total": self.total,
+            "customizations": [c.to_dict() for c in self.customizations],
         }
+
+    @classmethod
+    def from_dict(cls, data):
+        """From a stored invoice line or an itemized summary line (extra keys such
+        as category_id / is_taxable / total are ignored; total is derived)."""
+        return cls(
+            item_id=data.get("item_id"),
+            name=data.get("name"),
+            option_id=data.get("option_id"),
+            option_name=data.get("option_name"),
+            quantity=data.get("quantity"),
+            unit_price=data.get("unit_price"),
+            subtotal=data.get("subtotal"),
+            discounts=data.get("discounts") or [],
+            discounted_subtotal=data.get("discounted_subtotal"),
+            tax=data.get("tax"),
+            customizations=data.get("customizations") or [],
+        )
 
 
 class Invoice(BaseModel):
@@ -205,9 +213,10 @@ class Invoice(BaseModel):
         )
         self.order_id = order_id
         self.client_id = client_id
-        self.items = [InvoiceItem(item) if isinstance(item, dict) else item for item in (items or [])]
+        self.items = typed_list(InvoiceItem, items)
         self.payments = payments
-        self.discounts = discounts
+        # Invoice-level discounts (same shape as a line's); generate_invoice_data writes [].
+        self.discounts = typed_list(InvoiceLineDiscount, discounts)
         self.credit_entry_id = credit_entry_id or None
         self.pre_discount_total = pre_discount_total
         self.discounted_subtotal = discounted_subtotal
@@ -223,42 +232,10 @@ class Invoice(BaseModel):
         self.active_pay_link_exp = active_pay_link_exp
         self.created_at = created_at or datetime.now()
         self.updated_at = updated_at or datetime.now()
-        # self.refund_date = refund_date
-        # self.refund_amount = refund_amount
-        # self.refund_payment_id = refund_payment_id
-        
 
-    # def add_invoice_item(self):
-    #     if not self.invoiceLineItems:
-    #         self.invoiceLineItems = []
-    #     if self.order_id:
-    #         order = OrderDAO.get({"order_id": self.order_id})
-    #         if order:
-    #             items = [ItemDAO.get({"item_id": oi.item_id}) for oi in order.orderItems if ItemDAO.get({"item_id": oi.item_id})]
-    #             discounts = [DiscountDAO.get({"discount_id": discount_id}) for discount_id in order.discount_ids if DiscountDAO.get({"discount_id": discount_id})]
-    #             for item in items:
-    #                 invoice_item = InvoiceItem(item, discounts)
-    #                 self.invoiceLineItems.append(invoice_item.to_dict())
-    #     else:
-    #         raise ValueError("Order ID is required to add invoice items.")
-    
-    # def refund(self, payment):
-    #     """
-    #     Process a refund for the invoice.
-    #     """
-    #     if payment.status != PaymentStatus.REFUNDED:
-    #         raise ValueError("Payment must be in REFUNDED status to process a refund.")
-    #     self.status = InvoiceStatus.REFUNDED
-    #     self.refund_date = datetime.now()
-    #     self.refund_amount = payment.amount
-    #     self.refund_payment_id = payment.payment_id  # Store the original payment ID for reference    
-        
     def to_dict(self):
         from src.dao.payment_dao import PaymentDAO
         from src.models.constants import PaymentStatus, PaymentStage
-
-        def _str(v):
-            return str(v) if v is not None else None
 
         # Compute balance_due and charge_amount from linked payments.
         # charge_amount intentionally counts payments even after they move to
@@ -305,18 +282,18 @@ class Invoice(BaseModel):
                 p.to_dict() if hasattr(p, "to_dict") else p
                 for p in payment_list
             ],
-            "discounts": self.discounts,
-            "pre_discount_total": _str(self.pre_discount_total),
-            "discounted_subtotal": _str(self.discounted_subtotal),
-            "discount_total": _str(self.discount_total),
-            "taxable_subtotal": _str(self.taxable_subtotal),
-            "non_taxable_subtotal": _str(self.non_taxable_subtotal),
-            "tax": _str(self.tax),
-            "total_before_charge": _str(self.total_before_charge),
+            "discounts": [d.to_dict() for d in self.discounts],
+            "pre_discount_total": to_str(self.pre_discount_total),
+            "discounted_subtotal": to_str(self.discounted_subtotal),
+            "discount_total": to_str(self.discount_total),
+            "taxable_subtotal": to_str(self.taxable_subtotal),
+            "non_taxable_subtotal": to_str(self.non_taxable_subtotal),
+            "tax": to_str(self.tax),
+            "total_before_charge": to_str(self.total_before_charge),
             "charge_type": self.charge_type,
-            "charge_amount": _str(charge_amount),
-            "total": _str(self.total),
-            "balance_due": _str(balance_due),
+            "charge_amount": to_str(charge_amount),
+            "total": to_str(self.total),
+            "balance_due": to_str(balance_due),
             "credit_entry_id": self.credit_entry_id,
             "active_pay_link_exp": self.active_pay_link_exp,
             "created_at": utils.dt_to_iso(self.created_at) if self.created_at else None,
@@ -327,7 +304,7 @@ class Invoice(BaseModel):
     def from_dict(cls, data):
         created_at = datetime.fromisoformat(data["created_at"]) if data.get("created_at") else datetime.now()
         updated_at = datetime.fromisoformat(data["updated_at"]) if data.get("updated_at") else datetime.now()
-        items = [InvoiceItem(item) for item in data.get("items", [])]
+        items = [InvoiceItem.from_dict(item) for item in data.get("items", [])]
         return cls(
             invoice_id=data.get("invoice_id"),
             invoice_number=data.get("invoice_number"),
@@ -352,35 +329,3 @@ class Invoice(BaseModel):
             created_at=created_at,
             updated_at=updated_at,
         )
-        # if data.get("created_at"):
-        #     created_at = datetime.fromisoformat(data["created_at"])
-        # else:
-        #     created_at = None
-        # if data.get("updated_at"):
-        #     updated_at = datetime.fromisoformat(data["updated_at"])
-        # else:  
-        #     updated_at = None
-        # invoiceLineItems = []
-        # if data.get("invoiceLineItems"):
-        #     invoiceLineItems = [InvoiceItem.from_dict(item) for item in data["invoiceLineItems"]]
-        # elif data.get("items"):
-        #     for item in data.get("items"):
-        #         # Ensure item is a dict and pass discounts as a list
-        #         invoice_item = InvoiceItem(item, data.get('discounts', []))
-        #         invoice_item.
-        #         invoiceLineItems.append(invoice_item.to_dict())
-        # return cls(
-        #     order_id=data.get("order_id"),
-        #     discounts=data.get("discounts", []),
-        #     pre_discount_total=data.get("pre_discount_total"),
-        #     discount_total=data.get("discount_total"),
-        #     tax=data.get("tax"),
-        #     total=data.get("total"),
-        #     status=data.get("status", InvoiceStatus.DRAFT),
-        #     invoiceLineItems=invoiceLineItems,
-        #     invoice_number=data.get("invoice_number"),
-        #     invoice_id=data.get("invoice_id", cls.generate_object_id()),
-        #     created_at=created_at,
-        #     updated_at=updated_at
-        # )
-        

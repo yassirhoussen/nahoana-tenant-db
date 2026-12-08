@@ -330,7 +330,7 @@ async def resync_invoice(invoice_id):
         resynced_fields = await InvoiceLogic.resync_invoice_fields(invoice.order_id)
         for key, value in resynced_fields.items():
             if key == "items":
-                invoice.items = [InvoiceItem(item) for item in value]
+                invoice.items = [InvoiceItem.from_dict(item) for item in value]
             else:
                 setattr(invoice, key, value)
         invoice.updated_at = datetime.now()

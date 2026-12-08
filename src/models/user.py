@@ -130,7 +130,6 @@ class User(BaseModel):
             "mfa": self.mfa,
             "otp_secret": self.otp_secret,
             "otp": self.otp,
-            "status": self.status,
             "otp_expiry": self.otp_expiry.isoformat() if self.otp_expiry else None,
             "reset_code": self.reset_code,
             "reset_code_expiry": (

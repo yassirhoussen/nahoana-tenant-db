@@ -25,3 +25,12 @@ seeded tests.
 | sw-db-lambda commit | Date | Summary | Decision | Ported in |
 |---|---|---|---|---|
 | _(none yet; seeded at `e180593`)_ | | | | |
+
+## Fixes made here first (candidates to offer back to sw-db-lambda)
+
+Not applied to `sw-db-lambda` from this repo; listed so its owner can port them.
+
+| Date | Fix | Where here |
+|---|---|---|
+| 2026-12-07 | Email HTML escaping: customer text (names, inquiry message, delivery note, customizations, payment notes) and links were inserted into HTML unescaped in every template. Now escaped with `escape_html`; plain text unchanged. | `src/utils/html_text.py`, `src/email_template/*`, `tests/test_email_escaping.py` (Phase 2 record 2.D20) |
+| 2026-12-07 | Staff auth emails: OTP and password-reset emails get an HTML body; OTP generated with `secrets` instead of `random`; the OTP, reset code, reset link and the verify-OTP request body are no longer written to debug logs; reset links URL-encode the email (a `+` in an address broke the link). | `src/email_template/OTP.py`, `password_reset.py`, `src/handlers/user_management.py` |

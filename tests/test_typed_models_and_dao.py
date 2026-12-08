@@ -1,0 +1,393 @@
+"""
+Typed models, the DAO tenant guard and the cache (Phase 2 record 2.D16; Phase 1 record 1.D13 / 1.D14).
+
+Runs fully offline against moto's in-process DynamoDB mock. Run directly:
+
+    python3 tests/test_typed_models_and_dao.py
+
+Checks:
+- every DAO method of a tenant table raises TenantNotSetError with no tenant;
+  the platform DAOs work without one;
+- a hard delete never removes another tenant's record;
+- nested structures load as typed classes and round-trip through to_dict(),
+  including values assigned with setattr() by the update handlers;
+- the market endpoints work on a market loaded back from DynamoDB.
+"""
+import asyncio
+import os
+import sys
+from datetime import date, timedelta
+from decimal import Decimal
+
+sys.path.insert(0, ".")
+os.environ.update(
+    ENVIRONMENT="production",
+    AWS_REGION="ca-central-1",
+    AWS_DEFAULT_REGION="ca-central-1",
+    AWS_ACCESS_KEY_ID="testing",
+    AWS_SECRET_ACCESS_KEY="testing",
+    TABLE_PREFIX="nh_test_",
+    X_API_KEY_PLATFORM="platform-test-key",
+)
+
+from moto import mock_aws  # noqa: E402
+
+mock = mock_aws()
+mock.start()
+
+from quart_app import app  # noqa: E402
+from src.dao.category_dao import CategoryDAO  # noqa: E402
+from src.dao.client_credit_dao import ClientCreditDAO  # noqa: E402
+from src.dao.client_dao import ClientDAO  # noqa: E402
+from src.dao.discount_dao import DiscountDAO  # noqa: E402
+from src.dao.inquiry_dao import InquiryDAO  # noqa: E402
+from src.dao.invoice_dao import InvoiceDAO  # noqa: E402
+from src.dao.item_dao import ItemDAO  # noqa: E402
+from src.dao.market_dao import MarketDAO  # noqa: E402
+from src.dao.order_dao import OrderDAO  # noqa: E402
+from src.dao.pay_link_consumption_dao import PayLinkConsumptionDAO  # noqa: E402
+from src.dao.payment_claim_dao import PaymentClaimDAO  # noqa: E402
+from src.dao.payment_dao import PaymentDAO  # noqa: E402
+from src.dao.tenant_api_key_dao import TenantApiKeyDAO  # noqa: E402
+from src.dao.tenant_dao import TenantDAO  # noqa: E402
+from src.dao.user_dao import UserDAO  # noqa: E402
+from src.exceptions import TenantContextError, TenantMismatchError, TenantNotSetError  # noqa: E402
+from src.handlers.market_management import generate_available_dates, get_active_market_messages  # noqa: E402
+from src.models.address import Address  # noqa: E402
+from src.models.client import Client, ClientNotes  # noqa: E402
+from src.models.invoice import InvoiceItem, InvoiceItemCustomization, InvoiceLineDiscount  # noqa: E402
+from src.models.item import Item, ItemImage, ItemOption  # noqa: E402
+from src.models.market import Market, MarketExtraDate, MarketMessage  # noqa: E402
+from src.models.order import CustomizationSelection, Order, OrderItem, OrderItemCustomization  # noqa: E402
+from src.models.tenant import Tenant  # noqa: E402
+from src.services import dynamodb_service as ds  # noqa: E402
+from src.utils.db_setup import setup_all_tables, setup_platform_tables  # noqa: E402
+from src.utils.tenant_context import tenant_scope  # noqa: E402
+
+TENANTS = {}
+KEYS = {}
+TENANT_DAOS = [
+    CategoryDAO, ClientCreditDAO, ClientDAO, DiscountDAO, InquiryDAO, InvoiceDAO, ItemDAO,
+    MarketDAO, OrderDAO, PayLinkConsumptionDAO, PaymentClaimDAO, PaymentDAO, UserDAO,
+]
+
+
+def setup():
+    assert not setup_platform_tables()["errors"]
+    for tid in ("a", "b"):
+        tenant = Tenant(tenant_id=tid, name=f"Tenant {tid.upper()}", table_prefix=f"{tid}_")
+        TenantDAO.create(tenant)
+        TENANTS[tid] = tenant
+        with tenant_scope(tenant):
+            assert not setup_all_tables()["errors"]
+        KEYS[tid], _ = TenantApiKeyDAO.issue(tid, "admin", label="test")
+
+
+async def call(method, path, key, json=None):
+    response = await app.test_client().open(path, method=method, headers={"X-API-KEY": key}, json=json)
+    return response.status_code, await response.get_json()
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+def expect(exc, fn, label):
+    try:
+        fn()
+    except exc:
+        return
+    except Exception as e:  # noqa: BLE001
+        raise AssertionError(f"{label}: expected {exc.__name__}, got {type(e).__name__}: {e}")
+    raise AssertionError(f"{label}: expected {exc.__name__}, nothing raised")
+
+
+# ── DAO tenant guard ─────────────────────────────────────────────────────────
+def check_dao_requires_tenant():
+    obj = object()  # never reached: the guard runs before the argument is used
+    base_calls = {
+        "get": lambda d: d.get("x"),
+        "batch_get": lambda d: d.batch_get(["x"]),
+        "get_by_ids": lambda d: d.get_by_ids(["x"]),
+        "scan": lambda d: d.scan(),
+        "get_all": lambda d: d.get_all(),
+        "list_page": lambda d: d.list_page(),
+        "list_page_by_gsi": lambda d: d.list_page_by_gsi("Index", "k", "v"),
+        "get_by_secondary_key": lambda d: d.get_by_secondary_key("Index", "k", "v"),
+        "get_by_secondary_key_2": lambda d: d.get_by_secondary_key_2("Index", k="v"),
+        "find_by_attribute": lambda d: d.find_by_attribute("a", "v"),
+        "create": lambda d: d.create(obj),
+        "create_if_absent": lambda d: d.create_if_absent(obj, "attribute_not_exists(x)"),
+        "save": lambda d: d.save(obj),
+        "delete": lambda d: d.delete("x"),
+        "hard_delete": lambda d: d.hard_delete({"x": "y"}),
+    }
+    for dao in TENANT_DAOS:
+        for name, fn in base_calls.items():
+            expect(TenantNotSetError, lambda: fn(dao), f"{dao.__name__}.{name}")
+    extra = {
+        "PaymentClaimDAO.get_for_transaction": lambda: PaymentClaimDAO.get_for_transaction("t"),
+        "PayLinkConsumptionDAO.get_by_composite_key": lambda: PayLinkConsumptionDAO.get_by_composite_key("i", 1),
+        "PaymentDAO.save_with_claim": lambda: PaymentDAO.save_with_claim(obj),
+        "ClientCreditDAO.get_by_client_id": lambda: ClientCreditDAO.get_by_client_id("c"),
+        "ClientCreditDAO.get_credit_balance": lambda: ClientCreditDAO.get_credit_balance("c"),
+    }
+    for label, fn in extra.items():
+        expect(TenantNotSetError, fn, label)
+    # TenantNotSetError is a TenantContextError: existing handlers of that still catch it.
+    assert issubclass(TenantNotSetError, TenantContextError)
+    # Platform DAOs need no tenant.
+    assert TenantDAO.get("a").tenant_id == "a"
+    assert TenantApiKeyDAO.find_active(KEYS["a"]).tenant_id == "a"
+    print("PASS check_dao_requires_tenant")
+
+
+def check_every_dao_method_guards_explicitly():
+    """Each public method a tenant DAO defines itself (BaseDAO's and subclasses')
+    must call require_tenant_id() in its own body, not rely on a method it calls."""
+    import inspect
+    from src.dao.base_dao import BaseDAO
+    missing = []
+    for dao in [BaseDAO] + TENANT_DAOS:
+        for name, attr in vars(dao).items():
+            fn = getattr(attr, "__func__", None)
+            if name.startswith("_") or fn is None or name == "require_tenant_id":
+                continue
+            if "require_tenant_id()" not in inspect.getsource(fn):
+                missing.append(f"{dao.__name__}.{name}")
+    assert not missing, f"DAO methods without an explicit require_tenant_id(): {missing}"
+    print("PASS check_every_dao_method_guards_explicitly")
+
+
+def check_requires_tenant_declared():
+    """Every DAO states requires_tenant; a missing or wrong declaration fails at class definition."""
+    from src.dao.base_dao import BaseDAO
+    from src.models.category import Category
+    for dao in TENANT_DAOS:
+        assert vars(dao).get("requires_tenant") is True, dao.__name__
+    for dao in (TenantDAO, TenantApiKeyDAO):
+        assert vars(dao).get("requires_tenant") is False, dao.__name__
+    expect(TypeError, lambda: type("NoDeclDAO", (BaseDAO,), {"model_cls": Category}), "missing declaration")
+    expect(TypeError, lambda: type("WrongDAO", (BaseDAO,), {"model_cls": Category, "requires_tenant": False}),
+           "tenant table declared as platform")
+    expect(TypeError, lambda: type("WrongDAO2", (BaseDAO,), {"model_cls": Tenant, "requires_tenant": True}),
+           "platform table declared as tenant")
+    print("PASS check_requires_tenant_declared")
+
+
+def check_write_of_foreign_model_refused():
+    with tenant_scope(TENANTS["a"]):
+        category = Category_new("Owned by A")
+    with tenant_scope(TENANTS["b"]):
+        expect(TenantMismatchError, lambda: CategoryDAO.save(category), "save A's model under B")
+    print("PASS check_write_of_foreign_model_refused")
+
+
+def Category_new(name):
+    from src.models.category import Category
+    return Category(name=name)
+
+
+def check_delete_barrier():
+    planted = {"category_id": "categories_planted", "name": "A's", "status": "active", "tenant_id": "a"}
+    ds.get_dynamodb().Table("nh_test_b_Categories").put_item(Item=planted)
+    with tenant_scope(TENANTS["b"]):
+        expect(TenantMismatchError, lambda: CategoryDAO.hard_delete({"category_id": "categories_planted"}),
+               "hard delete of A's record from B")
+        assert CategoryDAO.hard_delete({"category_id": "categories_missing"}) is True, "missing key is a no-op"
+        own = Category_new("B's own")
+        CategoryDAO.create(own)
+        assert CategoryDAO.hard_delete({"category_id": own.category_id}) is True
+        assert CategoryDAO.get(own.category_id) is None, "deleted (and not served from cache)"
+    raw = ds.get_dynamodb().Table("nh_test_b_Categories").get_item(Key={"category_id": "categories_planted"})
+    assert "Item" in raw, "A's record is still there"
+    print("PASS check_delete_barrier")
+
+
+# ── cache ────────────────────────────────────────────────────────────────────
+def check_cache_behaviour():
+    from src.config.config import config
+    from src.services import cache as _cache
+    saved = dict(config["CACHE"])
+    try:
+        _cache.clear()
+        with tenant_scope(TENANTS["a"]):
+            cat = Category_new("Cached")
+            CategoryDAO.create(cat)
+            first = CategoryDAO.get(cat.category_id)            # from DynamoDB, now cached
+            first.name = "changed but never saved"
+            again = CategoryDAO.get(cat.category_id)             # cache hit
+            assert again.name == "Cached", "a hit returns a copy: unsaved changes don't leak"
+            assert again is not CategoryDAO.get(cat.category_id)
+            assert _cache.size("a") == 1
+
+        # A tenant-A model sitting under tenant B's key (as if the key barrier
+        # failed) is refused on the hit and dropped.
+        ns_b = "nh_test_b_Categories"
+        _cache.set(ns_b, cat.category_id, first, owner="b")
+        with tenant_scope(TENANTS["b"]):
+            expect(TenantMismatchError, lambda: CategoryDAO.get(cat.category_id), "foreign cached model")
+        assert _cache.get(ns_b, cat.category_id) is None, "entry dropped"
+
+        # Per-tenant cap: A filling the cache evicts only A's oldest entries.
+        _cache.clear()
+        config["CACHE"].update(MAX_ENTRIES=100, MAX_ENTRIES_PER_OWNER=3)
+        _cache.set("nh_test_b_Items", "b1", "B", owner="b")
+        for i in range(10):
+            _cache.set("nh_test_a_Items", f"a{i}", i, owner="a")
+        assert _cache.size("a") == 3 and _cache.get("nh_test_a_Items", "a9") == 9
+        assert _cache.get("nh_test_a_Items", "a0") is None, "A's oldest evicted"
+        assert _cache.get("nh_test_b_Items", "b1") == "B", "B untouched by A"
+
+        # Global cap: least recently used goes first.
+        _cache.clear()
+        config["CACHE"].update(MAX_ENTRIES=4, MAX_ENTRIES_PER_OWNER=100)
+        for i in range(4):
+            _cache.set("ns", f"k{i}", i, owner="a" if i % 2 else "b")
+        _cache.get("ns", "k0")                                  # k0 now most recent
+        _cache.set("ns", "k4", 4, owner="a")
+        assert _cache.size() == 4 and _cache.get("ns", "k1") is None and _cache.get("ns", "k0") == 0
+
+        # Expired entries are removed when read.
+        _cache.clear()
+        config["CACHE"].update(TTL_SECONDS=0)
+        _cache.set("ns", "old", 1, owner="a")
+        assert _cache.get("ns", "old") is None and _cache.size() == 0
+    finally:
+        config["CACHE"].clear()
+        config["CACHE"].update(saved)
+        _cache.clear()
+    print("PASS check_cache_behaviour")
+
+
+# ── typed models ─────────────────────────────────────────────────────────────
+def check_order_item_customizations():
+    stored = {
+        "item_id": "items_box", "quantity": 1, "option_id": "opt6", "price": "18.00", "is_taxable": True,
+        "customizations": [{
+            "customization_group_id": "custgroups_1", "group_name": "Flavor Selection",
+            "selections": [
+                {"choice_id": "c1", "choice_name": "Vanilla", "quantity": 2},
+                {"choice_id": "c2", "choice_name": "Pistachio", "quantity": "4"},
+            ],
+        }],
+    }
+    oi = OrderItem.from_dict(stored)
+    group = oi.customizations[0]
+    assert isinstance(group, OrderItemCustomization) and isinstance(group.selections[0], CustomizationSelection)
+    assert group.selections[1].quantity == 4
+    assert group.summary() == "Vanilla ×2, Pistachio ×4"
+    assert oi.to_dict()["customizations"][0]["selections"][1] == {"choice_id": "c2", "choice_name": "Pistachio", "quantity": 4}
+    assert OrderItem.from_dict({"item_id": "x", "quantity": 1}).customizations is None
+    with tenant_scope(TENANTS["a"]):
+        order = Order.from_dict({"order_id": "orders_t", "order_number": "NH-1", "client_id": "c", "status": "Draft",
+                                 "delivery_address": None, "orderItems": [stored]})
+        assert order.delivery_address is None
+        assert isinstance(order.orderItems[0], OrderItem)
+        assert order.to_dict()["orderItems"][0]["customizations"] == oi.to_dict()["customizations"]
+    print("PASS check_order_item_customizations")
+
+
+def check_invoice_item():
+    summary_line = {  # as produced by OrderLogic.itemized_lines (extra keys ignored)
+        "item_id": "items_box", "category_id": "cat", "name": "Box", "quantity": 1, "option_id": "opt6",
+        "option_name": "Box of 6", "unit_price": Decimal("18.00"), "subtotal": Decimal("18.00"),
+        "discounts": [{"discount_id": "d1", "name": "10%", "scope": "order", "type": "percent", "amount": Decimal("1.80")}],
+        "discounted_subtotal": Decimal("16.20"), "is_taxable": True, "tax": Decimal("2.43"),
+        "customizations": [{"group_name": "Flavor Selection", "summary": "Vanilla ×6"}],
+    }
+    line = InvoiceItem.from_dict(summary_line)
+    assert isinstance(line.discounts[0], InvoiceLineDiscount)
+    assert isinstance(line.customizations[0], InvoiceItemCustomization)
+    d = line.to_dict()
+    assert d["total"] == "18.63" and d["discounts"][0]["amount"] == "1.80"
+    assert d["customizations"] == [{"group_name": "Flavor Selection", "summary": "Vanilla ×6"}]
+    assert InvoiceItem.from_dict(d).to_dict() == d, "round trip"
+    print("PASS check_invoice_item")
+
+
+def check_item_embedded_lists():
+    with tenant_scope(TENANTS["a"]):
+        item = Item.from_dict({
+            "item_id": "items_t", "name": "Box", "sku": "BOX-T",
+            "options": [{"option_id": "o1", "name": "Box of 6", "price": "18", "capacity": 6, "unexpected": "ignored"}],
+            "images": [{"image_id": "i1", "url": "https://x/1.png"}],
+            "customization_groups": [{"customization_group_id": "g1", "name": "Flavor",
+                                      "choices": [{"choice_id": "c1", "name": "Vanilla"}]}],
+        })
+        assert isinstance(item.options[0], ItemOption) and item.options[0].capacity == 6
+        assert isinstance(item.images[0], ItemImage)
+        assert item.customization_groups[0].choices[0].name == "Vanilla"
+        # PUT /items/update/<id> assigns request values with setattr().
+        setattr(item, "options", [{"option_id": "o2", "name": "Box of 12", "price": "30", "sort_order": 1}])
+        assert isinstance(item.options[0], ItemOption) and item.options[0].name == "Box of 12"
+        ItemDAO.create(item)
+        loaded = ItemDAO.get("items_t")
+        assert isinstance(loaded.options[0], ItemOption) and loaded.to_dict()["options"][0]["name"] == "Box of 12"
+    print("PASS check_item_embedded_lists")
+
+
+def check_client_from_dict():
+    with tenant_scope(TENANTS["a"]):
+        c = Client.from_dict({"first_name": "A", "last_name": "B", "email": "a@b.ca",
+                              "phone_number": "5065550100", "notes": "Prefers pickup"})
+        assert c.billing_address is None
+        assert isinstance(c.notes[0], ClientNotes) and c.notes[0].note == "Prefers pickup"
+    print("PASS check_client_from_dict")
+
+
+def check_market_typed_and_endpoints():
+    today = date.today()
+    payload = {
+        "name": "Saturday Market", "start_date": today.isoformat(),
+        "end_date": (today + timedelta(days=14)).isoformat(), "operation_days": [today.weekday()],
+        "hours": "8am – 1pm",
+        "location": {"civic_number": "1", "street_name": "Main St", "town": "Fredericton", "province": "NB",
+                     "postal_code": "E3B 1A1", "country": "Canada", "latitude": "45.96", "longitude": "-66.64"},
+        "extra_dates": [{"date": (today + timedelta(days=3)).isoformat(), "label": "Holiday market"}],
+        "messages": [{"title": "Welcome", "body": "Open", "start_date": today.isoformat()}],
+    }
+    status, body = run(call("POST", "/api/markets/create", KEYS["a"], payload))
+    assert status == 201, body
+    market_id = body["data"]["market_id"]
+
+    with tenant_scope(TENANTS["a"]):
+        market = MarketDAO.get(market_id)  # loaded back from DynamoDB (dates are strings there)
+        assert isinstance(market.location, Address) and market.location.town == "Fredericton"
+        assert isinstance(market.extra_dates[0], MarketExtraDate)
+        assert isinstance(market.messages[0], MarketMessage)
+        market.to_dict()  # used to fail: a stored message's created_at is a string
+        assert [m["title"] for m in get_active_market_messages(market)] == ["Welcome"]
+        dates = generate_available_dates(market)
+        assert any(d["type"] == "extra" and d["label"] == "Holiday market" and d["hours"] == "8am – 1pm" for d in dates)
+        setattr(market, "extra_dates", [{"date": today.isoformat(), "hours": "9-12"}])
+        assert isinstance(market.extra_dates[0], MarketExtraDate)
+
+    status, body = run(call("PUT", f"/api/markets/update/{market_id}", KEYS["a"],
+                            {"location": dict(payload["location"], civic_number="1"), "extra_dates": []}))
+    assert status == 200, body
+    assert body["data"]["location"]["latitude"] == "45.96", "coords kept when the address didn't change"
+    status, body = run(call("GET", f"/api/markets/available-dates/{market_id}", KEYS["a"]))
+    assert status == 200 and body["data"]["location"]["town"] == "Fredericton", body
+    status, body = run(call("GET", "/api/markets/active", KEYS["a"]))
+    assert status == 200, body
+    print("PASS check_market_typed_and_endpoints")
+
+
+if __name__ == "__main__":
+    try:
+        setup()
+        check_dao_requires_tenant()
+        check_every_dao_method_guards_explicitly()
+        check_requires_tenant_declared()
+        check_write_of_foreign_model_refused()
+        check_delete_barrier()
+        check_cache_behaviour()
+        check_order_item_customizations()
+        check_invoice_item()
+        check_item_embedded_lists()
+        check_client_from_dict()
+        check_market_typed_and_endpoints()
+        print("\nAll typed model and DAO checks passed.")
+    finally:
+        mock.stop()

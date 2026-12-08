@@ -11,6 +11,9 @@
 
 | Version | Date | Author | Summary |
 |---|---|---|---|
+| 7.4 | 2026-12-07 | Romy Lai (yha) | **Per-tenant storefront routes.** The routes the ecom (storefront) key may call can now differ per tenant: the default list plus routes the tenant has enabled, minus routes it has turned off. A call outside that set still returns `403`. Token-mint endpoints, `POST /api/setup-db`, and `/api/users/`, `/api/admin/`, `/api/platform/` routes can never be enabled for an ecom key. No request/response shape changes. |
+| 7.3 | 2026-12-07 | Romy Lai (yha) | **Typed models (no route changes).** Response shapes are normalized by the new model classes: `orderItems[].customizations[]` is always `{customization_group_id, group_name, selections: [{choice_id, choice_name, quantity}]}` (other keys dropped); invoice `items[].discounts[]` is `{discount_id, name, scope, type, amount}` and `items[].customizations[]` is `{group_name, summary}`; a market's `location` is an address object (now includes `address_id`, `{}` when unset) and `extra_dates[]` entries are `{date, label, hours}`. An address with no `province` is no longer defaulted to `NB`. |
+| 7.2 | 2026-12-07 | Romy Lai (yha) | **Multi-tenancy Phase 2: tenant settings and branding.** No route or payload shape changes. Tax rate, tip/delivery taxability, delivery pricing, the store address used for delivery distance, the order-number prefix and the order-email on/off flags are now each tenant's own settings, so the values in responses (`tax`, delivery `fee`, `order_number` prefix, …) differ per tenant. Internal notifications (payment received, inquiries) go to the tenant's `email.orders_group`, else its contact email; the order-update email's link lifetime is the tenant's `links.order_view_expiry_seconds`. All emails carry the tenant's branding and come from its own verified sender or a shared platform sender, with the tenant's contact email as Reply-To. Pay-link and order-view link tokens are signed with a per-tenant key: a token issued by one tenant is refused (`403`) by every other. |
 | 7.1 | 2026-12-07 | Romy Lai (yha) | Every record in a response (orders, clients, items, categories, discounts, payments, invoices, markets, users, inquiries, client credit entries) now includes a read-only `tenant_id`: the owning tenant, always the caller's. Additive. A `tenant_id` in a request body, on create or update, is still ignored. |
 | 7.0 | 2026-12-07 | Romy Lai (yha) | **Multi-tenancy Phase 1 (nahoana-tenant-db)** (docs/MULTI_TENANCY_ROADMAP.md). API keys are now per tenant (stored hashed; the key selects the tenant); the deployment-wide `X_API_KEY_ADMIN` / `X_API_KEY_ECOM` env keys are gone. Request and response shapes are unchanged: `tenant_id` never appears in responses (changed in 7.1) and is ignored in request bodies. `POST /api/setup-db` now requires the tenant's admin key and creates that tenant's tables. New `POST /api/platform/setup-db` (platform key only) creates the platform tables. |
 | 6.0 | 2026-11-28 | Romy Lai (yha) | **Atomic duplicate-transaction rejection** (docs/PAYMENT_INTEGRITY_BACKEND_REQUEST.md). Simultaneous `POST /api/payments/create` / `POST /api/pay-link/<invoice_id>/payments` requests carrying one `Helcim`/`Square` `transaction_number` now record exactly one payment, and that number stays unusable after a refund or cancel. The duplicate `409` gains `"code": "duplicate_transaction"` and, when the recorded payment belongs to the request's own order, `payment_id`. The pay-link endpoint returns this instead of "no outstanding balance" when the same transaction is what paid the invoice off. Additive; `message` unchanged. |
@@ -454,7 +457,7 @@ Create a standalone order for an existing client.
 **Delivery address geocoding rules (applied in order):**
 1. `latitude` + `longitude` present in payload → used as-is, `geocode_source` set to `"payload"`. No API call made.
 2. No coords in payload → address is geocoded automatically via Nominatim. `geocode_source` set to `"nominatim"`.
-3. Geocoding fails → address stored without coords, delivery charge falls back to flat `DELIVERY_DEFAULT_PRICE`. Order is not blocked.
+3. Geocoding fails → address stored without coords, delivery charge falls back to the tenant's flat `delivery.default_price` setting. Order is not blocked.
 
 **Notes:**
 - `delivery_method`: any string. Only the exact value `"Delivery"` (case-insensitive match) triggers delivery pricing. All other values (e.g. `"Pickup - Area 506 — Saint John"`) are treated as pickup.
@@ -612,7 +615,7 @@ missing/mismatched.
 2. No coords in payload + address fields changed vs stored → geocoded automatically. `geocode_source: "nominatim"`.
 3. No coords in payload + address fields unchanged → existing coords carried forward. No API call.
 4. No coords in payload + no existing coords → geocoded automatically.
-5. Geocoding fails → address stored without coords, delivery falls back to flat `DELIVERY_DEFAULT_PRICE`.
+5. Geocoding fails → address stored without coords, delivery falls back to the tenant's flat `delivery.default_price` setting.
 6. Pickup order → no geocoding regardless of payload.
 
 **Notes:**
@@ -1928,7 +1931,7 @@ The server always recomputes and overrides `payment_stage` in the request. Clien
 
 **Side effects on success:**
 - Invoice and order statuses updated as per the cascade table above.
-- Internal notification email sent to `orders@sweetvanilladelights.ca` with full order, invoice, client, and payment details. This is fire-and-forget — a delivery failure does not affect the API response.
+- Internal notification email sent to the tenant's internal orders address (`email.orders_group` setting, else `store.email`) with full order, invoice, client, and payment details. This is fire-and-forget — a delivery failure does not affect the API response.
 
 **Deposit Received blocking:**
 Orders in `"Deposit Received"` status may advance to `"In Preparation"` on any partial balance. All other statuses (e.g. `"Ready for Pick-up"`, `"Delivered"`) remain blocked until the invoice is fully paid (`balance_due = 0`). A subsequent full payment automatically advances the order to `"Payment Received"`.
@@ -3228,7 +3231,7 @@ A tip line item appears in this array when a tip sentinel was included in `order
   "tax": "0.00"
 }
 ```
-Tip lines are never discounted. `is_taxable` reflects the server-side `TIP_TAXABLE` config (default `false`). `option_id` and `option_name` both carry whatever string was stored on the `OrderItem` (e.g. `"10%"` for a percentage-based tip label). Pass `option_id` in the request to store a display label.
+Tip lines are never discounted. `is_taxable` reflects the tenant's `tax.tip_taxable` setting (default `false`). `option_id` and `option_name` both carry whatever string was stored on the `OrderItem` (e.g. `"10%"` for a percentage-based tip label). Pass `option_id` in the request to store a display label.
 
 ---
 
@@ -3462,7 +3465,7 @@ Submit a custom order inquiry. Saves the record first; emails are fire-and-forge
 | `last_name` | string | yes | max 100 chars | Customer last name |
 | `email` | string | yes | valid email, max 254 chars | Customer email — confirmation sent here |
 | `message` | string | yes | max 1000 chars | Custom order request |
-| `subject` | string | no | max 200 chars | Subject line. Default: `CUSTOM_PRODUCT_SUBJECT` env var (`"Custom Order Inquiry"`) |
+| `subject` | string | no | max 200 chars | Subject line. Default: the tenant's `email.custom_product_subject` setting (`"Custom Order Inquiry"`) |
 | `phone` | string | no | max 30 chars | Customer phone (E.164 or local) |
 | `expected_date` | string | no | max 100 chars | Desired event/pickup date (free text) |
 | `expected_location` | string | no | max 200 chars | Desired pickup market or event location |
@@ -3654,22 +3657,18 @@ This is an **order-scoped endpoint** — reachable by both API keys, but the eco
 Two transactional emails are sent on every successful `POST /inquiry`. Both are **fire-and-forget** — failures are logged and reflected in `internal_email_status` / `customer_email_status` on the record, but never surface to the caller.
 
 **Internal boutique notification**
-- **To:** `STORE_EMAIL` env var (default `orders@sweetvanilladelights.ca`)
+- **To:** the tenant's internal orders address (`email.orders_group` setting, else `store.email`)
 - **Subject:** `[Custom Inquiry] {subject} — {first_name} {last_name}`
 - **Template:** `src/email_template/inquiry_internal.py`
 
 **Customer confirmation**
 - **To:** `{email}` (from payload)
-- **Subject:** `We received your inquiry — {STORE_NAME}`
+- **Subject:** `We received your inquiry — {store name}`
 - **Template:** `src/email_template/inquiry_confirmation.py`
 
-### Config keys
+### Settings
 
-| Env var | Default | Purpose |
-|---|---|---|
-| `STORE_EMAIL` | `orders@sweetvanilladelights.ca` | Recipient for internal inquiry notifications |
-| `STORE_NAME` | `Sweet Vanilla` | Store display name in customer emails |
-| `CUSTOM_PRODUCT_SUBJECT` | `Custom Order Inquiry` | Default subject when not passed by caller |
+Per-tenant settings (not env vars): `store.email` (internal recipient and Reply-To), `store.name` (subject and display name), `email.custom_product_subject` (default subject, `Custom Order Inquiry`). Both emails are sent from the tenant's own verified sender, or the shared platform sender. A tenant with no usable sender gets `"failed"` statuses; the request still returns `201`.
 
 ---
 

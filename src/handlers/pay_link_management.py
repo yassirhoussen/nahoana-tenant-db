@@ -4,7 +4,8 @@ from decimal import Decimal, InvalidOperation
 
 from quart import Blueprint, g, request
 
-from src.business_logic.payment_logic import PaymentLogic, PaymentRejectedError
+from src.business_logic.payment_logic import PaymentLogic
+from src.exceptions import PaymentRejectedError
 from src.config.config import config
 from src.dao.client_dao import ClientDAO
 from src.dao.invoice_dao import InvoiceDAO

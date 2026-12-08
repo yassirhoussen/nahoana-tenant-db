@@ -8,7 +8,12 @@ from src.models.constants import (
     DiscountStatus,
     DiscountApplyType,
 )
-from src.config.config import config
+from src.config.tenant_settings import (
+    TenantSettingsError,
+    delivery_pricing,
+    current_settings,
+    store_coordinates,
+)
 from src.models.constants import OrderStatus, DeliveryMethod
 from src.dao.discount_dao import DiscountDAO
 from src.dao.item_dao import ItemDAO
@@ -22,10 +27,13 @@ logger = logging.getLogger(__name__)
 
 class TaxRate:
     """
-    Represents a tax rate applicable to invoices.
+    The current tenant's tax rate (tenant setting `tax.rate`). Read per call:
+    it differs between tenants, so it can't be a class constant.
     """
 
-    NB_RATE = Decimal(config["NB_TAX_RATE"])  # Example: 15% tax rate
+    @staticmethod
+    def current():
+        return current_settings().tax.rate
 
 
 class OrderLogic:
@@ -34,7 +42,7 @@ class OrderLogic:
         """
         Calculate tax based on the total amount.
         """
-        tax = Decimal(total) * TaxRate.NB_RATE
+        tax = Decimal(total) * TaxRate.current()
         return decimal_2_places(tax)
 
     @staticmethod
@@ -426,7 +434,7 @@ class OrderLogic:
 
         order.orderItems = [oi for oi in order.orderItems if oi.item_id != cls.TIP_SENTINEL]
         if tip_amount and tip_amount > 0:
-            tip_taxable = normalize_bool(config["TIP_TAXABLE"], default=False)
+            tip_taxable = current_settings().tax.tip_taxable
             order.orderItems.append(
                 OrderItem(
                     item_id=cls.TIP_SENTINEL,
@@ -503,8 +511,7 @@ class OrderLogic:
                 customization_summary = []
                 if oi_customizations:
                     for cg in oi_customizations:
-                        sel_parts = [f"{s['choice_name']} ×{s['quantity']}" for s in cg.get("selections", [])]
-                        customization_summary.append({"group_name": cg.get("group_name", ""), "summary": ", ".join(sel_parts)})
+                        customization_summary.append({"group_name": cg.group_name, "summary": cg.summary()})
 
                 line = {
                     "item_id": item.item_id,
@@ -538,7 +545,7 @@ class OrderLogic:
                 lines.append(delivery_line)
 
             # Tip lines — no catalogue lookup, no discount logic
-            tip_is_taxable = normalize_bool(config["TIP_TAXABLE"], default=False)
+            tip_is_taxable = current_settings().tax.tip_taxable
             for oi in tip_ois:
                 tip_price = decimal_2_places(Decimal(str(oi.price or "0.00")))
                 tip_tax = (
@@ -608,10 +615,8 @@ class OrderLogic:
             if not delivery_address:
                 return None
 
-            free_threshold = Decimal(
-                str(config["DELIVERY_PRICING"]["free_delivery_threshold"])
-            )
-            is_taxable = normalize_bool(config["DELIVERY_TAXABLE"], default=False)
+            free_threshold = current_settings().delivery.free_delivery_threshold
+            is_taxable = current_settings().tax.delivery_taxable
 
             # Free delivery when item subtotal meets threshold
             if order_subtotal >= free_threshold:
@@ -645,6 +650,10 @@ class OrderLogic:
 
             return delivery_line
 
+        except TenantSettingsError:
+            # A misconfigured tenant must fail the request, not silently drop
+            # the delivery charge.
+            raise
         except Exception as e:
             logger.error("Error building delivery line:", str(e))
             return None
@@ -654,9 +663,7 @@ class OrderLogic:
         """
         Returns True if the delivery address is within the serviceable area, False otherwise.
         """
-        source = config["STORE_ADDRESS"]
-        src_lat = source["latitude"]
-        src_lon = source["longitude"]
+        src_lat, src_lon = store_coordinates()
         dest_lat = delivery_address.get("latitude")
         dest_lon = delivery_address.get("longitude")
         # Treat empty strings as missing
@@ -669,7 +676,7 @@ class OrderLogic:
                 )
                 return False
         distance_km = haversine_distance(src_lat, src_lon, dest_lat, dest_lon)
-        max_distance_km = config["DELIVERY_PRICING"]["max_distance_km"]
+        max_distance_km = delivery_pricing()["max_distance_km"]
         return distance_km <= max_distance_km
 
     # handing delivery line items
@@ -723,13 +730,9 @@ class OrderLogic:
         delivery_address: dict with at least 'latitude' and 'longitude' (or enough info to geocode).
         Returns the delivery price as a float.
         """
-        # Get source/store coordinates from config
-        source = config["STORE_ADDRESS"]
-        src_lat = source["latitude"]
-        src_lon = source["longitude"]
-
-        # Get pricing config
-        pricing = config["DELIVERY_PRICING"]
+        # Store coordinates and pricing: the current tenant's settings
+        src_lat, src_lon = store_coordinates()
+        pricing = delivery_pricing()
         base_price = pricing["base_price"]
         per_km_price = pricing["per_km_price"]
         max_distance_km = pricing["max_distance_km"]

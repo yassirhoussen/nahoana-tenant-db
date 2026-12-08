@@ -1,6 +1,6 @@
 from datetime import datetime
 from src.models.base_model import BaseModel
-from src.models.constants import PaymentStatus, PaymentMethod, PaymentStage, PaymentSource
+from src.models.constants import PaymentStatus, PaymentMethod, PaymentStage
 from src.utils.utils import safe_decimal
 
 

@@ -1,4 +1,3 @@
-import base64
 from datetime import datetime
 from decimal import Decimal
 from src.utils import utils

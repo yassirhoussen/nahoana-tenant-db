@@ -8,12 +8,14 @@ class ClientCreditDAO(BaseDAO):
     Data access object for ClientCreditEntry (store credit ledger).
     """
     model_cls = ClientCreditEntry
+    requires_tenant = True  # tenant table: every method raises TenantNotSetError without a tenant
 
     @classmethod
     def get_by_client_id(cls, client_id):
         """
         Get all credit entries for a client, ordered by creation date (oldest first).
         """
+        cls.require_tenant_id()
         return cls.get_by_secondary_key("ClientIdIndex", "client_id", client_id) or []
 
     @classmethod
@@ -22,6 +24,7 @@ class ClientCreditDAO(BaseDAO):
         Compute total credit balance for a client (sum of all amounts).
         Returns Decimal, never negative.
         """
+        cls.require_tenant_id()
         entries = cls.get_by_client_id(client_id)
         total = Decimal(0)
         for entry in entries:

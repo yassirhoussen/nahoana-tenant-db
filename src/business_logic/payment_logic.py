@@ -4,12 +4,13 @@ from datetime import datetime
 from decimal import Decimal
 
 from src.business_logic.order_logic import OrderLogic
-from src.config.config import config
+from src.config.tenant_settings import current_settings
 from src.dao.client_dao import ClientDAO
 from src.dao.invoice_dao import InvoiceDAO
 from src.dao.order_dao import OrderDAO
 from src.dao.payment_claim_dao import PaymentClaimDAO
 from src.dao.payment_dao import PaymentDAO
+from src.exceptions import PaymentRejectedError
 from src.models.constants import InvoiceStatus, OrderStatus, PaymentSource, PaymentStage, PaymentStatus
 from src.models.payment import Payment
 from src.services.email_service import EmailService
@@ -33,16 +34,6 @@ _CLAIMED_SOURCES = (PaymentSource.HELCIM, PaymentSource.SQUARE)
 _DUPLICATE_CODE = "duplicate_transaction"
 _FOLLOW_UP_ATTEMPTS = 3
 
-
-class PaymentRejectedError(Exception):
-    """Raised for business-rule payment rejections. Callers map status_code
-    to the HTTP response (400 for input/outcome errors, 409 for conflicts)
-    and add `.extra` (machine-readable fields) to the response body."""
-
-    def __init__(self, message, status_code=400, **extra):
-        super().__init__(message)
-        self.status_code = status_code
-        self.extra = extra
 
 
 class PaymentLogic:
@@ -208,28 +199,23 @@ class PaymentLogic:
             order_number = order.order_number if order else payment.order_id
             email_svc = EmailService()
 
-            store_name = config.get("STORE_NAME") or ""
-            store_email = config.get("STORE_EMAIL") or ""
+            store_name = current_settings().store.name
+            store_email = current_settings().internal_orders_email()
 
             plain_body, html_body = generate_order_payment_received_email(email_data)
-            if store_email:
-                email_svc.send_email(
-                    to_address=store_email,
-                    subject=f"[{store_name}] Payment Received — Order {order_number}" if store_name
-                    else f"Payment Received — Order {order_number}",
-                    body_text=plain_body,
-                    body_html=html_body,
-                )
-            else:
-                logger.warning("[payment_received_email] STORE_EMAIL not configured — internal notification skipped")
+            email_svc.send_email(
+                to_address=store_email,
+                subject=f"[{store_name}] Payment Received — Order {order_number}",
+                body_text=plain_body,
+                body_html=html_body,
+            )
 
             client_email = client.email if client and getattr(client, "email", None) else None
             if client_email:
                 cust_plain, cust_html = generate_customer_payment_receipt_email(email_data)
                 email_svc.send_email(
                     to_address=client_email,
-                    subject=f"Your {store_name} receipt — Order #{order_number}" if store_name
-                    else f"Your receipt — Order #{order_number}",
+                    subject=f"Your {store_name} receipt — Order #{order_number}",
                     body_text=cust_plain,
                     body_html=cust_html,
                 )

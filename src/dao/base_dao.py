@@ -14,7 +14,8 @@ from src.services.dynamodb_service import (
     check_tenant_items,
 )
 import src.services.cache as _cache
-from src.utils.tenant_context import TenantContextError, TenantMismatchError
+from src.exceptions import TenantContextError, TenantMismatchError, TenantNotSetError
+from src.utils.tenant_context import get_current_tenant_or_none
 import logging
 logger = logging.getLogger(__name__)
 
@@ -25,10 +26,70 @@ class BaseDAO:
     Set `cacheable = True` on a subclass to enable in-memory TTL caching for
     get() and batch_get(). Writes (create, save) automatically invalidate the
     cache entry so stale data is never served.
+
+    Tenancy (docs/MULTI_TENANCY_ROADMAP.md, Phase 1): every public method of a
+    DAO whose model is a tenant table starts with require_tenant_id(), which
+    raises TenantNotSetError when no tenant is resolved for the request. The
+    tenant is never a method argument: it comes from the authenticated
+    request (check_api_key) or tenant_scope() in scripts and tests, so a
+    caller can't pass one taken from a payload. Below the DAO, the storage
+    layer (src/services/dynamodb_service.py) resolves the tenant's own table,
+    stamps tenant_id on writes, refuses another tenant's record on reads,
+    and makes deletes conditional on ownership. Subclass methods that reach
+    DynamoDB directly must call require_tenant_id() first, too.
+
+    Platform DAOs (model.tenant_scoped = False: TenantDAO, TenantApiKeyDAO)
+    need no tenant.
     """
 
     model_cls = None  # Should be set in subclass
     cacheable = False  # Opt-in per subclass
+    # Every DAO declares this itself, so each DAO file shows whether it needs a
+    # tenant: True for tenant tables (every method raises TenantNotSetError
+    # without one), False for platform tables. Checked against
+    # model_cls.tenant_scoped when the subclass is defined.
+    requires_tenant = None
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        if "requires_tenant" not in vars(cls) or cls.requires_tenant not in (True, False):
+            raise TypeError(f"{cls.__name__} must declare requires_tenant = True or False")
+        model_scoped = getattr(cls.model_cls, "tenant_scoped", True)
+        if cls.requires_tenant != model_scoped:
+            raise TypeError(
+                f"{cls.__name__}.requires_tenant = {cls.requires_tenant}, but "
+                f"{cls.model_cls.__name__}.tenant_scoped = {model_scoped}"
+            )
+
+    # ------ tenant ------
+
+    @classmethod
+    def require_tenant_id(cls):
+        """
+        The current tenant's id for a tenant-table DAO; None for a platform DAO.
+        Raises TenantNotSetError when the DAO needs a tenant and none is set.
+        """
+        if not cls.requires_tenant:
+            return None
+        tenant = get_current_tenant_or_none()
+        if tenant is None or not getattr(tenant, "tenant_id", None):
+            raise TenantNotSetError(
+                f"{cls.__name__} reads and writes tenant data ({cls.model_cls.__name__}), "
+                "but no tenant is set for this request. Call it from an authenticated "
+                "request or inside tenant_scope()."
+            )
+        return tenant.tenant_id
+
+    @classmethod
+    def _check_owner(cls, obj, tenant_id):
+        """Refuse to write a model instance built for another tenant."""
+        owner = getattr(obj, "tenant_id", None)
+        if tenant_id is not None and owner is not None and owner != tenant_id:
+            logger.critical(
+                "[tenant_mismatch_write] dao=%s request_tenant=%s object_tenant=%s",
+                cls.__name__, tenant_id, owner,
+            )
+            raise TenantMismatchError("Refusing to write another tenant's record")
 
     # ------ cache helpers ------
 
@@ -37,6 +98,40 @@ class BaseDAO:
         # The physical table name, resolved per request, so each tenant has
         # its own cache namespace.
         return cls.model_cls.get_table_name()
+
+    @classmethod
+    def _cache_owner(cls, tenant_id) -> str:
+        return tenant_id if tenant_id is not None else _cache.PLATFORM_OWNER
+
+    @classmethod
+    def _cache_ttl(cls):
+        """The current tenant's TTL for this table (settings.cache), or None
+        for the platform default. Platform tables always use the platform TTL,
+        so a tenant can't delay its own suspension or key revocation."""
+        if not cls.requires_tenant:
+            return None
+        from src.config.tenant_settings import current_settings
+        return current_settings().cache.ttl_for(cls.model_cls.base_table_name)
+
+    @classmethod
+    def _cache_get(cls, ns, pk_val, tenant_id):
+        """
+        A cached model, checked again against the current tenant (barrier 2
+        on a cache hit, on top of the tenant-specific key). A mismatch drops
+        the entry and raises TenantMismatchError.
+        """
+        cached = _cache.get(ns, pk_val)
+        if cached is None or tenant_id is None:
+            return cached
+        owner = getattr(cached, "tenant_id", None)
+        if owner != tenant_id:
+            _cache.invalidate(ns, pk_val)
+            logger.critical(
+                "[tenant_mismatch_cache] dao=%s namespace=%s request_tenant=%s cached_tenant=%s",
+                cls.__name__, ns, tenant_id, owner,
+            )
+            raise TenantMismatchError("Cached record does not belong to the current tenant")
+        return cached
 
     @classmethod
     def _pk_name(cls) -> str:
@@ -63,10 +158,11 @@ class BaseDAO:
         - If key is a string, fetch a single item by primary key attribute.
         Cache is checked/populated for simple single-PK lookups when cacheable=True.
         """
+        tenant_id = cls.require_tenant_id()
         if cls.cacheable:
             pk_val = cls._extract_pk(key)
             if pk_val:
-                cached = _cache.get(cls._cache_ns(), pk_val)
+                cached = cls._cache_get(cls._cache_ns(), pk_val, tenant_id)
                 if cached is not None:
                     return cached
 
@@ -75,7 +171,7 @@ class BaseDAO:
         if cls.cacheable:
             pk_val = cls._extract_pk(key)
             if pk_val and result is not None:
-                _cache.set(cls._cache_ns(), pk_val, result)
+                _cache.set(cls._cache_ns(), pk_val, result, owner=cls._cache_owner(tenant_id), ttl=cls._cache_ttl())
 
         return result
 
@@ -117,6 +213,7 @@ class BaseDAO:
 
         Returns model instances.
         """
+        tenant_id = cls.require_tenant_id()
         if not ids_or_keys:
             return []
 
@@ -130,7 +227,7 @@ class BaseDAO:
             for value in ids_or_keys:
                 pk_val = value if isinstance(value, str) else (value.get(pk_name) if isinstance(value, dict) else None)
                 if pk_val:
-                    cached = _cache.get(ns, pk_val)
+                    cached = cls._cache_get(ns, pk_val, tenant_id)
                     if cached is not None:
                         hit_map[pk_val] = cached
                         continue
@@ -140,6 +237,7 @@ class BaseDAO:
 
         # Fetch misses from DynamoDB
         fetched = []
+        ttl = cls._cache_ttl() if cls.cacheable else None
         if misses:
             table = get_table(cls.model_cls)
             table_name = table.name
@@ -172,7 +270,7 @@ class BaseDAO:
                         if cls.cacheable:
                             pk_val = getattr(item, pk_name, None)
                             if pk_val:
-                                _cache.set(ns, pk_val, item)
+                                _cache.set(ns, pk_val, item, owner=cls._cache_owner(tenant_id), ttl=ttl)
                     request_items = response.get("UnprocessedKeys", {})
 
         if not cls.cacheable:
@@ -194,17 +292,10 @@ class BaseDAO:
         Retrieve all records by a given list of primary key values.
         Returns a list of model instances or dicts.
         """
+        cls.require_tenant_id()
         if not ids:
             return []
         return cls.batch_get(ids)
-    
-    @classmethod
-    def all(cls):
-        """
-        Retrieve all items from the table.
-        Returns model instances if cls_or_name has from_dict, else dicts.
-        """
-        return cls.get_all()
     
     @classmethod
     def scan(cls):
@@ -212,6 +303,7 @@ class BaseDAO:
         Retrieve all items from the table.
         Returns model instances if cls_or_name has from_dict, else dicts.
         """
+        cls.require_tenant_id()
         return cls.get_all()
         
     @classmethod
@@ -219,6 +311,7 @@ class BaseDAO:
         """
         Retrieve all items from the table.
         """
+        cls.require_tenant_id()
         return scan_table(cls.model_cls)
 
     @classmethod
@@ -230,6 +323,7 @@ class BaseDAO:
         filter_attr / filter_value — optional single-attribute filter.
         exclude_filter=True        — filter becomes attr != value instead of eq.
         """
+        cls.require_tenant_id()
         return scan_table_paginated(
             cls.model_cls,
             limit=limit,
@@ -245,6 +339,7 @@ class BaseDAO:
         Paginated GSI query.
         Returns (items, next_cursor). next_cursor is None on the last page.
         """
+        cls.require_tenant_id()
         return query_by_gsi_paginated(
             cls.model_cls,
             index_name=index_name,
@@ -260,6 +355,7 @@ class BaseDAO:
         Retrieve items by a secondary index.
         Returns model instances if cls_or_name has from_dict, else dicts.
         """
+        cls.require_tenant_id()
         return query_by_gsi(cls.model_cls, index_name, key_name, key_value)
     
     
@@ -269,6 +365,7 @@ class BaseDAO:
         Retrieve items using a Global Secondary Index (GSI).
         Returns model instances if cls_or_name has from_dict, else dicts.
         """
+        cls.require_tenant_id()
         return query_by_gsi_2(cls.model_cls, index_name, **key_conditions)
     
     @classmethod
@@ -278,6 +375,7 @@ class BaseDAO:
         returns model instances if cls_or_name has from_dict, else dicts.
         return is a list of items matching the attribute.
         """
+        cls.require_tenant_id()
         if not attr_values:
             return []
         return scan_by_attribute(cls.model_cls, attr_name, attr_values)
@@ -291,12 +389,22 @@ class BaseDAO:
             _cache.invalidate(cls._cache_ns(), pk_val)
 
     @classmethod
+    def _invalidate_cache_key(cls, key) -> None:
+        if not cls.cacheable:
+            return
+        pk_val = cls._extract_pk(key)
+        if pk_val:
+            _cache.invalidate(cls._cache_ns(), pk_val)
+
+    @classmethod
     def create(cls, obj):
         """
         Create an object.
         Set created_at if the field exists and is empty.
         returns the created object.
         """
+        tenant_id = cls.require_tenant_id()
+        cls._check_owner(obj, tenant_id)
         try:
             if hasattr(obj, "created_at") and (getattr(obj, "created_at") is None or getattr(obj, "created_at") == ""):
                 setattr(obj, "created_at", datetime.now())
@@ -318,6 +426,7 @@ class BaseDAO:
         Use only where an exactly-once guarantee is required; create()/save()
         remain the default for everything else.
         """
+        cls._check_owner(obj, cls.require_tenant_id())
         return put_item_if_absent(cls.model_cls, obj, condition_expr)
 
     @classmethod
@@ -328,6 +437,8 @@ class BaseDAO:
         returns the updated object.
         If created_at is not set, it will be set to now.
         """
+        tenant_id = cls.require_tenant_id()
+        cls._check_owner(obj, tenant_id)
         try :
             if hasattr(obj, "updated_at"):
                 setattr(obj, "updated_at", datetime.now())
@@ -343,8 +454,9 @@ class BaseDAO:
     @classmethod
     def delete(cls, key_or_obj):
         """
-        Delete an item by its primary key.
+        Soft-delete an item by its primary key (or save the object passed).
         """
+        cls.require_tenant_id()
         try:
             if isinstance(key_or_obj, str):
                 key_id = cls.model_cls.key_schema[0]['AttributeName']  # Get primary key name
@@ -392,20 +504,17 @@ class BaseDAO:
     @classmethod
     def hard_delete(cls, key):
         """
-        Hard delete an item by its primary key.
+        Hard delete an item by its primary key. For a tenant table the delete
+        only succeeds on the current tenant's record (TenantMismatchError
+        otherwise; see dynamodb_service.delete_item).
         """
+        cls.require_tenant_id()
         try :
             delete_item(cls.model_cls, key)
+            cls._invalidate_cache_key(key)
             return True
         except (TenantContextError, TenantMismatchError):
             # Tenant-barrier failures keep their type (fail closed, alarmable).
             raise
         except Exception as e:
             raise Exception(f"Error deleting item: {e}")
-
-    @classmethod
-    def search_table(cls, query):
-        """
-        Search the table for items matching the query.
-        Returns model instances if cls_or_name has from_dict, else dicts.
-        """

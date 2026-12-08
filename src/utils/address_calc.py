@@ -1,6 +1,8 @@
 import math
 import aiohttp
 
+from src.config.config import config
+
 
 def haversine_distance(lat1, lon1, lat2, lon2):
     """
@@ -32,7 +34,9 @@ async def geocode_address(address):
         "limit": 1
     }
     headers = {
-        "User-Agent": "py-sw-online-order/1.0"
+        # One platform value for every tenant (Phase 2 record, 2.4): Nominatim's
+        # usage policy identifies the application, not its customers.
+        "User-Agent": config.get("GEOCODING_USER_AGENT")
     }
     async with aiohttp.ClientSession() as session:
         async with session.get(url, params=params, headers=headers, timeout=aiohttp.ClientTimeout(total=10)) as response:

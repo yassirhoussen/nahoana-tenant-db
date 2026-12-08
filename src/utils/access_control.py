@@ -4,6 +4,7 @@ import secrets
 import time
 
 from src.config.config import config
+from src.utils.token_keys import tenant_token_key
 
 TOKEN_HEADER = "X-Order-Token"
 
@@ -37,9 +38,9 @@ def _scope_satisfies(token_scope: str, required_scope: str) -> bool:
 
 
 def _sign_order_link(order_id: str, token_scope: str, exp: int) -> str:
-    secret = config.get("ORDER_LINK_TOKEN_SECRET")
+    key = tenant_token_key(config.get("ORDER_LINK_TOKEN_SECRET"))
     message = f"{order_id}:{token_scope}:{exp}".encode()
-    return hmac.new(secret.encode(), message, hashlib.sha256).hexdigest()
+    return hmac.new(key, message, hashlib.sha256).hexdigest()
 
 
 def mint_order_link_token(order, exp: int, token_scope: str) -> str:

@@ -33,7 +33,8 @@ mock.start()
 from quart_app import app  # noqa: E402
 from src.dao.category_dao import CategoryDAO  # noqa: E402
 from src.dao.client_dao import ClientDAO  # noqa: E402
-from src.dao.tenant_dao import TenantApiKeyDAO, TenantDAO  # noqa: E402
+from src.dao.tenant_api_key_dao import TenantApiKeyDAO  # noqa: E402
+from src.dao.tenant_dao import TenantDAO  # noqa: E402
 from src.models.category import Category  # noqa: E402
 from src.models.client import Client  # noqa: E402
 from src.models.tenant import Tenant, TenantStatus  # noqa: E402
@@ -41,11 +42,8 @@ from src.models.tenant_api_key import ApiKeyStatus, TenantApiKey  # noqa: E402
 from src.services import cache as _cache  # noqa: E402
 from src.services import dynamodb_service as ds  # noqa: E402
 from src.utils.db_setup import setup_all_tables, setup_platform_tables  # noqa: E402
-from src.utils.tenant_context import (  # noqa: E402
-    TenantContextError,
-    TenantMismatchError,
-    tenant_scope,
-)
+from src.exceptions import TenantContextError, TenantMismatchError  # noqa: E402
+from src.utils.tenant_context import tenant_scope  # noqa: E402
 
 CLIENT_PAYLOAD = {
     "first_name": "Ada",
@@ -233,7 +231,7 @@ def check_no_context():
 
 def check_prefix_rules():
     from src.config import config as cfg
-    from src.models.tenant import validate_table_prefix
+    from src.utils.tenant_prefix import validate_table_prefix
     for bad in ("", "acme", "Acme_", "test_", "test_acme_", "1abc_"):
         try:
             validate_table_prefix(bad)
@@ -269,7 +267,7 @@ def check_cache_isolation():
     for tid in ("a", "b"):
         with tenant_scope(TENANTS[tid]):
             CategoryDAO.save(Category(category_id="categories_same", name=f"Cat {tid}"))
-    _cache._store.clear()
+    _cache.clear()
     for tid in ("a", "b", "a"):
         with tenant_scope(TENANTS[tid]):
             assert CategoryDAO.get("categories_same").name == f"Cat {tid}"

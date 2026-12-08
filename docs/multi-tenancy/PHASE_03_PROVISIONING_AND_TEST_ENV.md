@@ -20,7 +20,7 @@ Answer these before or during the phase, then move each one into the table above
 
 | # | Question |
 |---|---|
-| 3.Q2 | IAM: a pattern per Lambda (prod `table/nh_*`, test `table/nh_test_*`) or one policy per tenant added at provisioning? Note `nh_*` also matches `nh_test_*`, so the prod role needs an explicit deny on `nh_test_*` to keep prod out of test tables. Sweet Vanilla's tables are unprefixed and match neither pattern. |
+| 3.Q2 | IAM: a pattern per Lambda (prod `table/nh_*`, test `table/nh_test_*`) or one policy per tenant added at provisioning? Note `nh_*` also matches `nh_test_*`, so the prod role needs an explicit deny on `nh_test_*` to keep prod out of test tables. Sweet Vanilla's tables are unprefixed and match neither pattern. Gateway secrets (answer 2.15): whichever role reads them needs `ssm:GetParameter` on `parameter/nh/<env>/tenants/*` and `kms:Decrypt` for its key, the prod role never on `/nh/test/*`. |
 | 3.Q3 | Function settings for both functions: Python 3.13 (matching `sw-db-lambda`) or 3.15 as created? Memory and timeout for prod (currently 128 MB / 3 s)? Does prod also get reserved concurrency? |
 | 3.Q4 | Which two test tenants (names and prefixes) for the isolation run on real DynamoDB? |
 | 3.Q5 | Where are issued plaintext keys handed over and stored (password manager, git-ignored env file)? |
@@ -36,6 +36,10 @@ Answer these before or during the phase, then move each one into the table above
 |---|---|---|
 | 3.D1 | Enforced 3.3 in code (2026-12-07): in production, the Lambda refuses to start unless `TABLE_PREFIX` is `nh_` or `nh_test_` (`_check_table_prefix()` in `src/config/config.py`, checked at import). | The AWS account is shared with Sweet Vanilla, whose tables are unprefixed. With this rule no misconfiguration can reach them. A bad deployment fails on cold start instead of serving traffic. |
 | 3.D2 | Tenant prefixes are validated (`validate_table_prefix()` in `src/models/tenant.py`, applied by `TenantDAO.create/save`): lowercase letters, digits and `_`, starting with a letter, ending in `_`, 2–21 chars, never empty; `test_` reserved. `get_table_name()` also refuses an empty tenant prefix. | `test_` on the prod Lambda would produce `nh_test_…`, the test Lambda's namespace. An empty prefix would let a tenant's tables collide with the platform tables' naming. |
+
+## Onboarding checklist items (from other phases)
+
+- **Cache TTL (Phase 2, 2.D19):** every tenant starts at the 60 s default. If the tenant asks for a longer cache (any TTL over 60 s, or `"container"`), show them `CacheSettings.CONSEQUENCES` (printed by `scripts/tenant_settings.py set`), get their acceptance, and record it with `--accept-cache-risk "<name, email>"`. `provision_tenant.py` must not set a long TTL itself.
 
 ## Resolution
 

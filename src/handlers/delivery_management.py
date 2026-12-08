@@ -4,7 +4,7 @@ from quart import Blueprint, jsonify, request
 
 from src.utils.address_calc import geocode_address, haversine_distance
 from src.utils.response import success_response
-from src.config.config import config
+from src.config.tenant_settings import delivery_pricing, store_coordinates
 import logging
 logger = logging.getLogger(__name__)
 
@@ -21,8 +21,8 @@ async def estimate_delivery():
     if missing:
         return jsonify({"message": "Missing required address fields", "missing": missing}), 422
 
-    pricing = config["DELIVERY_PRICING"]
-    store = config["STORE_ADDRESS"]
+    pricing = delivery_pricing()
+    store_lat, store_lon = store_coordinates()
 
     lat = body.get("latitude")
     lon = body.get("longitude")
@@ -46,7 +46,7 @@ async def estimate_delivery():
             },
         )
 
-    distance_km = haversine_distance(store["latitude"], store["longitude"], lat, lon)
+    distance_km = haversine_distance(store_lat, store_lon, lat, lon)
     distance_km = round(distance_km, 1)
     max_km = pricing["max_distance_km"]
 

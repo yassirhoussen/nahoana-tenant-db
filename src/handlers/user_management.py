@@ -7,8 +7,10 @@ from src.utils.response import success_response, error_response
 from src.utils.utils import parse_pagination_params, build_pagination
 from src.services.email_service import EmailService
 from src.config.config import config
+from src.config.tenant_settings import current_settings
 import uuid
-import random
+import secrets
+from urllib.parse import urlencode
 import json
 
 from src.utils.utils import timebased_uuid
@@ -52,20 +54,25 @@ async def login():
             return jsonify({"error": "Invalid username or password"}), 401
         # MFA check
         if user.mfa != UserMFA.NONE:
-            otp = str(random.randint(100000, 999999))
+            otp = f"{secrets.randbelow(1_000_000):06d}"
             user.set_otp(otp)  # Store OTP and set expiry_date for it in user record
             UserDAO.save(user)
-            logger.debug(f"Resending OTP: {otp} to user: {user.user_id}")
+            logger.debug(f"Sending OTP to user: {user.user_id}")
             # In production, send OTP via email/SMS
             from src.email_template.OTP import generate_otp_email
 
-            otp_email_template = generate_otp_email(
-                {"otp": otp, "timestamp": datetime.now().isoformat()}
+            otp_text, otp_html = generate_otp_email(
+                {
+                    "otp": otp,
+                    "first_name": getattr(user, "first_name", "") or "",
+                    "timestamp": datetime.now().isoformat(),
+                }
             )
             EmailService().send_email(
                 to_address=user.email,
                 subject="Your OTP Code",
-                body_text=otp_email_template,
+                body_text=otp_text,
+                body_html=otp_html,
             )
             # set_session_user(user.user_id)  # Start session here
             # return jsonify({"mfa_required": True, "mfa_type": user.mfa, "redirect": "/mfa-challenge", "user_id": user.user_id})
@@ -89,7 +96,7 @@ async def login():
 @user_management.route("/verify-otp", methods=["POST"])
 async def verify_otp():
     data = await request.get_json()
-    logger.debug(f"Verify OTP data: {data}")
+    logger.debug(f"Verify OTP for user: {(data or {}).get('user_id')}")
     error_message = ""
     success_message = ""
     if not data.get("user_id") or not data.get("otp"):
@@ -132,21 +139,26 @@ async def resend_otp(user_id):
     user = UserDAO.get({"user_id": user_id})
     if not user or user.status == UserStatus.DELETED:
         return jsonify({"error": "User not found"}), 404
-    otp = str(random.randint(100000, 999999))
+    otp = f"{secrets.randbelow(1_000_000):06d}"
     user.clear_otp()  # Clear any existing OTP
     user.set_otp(otp)  # Store OTP and set expiry_date for it in user record
-    logger.debug(f"Resending OTP: {otp} to user: {user.user_id}")
+    logger.debug(f"Sending OTP to user: {user.user_id}")
     UserDAO.save(user)
     # In production, send new OTP via email/SMS
     from src.email_template.OTP import generate_otp_email
 
-    otp_email_template = generate_otp_email(
-        {"otp": otp, "timestamp": datetime.now().isoformat()}
+    otp_text, otp_html = generate_otp_email(
+        {
+            "otp": otp,
+            "first_name": getattr(user, "first_name", "") or "",
+            "timestamp": datetime.now().isoformat(),
+        }
     )
     EmailService().send_email(
         to_address=user.email,
         subject="Your OTP Code",
-        body_text=otp_email_template,
+        body_text=otp_text,
+        body_html=otp_html,
     )
     return jsonify(
         {
@@ -181,14 +193,12 @@ async def forgot_password():
         reset_code
     )  # Store reset code and set expiry_date for it in user record
     user.updated_at = datetime.now()  # Update the timestamp
-    logger.debug(
-        f"Sending reset code: {reset_code} to user: {user.user_id},  email: {user.email}"
-    )
+    logger.debug(f"Sending reset code to user: {user.user_id}")
     UserDAO.save(user)
     logger.debug(f"User {user.to_public_dict()}")
     from src.email_template.password_reset import generate_password_reset_email
 
-    reset_email_template = generate_password_reset_email(
+    reset_text, reset_html = generate_password_reset_email(
         {
             "reset_code": reset_code,
             "first_name": user.first_name if hasattr(user, "first_name") else "",
@@ -198,7 +208,8 @@ async def forgot_password():
     EmailService().send_email(
         to_address=user.email,
         subject="Your Password Reset Code",
-        body_text=reset_email_template,
+        body_text=reset_text,
+        body_html=reset_html,
     )
     return jsonify({"message": "Password reset code sent", "user_id": user.user_id})
 
@@ -253,7 +264,7 @@ async def reset_password():
         )
         EmailService().send_email(
             to_address=user.email,
-            subject="Your Sweet Vanilla password was changed",
+            subject=f"Your {current_settings().store.name} password was changed",
             body_text=plain_text,
             body_html=html,
         )
@@ -352,8 +363,8 @@ async def create_user():
                 user.clear_reset_code()
                 user.set_reset_code(reset_code)
                 user.updated_at = datetime.now()
-                reset_link = f"{config['ADMIN_URL'].rstrip('/')}?email={user.email}&reset_code={reset_code}"
-                logger.debug(f"Sending reset link to user: {user.user_id}, email: {user.email}, link: {reset_link}")
+                reset_link = f"{config['ADMIN_URL'].rstrip('/')}?{urlencode({'email': user.email, 'reset_code': reset_code})}"
+                logger.debug(f"Sending reset link to user: {user.user_id}, email: {user.email}")
                 UserDAO.save(user)
                 from src.email_template.password_reset_link import generate_password_reset_link_email
                 plain_text, html = generate_password_reset_link_email({
@@ -363,7 +374,7 @@ async def create_user():
                 })
                 EmailService().send_email(
                     to_address=user.email,
-                    subject="Set your Sweet Vanilla password",
+                    subject=f"Set your {current_settings().store.name} password",
                     body_text=plain_text,
                     body_html=html,
                 )
@@ -384,8 +395,8 @@ async def create_user():
         user = User.from_dict(data)
         user.set_reset_code(reset_code)
         UserDAO.save(user)
-        reset_link = f"{config['ADMIN_URL'].rstrip('/')}?email={user.email}&reset_code={reset_code}"
-        logger.debug(f"Sending reset link to new user: {user.user_id}, email: {user.email}, link: {reset_link}")
+        reset_link = f"{config['ADMIN_URL'].rstrip('/')}?{urlencode({'email': user.email, 'reset_code': reset_code})}"
+        logger.debug(f"Sending reset link to new user: {user.user_id}, email: {user.email}")
         from src.email_template.password_reset_link import generate_password_reset_link_email
         plain_text, html = generate_password_reset_link_email({
             "reset_link": reset_link,
@@ -394,7 +405,7 @@ async def create_user():
         })
         EmailService().send_email(
             to_address=user.email,
-            subject="Set your Sweet Vanilla password",
+            subject=f"Set your {current_settings().store.name} password",
             body_text=plain_text,
             body_html=html,
         )
@@ -641,7 +652,7 @@ async def bulk_create_users():
             user = User.from_dict(entry)
             user.set_reset_code(reset_code)
             UserDAO.save(user)
-            reset_link = f"{config['ADMIN_URL'].rstrip('/')}?email={user.email}&reset_code={reset_code}"
+            reset_link = f"{config['ADMIN_URL'].rstrip('/')}?{urlencode({'email': user.email, 'reset_code': reset_code})}"
             try:
                 plain_text, html = generate_password_reset_link_email({
                     "reset_link": reset_link,
@@ -650,7 +661,7 @@ async def bulk_create_users():
                 })
                 EmailService().send_email(
                     to_address=user.email,
-                    subject="Set your Sweet Vanilla password",
+                    subject=f"Set your {current_settings().store.name} password",
                     body_text=plain_text,
                     body_html=html,
                 )

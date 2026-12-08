@@ -1,3 +1,5 @@
+from src.config.tenant_settings import get_branding
+from src.utils.html_text import escape_html as h
 from datetime import datetime
 
 
@@ -18,6 +20,14 @@ def generate_customer_payment_receipt_email(data: dict) -> tuple[str, str]:
     Returns:
         tuple[str, str]: (plain_text_body, html_body)
     """
+    # Tenant branding (Phase 2): every brand value in this email comes from here.
+    b = data.get("branding") or get_branding()
+    brand, contact, phone = b["name"], b["contact_email"], b["phone"]
+    primary, light, page_bg = b["primary_color"], b["light_color"], b["background_color"]
+    footer_address = b["footer_address"]
+    website_href = b["website"] or f"mailto:{contact}"
+    website_label = b["website"].split("://", 1)[-1] if b["website"] else contact
+    contact_line = "  |  ".join(x for x in (contact, phone) if x)
     order     = data.get("order", {})
     invoice   = data.get("invoice", {})
     payment   = data.get("payment", {})
@@ -92,15 +102,15 @@ def generate_customer_payment_receipt_email(data: dict) -> tuple[str, str]:
             parts = cg.get("summary", "")
             if parts:
                 custom_text += f"\n      {group_name}: {parts}"
-                custom_html += f'<div style="font-size:11px;color:#888;margin-top:2px;padding-left:4px;">{group_name}: {parts}</div>'
+                custom_html += f'<div style="font-size:11px;color:#888;margin-top:2px;padding-left:4px;">{h(group_name)}: {h(parts)}</div>'
 
         items_text_lines.append(f"  {label}  ×{qty}  @ ${unit}  =  ${sub}{custom_text}")
         items_html_rows.append(f"""
           <tr>
-            <td style="padding:8px 10px;border-bottom:1px solid #f0ebe3;">{label}{custom_html}</td>
-            <td style="padding:8px 10px;border-bottom:1px solid #f0ebe3;text-align:center;">{qty}</td>
-            <td style="padding:8px 10px;border-bottom:1px solid #f0ebe3;text-align:right;">${unit}</td>
-            <td style="padding:8px 10px;border-bottom:1px solid #f0ebe3;text-align:right;font-weight:600;">${sub}</td>
+            <td style="padding:8px 10px;border-bottom:1px solid {light};">{h(label)}{custom_html}</td>
+            <td style="padding:8px 10px;border-bottom:1px solid {light};text-align:center;">{h(qty)}</td>
+            <td style="padding:8px 10px;border-bottom:1px solid {light};text-align:right;">${h(unit)}</td>
+            <td style="padding:8px 10px;border-bottom:1px solid {light};text-align:right;font-weight:600;">${h(sub)}</td>
           </tr>""")
 
     items_text = "\n".join(items_text_lines) if items_text_lines else "  (no items)"
@@ -177,14 +187,44 @@ INVOICE  {invoice_number}
 
 {payment_section}
 
-Questions? Reply to this email or contact us at hello@sweetvanilladelights.ca
+Questions? Reply to this email or contact us at {contact}
 
-Thank you for choosing Sweet Vanilla!
+Thank you for choosing {brand}!
 """.strip()
 
     # ══════════════════════════════════════════════════════════════════════════
     # HTML
     # ══════════════════════════════════════════════════════════════════════════
+    # Everything below goes into HTML: escape it (the plain text above stays raw).
+    primary = h(primary)
+    light = h(light)
+    page_bg = h(page_bg)
+    brand = h(brand)
+    contact = h(contact)
+    phone = h(phone)
+    footer_address = h(footer_address)
+    greeting_name = h(greeting_name)
+    order_number = h(order_number)
+    delivery_method = h(delivery_method)
+    delivery_date = h(delivery_date)
+    delivery_note = h(delivery_note)
+    address_line = h(address_line)
+    invoice_number = h(invoice_number)
+    subtotal = h(subtotal)
+    discount_total = h(discount_total)
+    tax = h(tax)
+    charge_type = h(charge_type)
+    charge_amount = h(charge_amount)
+    total_before = h(total_before)
+    invoice_total = h(invoice_total)
+    tip_amount = h(tip_amount)
+    payment_type = h(payment_type)
+    payment_total = h(payment_total)
+    transaction_no = h(transaction_no)
+    payment_dt = h(payment_dt)
+    timestamp = h(timestamp)
+    balance_due = h(balance_due)
+
     discount_row_html = f"""
               <tr>
                 <td style="padding:4px 0;color:#666;">Discount savings</td>
@@ -228,24 +268,24 @@ Thank you for choosing Sweet Vanilla!
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>{"Deposit received" if is_partial else "Payment Receipt"} — Order #{order_number}</title>
 </head>
-<body style="margin:0;padding:0;background:#faf7f4;font-family:Georgia,serif;color:#3a2e28;">
-  <table width="100%" cellpadding="0" cellspacing="0" style="background:#faf7f4;padding:32px 0;">
+<body style="margin:0;padding:0;background:{page_bg};font-family:Georgia,serif;color:#333333;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="background:{page_bg};padding:32px 0;">
     <tr><td align="center">
       <table width="600" cellpadding="0" cellspacing="0" style="background:#fff;border-radius:10px;overflow:hidden;box-shadow:0 2px 12px rgba(0,0,0,.07);">
 
         <!-- Header -->
         <tr>
-          <td style="background:#3a2e28;padding:32px 40px 24px;text-align:center;">
-            <p style="margin:0 0 8px;color:#d4a96a;font-size:13px;letter-spacing:2px;text-transform:uppercase;font-family:Arial,sans-serif;">Sweet Vanilla</p>
+          <td style="background:{primary};padding:32px 40px 24px;text-align:center;">
+            <p style="margin:0 0 8px;color:#ffffff;font-size:13px;letter-spacing:2px;text-transform:uppercase;font-family:Arial,sans-serif;">{brand}</p>
             <h1 style="margin:0;color:#fff;font-size:26px;font-weight:normal;">{header_title}</h1>
-            <p style="margin:10px 0 0;color:#b8a99a;font-size:14px;font-family:Arial,sans-serif;">{header_subtitle}</p>
+            <p style="margin:10px 0 0;color:#f0f0f0;font-size:14px;font-family:Arial,sans-serif;">{header_subtitle}</p>
           </td>
         </tr>
 
         <!-- Confirmation badge -->
         <tr>
-          <td style="background:#f5ede1;padding:16px 40px;text-align:center;border-bottom:1px solid #ede0d0;">
-            <p style="margin:0;font-family:Arial,sans-serif;font-size:14px;color:#7a5c3e;">
+          <td style="background:{light};padding:16px 40px;text-align:center;border-bottom:1px solid {light};">
+            <p style="margin:0;font-family:Arial,sans-serif;font-size:14px;color:#555555;">
               Order <strong>#{order_number}</strong> &nbsp;·&nbsp; Invoice <strong>{invoice_number}</strong> &nbsp;·&nbsp; {timestamp}
             </p>
           </td>
@@ -254,7 +294,7 @@ Thank you for choosing Sweet Vanilla!
         <!-- Order details -->
         <tr>
           <td style="padding:28px 40px 0;">
-            <h2 style="margin:0 0 14px;font-size:13px;font-family:Arial,sans-serif;letter-spacing:1.5px;text-transform:uppercase;color:#7a5c3e;border-bottom:1px solid #ede0d0;padding-bottom:8px;">Your Order</h2>
+            <h2 style="margin:0 0 14px;font-size:13px;font-family:Arial,sans-serif;letter-spacing:1.5px;text-transform:uppercase;color:#555555;border-bottom:1px solid {light};padding-bottom:8px;">Your Order</h2>
             <table width="100%" cellpadding="0" cellspacing="0" style="font-size:14px;font-family:Arial,sans-serif;">
               <tr><td style="width:160px;color:#888;padding:4px 0;">Delivery method</td><td><strong>{delivery_method}</strong></td></tr>
               <tr><td style="color:#888;padding:4px 0;">Expected date</td><td><strong>{delivery_date}</strong></td></tr>
@@ -267,14 +307,14 @@ Thank you for choosing Sweet Vanilla!
         <!-- Line items -->
         <tr>
           <td style="padding:24px 40px 0;">
-            <h2 style="margin:0 0 14px;font-size:13px;font-family:Arial,sans-serif;letter-spacing:1.5px;text-transform:uppercase;color:#7a5c3e;border-bottom:1px solid #ede0d0;padding-bottom:8px;">Order Items</h2>
+            <h2 style="margin:0 0 14px;font-size:13px;font-family:Arial,sans-serif;letter-spacing:1.5px;text-transform:uppercase;color:#555555;border-bottom:1px solid {light};padding-bottom:8px;">Order Items</h2>
             <table width="100%" cellpadding="0" cellspacing="0" style="font-size:13px;font-family:Arial,sans-serif;border-collapse:collapse;">
               <thead>
-                <tr style="background:#faf7f4;">
-                  <th style="padding:8px 10px;text-align:left;border-bottom:2px solid #ede0d0;font-weight:600;color:#3a2e28;">Item</th>
-                  <th style="padding:8px 10px;text-align:center;border-bottom:2px solid #ede0d0;font-weight:600;color:#3a2e28;">Qty</th>
-                  <th style="padding:8px 10px;text-align:right;border-bottom:2px solid #ede0d0;font-weight:600;color:#3a2e28;">Unit price</th>
-                  <th style="padding:8px 10px;text-align:right;border-bottom:2px solid #ede0d0;font-weight:600;color:#3a2e28;">Subtotal</th>
+                <tr style="background:{page_bg};">
+                  <th style="padding:8px 10px;text-align:left;border-bottom:2px solid {light};font-weight:600;color:{primary};">Item</th>
+                  <th style="padding:8px 10px;text-align:center;border-bottom:2px solid {light};font-weight:600;color:{primary};">Qty</th>
+                  <th style="padding:8px 10px;text-align:right;border-bottom:2px solid {light};font-weight:600;color:{primary};">Unit price</th>
+                  <th style="padding:8px 10px;text-align:right;border-bottom:2px solid {light};font-weight:600;color:{primary};">Subtotal</th>
                 </tr>
               </thead>
               <tbody>{items_html}</tbody>
@@ -301,9 +341,9 @@ Thank you for choosing Sweet Vanilla!
               </tr>
               {charge_row_html}
               {tip_row_html}
-              <tr style="border-top:2px solid #3a2e28;">
+              <tr style="border-top:2px solid {primary};">
                 <td style="padding:10px 0 4px;font-size:16px;font-weight:bold;">Total Paid</td>
-                <td style="text-align:right;font-size:16px;font-weight:bold;color:#3a2e28;padding:10px 0 4px;">${invoice_total}</td>
+                <td style="text-align:right;font-size:16px;font-weight:bold;color:{primary};padding:10px 0 4px;">${invoice_total}</td>
               </tr>
             </table>
           </td>
@@ -312,10 +352,10 @@ Thank you for choosing Sweet Vanilla!
         <!-- Payment confirmation -->
         <tr>
           <td style="padding:24px 40px 0;">
-            <h2 style="margin:0 0 14px;font-size:13px;font-family:Arial,sans-serif;letter-spacing:1.5px;text-transform:uppercase;color:#7a5c3e;border-bottom:1px solid #ede0d0;padding-bottom:8px;">{payment_confirm_title}</h2>
+            <h2 style="margin:0 0 14px;font-size:13px;font-family:Arial,sans-serif;letter-spacing:1.5px;text-transform:uppercase;color:#555555;border-bottom:1px solid {light};padding-bottom:8px;">{payment_confirm_title}</h2>
             <table width="100%" cellpadding="0" cellspacing="0" style="font-size:14px;font-family:Arial,sans-serif;">
-              <tr><td style="width:160px;color:#888;padding:4px 0;">Amount paid today</td><td><strong style="color:#3a2e28;">${payment_total}</strong></td></tr>
-              <tr><td style="color:#888;padding:4px 0;">Invoice total</td><td><strong style="color:#3a2e28;">${invoice_total}</strong></td></tr>
+              <tr><td style="width:160px;color:#888;padding:4px 0;">Amount paid today</td><td><strong style="color:{primary};">${payment_total}</strong></td></tr>
+              <tr><td style="color:#888;padding:4px 0;">Invoice total</td><td><strong style="color:{primary};">${invoice_total}</strong></td></tr>
               {f'<tr><td style="color:#888;padding:4px 0;">Balance due</td><td><strong style="color:#c0392b;">${balance_due}</strong></td></tr>' if is_partial else ''}
               <tr><td style="color:#888;padding:4px 0;">Payment method</td><td>{payment_type}</td></tr>
               <tr><td style="color:#888;padding:4px 0;">Date</td><td>{payment_dt}</td></tr>
@@ -326,17 +366,17 @@ Thank you for choosing Sweet Vanilla!
 
         <!-- CTA / contact -->
         <tr>
-          <td style="padding:28px 40px 32px;text-align:center;font-family:Arial,sans-serif;font-size:14px;color:#7a5c3e;">
+          <td style="padding:28px 40px 32px;text-align:center;font-family:Arial,sans-serif;font-size:14px;color:#555555;">
             <p style="margin:0 0 8px;">Questions about your order?</p>
-            <a href="mailto:hello@sweetvanilladelights.ca" style="color:#d4a96a;text-decoration:none;font-weight:600;">hello@sweetvanilladelights.ca</a>
+            <a href="mailto:{contact}" style="color:{primary};text-decoration:none;font-weight:600;">{contact}</a>
           </td>
         </tr>
 
         <!-- Footer -->
         <tr>
-          <td style="background:#3a2e28;padding:18px 40px;text-align:center;font-family:Arial,sans-serif;font-size:12px;color:#8a7a6e;">
-            Sweet Vanilla &nbsp;·&nbsp; sweetvanilladelights.ca<br>
-            <span style="color:#5a4a44;">This is an automated receipt — please do not reply to this email.</span>
+          <td style="background:{primary};padding:18px 40px;text-align:center;font-family:Arial,sans-serif;font-size:12px;color:#f0f0f0;">
+            {brand} &nbsp;·&nbsp; {footer_address}<br>
+            <span style="color:#dddddd;">This is an automated receipt — please do not reply to this email.</span>
           </td>
         </tr>
 

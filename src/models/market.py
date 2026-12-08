@@ -1,10 +1,13 @@
 from datetime import datetime
+from src.models.address import Address
 from src.models.base_model import BaseModel
 from src.models.constants import MarketType, MarketStatus
-from src.utils.utils import dt_to_iso
+from src.utils.model_fields import parse_datetime, to_iso, typed_list
 
 
 class MarketMessage(BaseModel):
+    """A notice shown with a market (e.g. "closed for the long weekend") between start_date and end_date."""
+
     def __init__(
         self,
         message_id=None,
@@ -22,9 +25,9 @@ class MarketMessage(BaseModel):
         self.title = title
         self.body = body
         self.type = type
-        self.start_date = start_date
-        self.end_date = end_date
-        self.target_dates = target_dates or []
+        self.start_date = start_date      # ISO date string, optional
+        self.end_date = end_date          # ISO date string, optional
+        self.target_dates = target_dates or []  # ISO date strings
         self.is_active = is_active
         self.created_at = created_at or datetime.now()
         self.updated_at = updated_at or datetime.now()
@@ -39,13 +42,40 @@ class MarketMessage(BaseModel):
             "end_date": self.end_date,
             "target_dates": self.target_dates,
             "is_active": self.is_active,
-            "created_at": self.created_at.isoformat() if self.created_at else None,
-            "updated_at": self.updated_at.isoformat() if self.updated_at else None,
+            "created_at": to_iso(self.created_at),
+            "updated_at": to_iso(self.updated_at),
         }
 
     @classmethod
     def from_dict(cls, data):
-        return cls(**data)
+        return cls(
+            message_id=data.get("message_id"),
+            title=data.get("title"),
+            body=data.get("body"),
+            type=data.get("type", "info"),
+            start_date=data.get("start_date"),
+            end_date=data.get("end_date"),
+            target_dates=data.get("target_dates") or [],
+            is_active=data.get("is_active", True),
+            created_at=parse_datetime(data.get("created_at")),
+            updated_at=parse_datetime(data.get("updated_at")),
+        )
+
+
+class MarketExtraDate:
+    """A one-off market day outside the regular operation_days, with its own label and hours if set."""
+
+    def __init__(self, date=None, label=None, hours=None):
+        self.date = date      # ISO date string
+        self.label = label    # falls back to the market name
+        self.hours = hours    # falls back to the market hours
+
+    def to_dict(self):
+        return {"date": self.date, "label": self.label, "hours": self.hours}
+
+    @classmethod
+    def from_dict(cls, data):
+        return cls(date=data.get("date"), label=data.get("label"), hours=data.get("hours"))
 
 
 class Market(BaseModel):
@@ -81,21 +111,44 @@ class Market(BaseModel):
         self.status = status or MarketStatus.ACTIVE
         self.start_date = start_date
         self.end_date = end_date
-        self.operation_days = operation_days or []
-        self.hours = hours
+        self.operation_days = operation_days or []   # weekday numbers
+        self.hours = hours                           # display text, e.g. "7:30am – 1:00pm"
         self.cutoff_day = cutoff_day
         self.cutoff_hour = cutoff_hour
-        self.location = location or {}  # Assume it's already an Address object or None
-        self.extra_dates = extra_dates or []
-        self.excluded_dates = excluded_dates or []
+        self.location = location                     # Address (see setter)
+        self.extra_dates = extra_dates               # [MarketExtraDate] (see setter)
+        self.excluded_dates = excluded_dates or []   # ISO date strings
         self.market_type = market_type or MarketType.SEASONAL
-        self.notes = notes or []
+        self.notes = notes or []                     # strings
         self.created_at = created_at or datetime.now()
         self.updated_at = updated_at or datetime.now()
-        self.messages = [
-            MarketMessage.from_dict(m) if isinstance(m, dict) else m
-            for m in (messages or [])
-        ]
+        self.messages = messages                     # [MarketMessage] (see setter)
+
+    # The update handler assigns request values with setattr(), so the typed
+    # fields convert on every assignment, not only in __init__/from_dict.
+    @property
+    def location(self):
+        return self._location
+
+    @location.setter
+    def location(self, value):
+        self._location = Address.from_dict(value) if isinstance(value, dict) and value else (value or None)
+
+    @property
+    def extra_dates(self):
+        return self._extra_dates
+
+    @extra_dates.setter
+    def extra_dates(self, value):
+        self._extra_dates = typed_list(MarketExtraDate, value)
+
+    @property
+    def messages(self):
+        return self._messages
+
+    @messages.setter
+    def messages(self, value):
+        self._messages = typed_list(MarketMessage, value)
 
     def to_dict(self):
         return {
@@ -109,16 +162,34 @@ class Market(BaseModel):
             "hours": self.hours,
             "cutoff_day": self.cutoff_day,
             "cutoff_hour": self.cutoff_hour,
-            "location": self.location.to_dict() if hasattr(self.location, "to_dict") else (self.location or {}),
-            "extra_dates": self.extra_dates,
+            "location": self.location.to_dict() if self.location else {},
+            "extra_dates": [d.to_dict() for d in self.extra_dates],
             "excluded_dates": self.excluded_dates,
             "market_type": self.market_type,
             "notes": self.notes,
             "messages": [m.to_dict() for m in self.messages],
-            "created_at": dt_to_iso(self.created_at),
-            "updated_at": dt_to_iso(self.updated_at),
+            "created_at": to_iso(self.created_at),
+            "updated_at": to_iso(self.updated_at),
         }
 
     @classmethod
     def from_dict(cls, data):
-        return super().from_dict(data)
+        return cls(
+            market_id=data.get("market_id"),
+            name=data.get("name"),
+            status=data.get("status", MarketStatus.ACTIVE),
+            start_date=data.get("start_date"),
+            end_date=data.get("end_date"),
+            operation_days=data.get("operation_days") or [],
+            hours=data.get("hours"),
+            cutoff_day=data.get("cutoff_day"),
+            cutoff_hour=data.get("cutoff_hour"),
+            location=data.get("location"),
+            extra_dates=data.get("extra_dates") or [],
+            excluded_dates=data.get("excluded_dates") or [],
+            created_at=parse_datetime(data.get("created_at")),
+            updated_at=parse_datetime(data.get("updated_at")),
+            market_type=data.get("market_type", MarketType.SEASONAL),
+            notes=data.get("notes") or [],
+            messages=data.get("messages") or [],
+        )

@@ -15,7 +15,6 @@ from src.dao.order_dao import OrderDAO
 from src.models.order import Order
 from src.models.item import Item
 from src.models.address import Address
-from src.services.dynamodb_service import get_table
 from src.utils.filters import filter_and_stats
 from src.utils.utils import decimal_to_float, safe_decimal, safe_int
 import logging

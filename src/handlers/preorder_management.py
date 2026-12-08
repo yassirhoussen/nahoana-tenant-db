@@ -8,7 +8,6 @@ from src.utils.response import success_response, error_response
 from src.utils.geocoding import resolve_delivery_address
 
 # service
-from src.services.dynamodb_service import get_table
 
 # models
 from src.models.client import Client
@@ -29,8 +28,7 @@ from src.dao.invoice_dao import InvoiceDAO
 # bl
 from src.business_logic.invoice_logic import InvoiceLogic
 from src.business_logic.order_logic import OrderLogic
-from src.config.config import config
-from src.utils.utils import normalize_bool
+from src.config.tenant_settings import current_settings
 from src.utils.access_control import (
     generate_access_token,
     hash_access_token,
@@ -107,7 +105,7 @@ async def create_order(data, client_id):
 
         # Fetch item master data to resolve is_taxable (payload does not carry it).
         # Tip sentinel items are excluded from the catalogue lookup.
-        tip_taxable = normalize_bool(config["TIP_TAXABLE"], default=False)
+        tip_taxable = current_settings().tax.tip_taxable
         catalogue_ids = list({
             oi["item_id"] for oi in order_items
             if "item_id" in oi and oi["item_id"] != OrderLogic.TIP_SENTINEL

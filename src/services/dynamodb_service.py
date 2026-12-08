@@ -10,7 +10,8 @@ from decimal import Decimal
 
 from src.config.config import config
 from src.utils.utils import convert_floats_to_decimal, remove_none
-from src.utils.tenant_context import TenantMismatchError, get_current_tenant
+from src.exceptions import TenantMismatchError
+from src.utils.tenant_context import get_current_tenant
 import logging
 logger = logging.getLogger(__name__)
 
@@ -369,9 +370,32 @@ def transact_put(puts):
 def delete_item(cls_or_name, key):
     """
     Delete an item by its primary key.
+
+    Barrier 2 on delete: for a tenant table the delete is conditional on the
+    record belonging to the current tenant (or not existing, so deleting a
+    missing key stays a no-op). A record owned by another tenant is not
+    deleted and raises TenantMismatchError. A tenant flagged
+    allow_untagged_records may also delete records with no tenant_id.
     """
     table = get_table(cls_or_name)
-    table.delete_item(Key=key)
+    if not _is_tenant_scoped(cls_or_name):
+        table.delete_item(Key=key)
+        return
+    tenant = get_current_tenant()
+    pk = cls_or_name.key_schema[0]["AttributeName"]
+    condition = Attr(pk).not_exists() | Attr(TENANT_FIELD).eq(tenant.tenant_id)
+    if getattr(tenant, "allow_untagged_records", False):
+        condition = condition | Attr(TENANT_FIELD).not_exists()
+    try:
+        table.delete_item(Key=key, ConditionExpression=condition)
+    except ClientError as e:
+        if e.response["Error"]["Code"] != "ConditionalCheckFailedException":
+            raise
+        logger.critical(
+            "[tenant_mismatch_delete] table=%s request_tenant=%s key=%s",
+            resolve_table_name(cls_or_name), tenant.tenant_id, key,
+        )
+        raise TenantMismatchError("Refusing to delete another tenant's record")
     
  # Ensure the table exists, creating it if necessary. 
  # each index should be a dict with 'IndexName', 'KeySchema', 'Projection', and 'ProvisionedThroughput'.

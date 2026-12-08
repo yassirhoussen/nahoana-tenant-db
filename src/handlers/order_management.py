@@ -24,6 +24,7 @@ from src.utils.access_control import (
 from src.business_logic.invoice_logic import InvoiceLogic
 from src.business_logic.order_logic import OrderLogic
 from src.config.config import config
+from src.config.tenant_settings import current_settings
 from src.utils.utils import normalize_bool
 
 from src.models.user import User
@@ -183,7 +184,7 @@ async def _resync_invoice_if_exists(order):
     resynced_fields = await InvoiceLogic.resync_invoice_fields(order.order_id)
     for key, value in resynced_fields.items():
         if key == "items":
-            invoice.items = [InvoiceItem(item) for item in value]
+            invoice.items = [InvoiceItem.from_dict(item) for item in value]
         else:
             setattr(invoice, key, value)
     invoice.updated_at = datetime.now()
@@ -310,7 +311,7 @@ async def create_order():
 
         # Fetch item masters to resolve is_taxable — never trust the payload default.
         # Sentinel items (tip, discount) are excluded from the catalogue lookup.
-        tip_taxable = normalize_bool(config["TIP_TAXABLE"], default=False)
+        tip_taxable = current_settings().tax.tip_taxable
         is_admin_caller = g.get("api_scope") == "admin"
         catalogue_ids = [
             oi["item_id"]
@@ -528,7 +529,7 @@ async def update_order(order_id):
 
         # Resolve is_taxable from item master — never trust payload default.
         # Sentinel items (tip, discount) are excluded from the catalogue lookup.
-        tip_taxable = normalize_bool(config["TIP_TAXABLE"], default=False)
+        tip_taxable = current_settings().tax.tip_taxable
         # This endpoint is reachable via the admin key OR the real access_token —
         # the latter is the customer's OWN checkout-session credential, not a
         # staff credential. The discount sentinel is admin-console-only, so it
@@ -553,7 +554,7 @@ async def update_order(order_id):
                     key = (oi.get("item_id"), oi.get("option_id") or "")
                     saved = existing_customizations.get(key)
                     if saved:
-                        oi = {**oi, "customizations": saved}
+                        oi = {**oi, "customizations": [c.to_dict() for c in saved]}
                 updated_order_items.append(
                     _build_validated_order_item(
                         oi,
@@ -610,7 +611,7 @@ async def update_order(order_id):
 
         OrderDAO.save(order)
 
-        # Fire-and-forget — gated behind SEND_ORDER_UPDATE_EMAIL, never fails the request.
+        # Fire-and-forget — gated by tenant setting email.send_order_update, never fails the request.
         try:
             await send_order_update_notification(order)
         except Exception as notif_err:
@@ -861,7 +862,7 @@ async def update_order_items(order_id):
 
             # Fetch item masters up front to resolve is_taxable/price.
             # Sentinel items are excluded from the catalogue lookup.
-            tip_taxable = normalize_bool(config["TIP_TAXABLE"], default=False)
+            tip_taxable = current_settings().tax.tip_taxable
             all_catalogue_ids = [
                 oi.get("item_id")
                 for oi in order_items
@@ -960,7 +961,7 @@ async def update_order_items(order_id):
 
         await _resync_invoice_if_exists(order)
 
-        # Fire-and-forget — gated behind SEND_ORDER_UPDATE_EMAIL, never fails the request.
+        # Fire-and-forget — gated by tenant setting email.send_order_update, never fails the request.
         try:
             await send_order_update_notification(order)
         except Exception as notif_err:
@@ -1069,7 +1070,7 @@ async def update_order_tip(order_id):
 
         await _resync_invoice_if_exists(order)
 
-        # Fire-and-forget — gated behind SEND_ORDER_UPDATE_EMAIL, never fails the request.
+        # Fire-and-forget — gated by tenant setting email.send_order_update, never fails the request.
         try:
             await send_order_update_notification(order)
         except Exception as notif_err:

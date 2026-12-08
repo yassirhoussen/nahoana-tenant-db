@@ -1,7 +1,5 @@
-import boto3
-from botocore.exceptions import ClientError
 
-from src.services.dynamodb_service import ensure_table, delete_item, delete_table, table_exist, update_table_definition, query_by_gsi
+from src.services.dynamodb_service import ensure_table, delete_table, table_exist, update_table_definition, query_by_gsi
 from src.utils.utils import generate_number, generate_uuid, generate_human_number
 from src.config.config import config
 import logging
@@ -108,13 +106,6 @@ class BaseModel:
         delete_table(cls)
         
     @classmethod
-    def delete_item(cls, key):
-        """
-        Deletes an item from the table by its primary key.
-        """
-        delete_item(cls, key)
-    
-    @classmethod
     def table_exists(cls):
         return table_exist(cls)
     
@@ -190,7 +181,8 @@ class BaseModel:
         treated as a bug to investigate (e.g. the GSI query failing silently)
         rather than a routine retry outcome given the namespace size.
         """
-        tenant_prefix = config.get("ORDER_NUMBER_TENANT_PREFIX") or "NH"
+        from src.config.tenant_settings import current_settings
+        tenant_prefix = current_settings().order_number_prefix
         for _ in range(max_attempts):
             candidate = generate_human_number(tenant_prefix, random_digits)
             if not query_by_gsi(cls, index_name, key_name, candidate):

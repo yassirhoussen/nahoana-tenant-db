@@ -11,6 +11,7 @@ _MAX_CONFLICT_ATTEMPTS = 6
 
 class PaymentDAO(BaseDAO):
     model_cls = Payment
+    requires_tenant = True  # tenant table: every method raises TenantNotSetError without a tenant
 
     @classmethod
     def save_with_claim(cls, payment):
@@ -19,6 +20,7 @@ class PaymentDAO(BaseDAO):
         transaction. Returns False, writing nothing, if the number is
         already claimed.
         """
+        cls._check_owner(payment, cls.require_tenant_id())
         payment.updated_at = datetime.now()
         claim = PaymentClaim(
             claim_key=PaymentClaim.key_for(payment.transaction_number),

@@ -166,7 +166,8 @@ async def create_payment():
     Create a new payment.
     Supports partial payments if order.allow_partial_payment is true.
     """
-    from src.business_logic.payment_logic import PaymentLogic, PaymentRejectedError
+    from src.business_logic.payment_logic import PaymentLogic
+    from src.exceptions import PaymentRejectedError
 
     data = await request.get_json()
     try:

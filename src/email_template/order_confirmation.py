@@ -1,3 +1,5 @@
+from src.config.tenant_settings import get_branding
+from src.utils.html_text import escape_html as h
 def generate_order_confirmation_email(data: dict) -> tuple[str, str]:
     """
     Generates a bilingual (FR primary / EN secondary) order confirmation email for the customer.
@@ -12,6 +14,14 @@ def generate_order_confirmation_email(data: dict) -> tuple[str, str]:
     Returns:
         tuple[str, str]: (plain_text_body, html_body)
     """
+    # Tenant branding (Phase 2): every brand value in this email comes from here.
+    b = data.get("branding") or get_branding()
+    brand, contact, phone = b["name"], b["contact_email"], b["phone"]
+    primary, light, page_bg = b["primary_color"], b["light_color"], b["background_color"]
+    footer_address = b["footer_address"]
+    website_href = b["website"] or f"mailto:{contact}"
+    website_label = b["website"].split("://", 1)[-1] if b["website"] else contact
+    contact_line = "  |  ".join(x for x in (contact, phone) if x)
     order = data.get("order", {})
     client = data.get("client", {})
     summary = data.get("summary", {})
@@ -65,13 +75,13 @@ def generate_order_confirmation_email(data: dict) -> tuple[str, str]:
             parts = cg.get("summary", "")
             if parts:
                 custom_text += f"\n      {group_name}: {parts}"
-                custom_html += f'<div style="font-size:11px;color:#888;margin-top:2px;padding-left:4px;">{group_name}: {parts}</div>'
+                custom_html += f'<div style="font-size:11px;color:#888;margin-top:2px;padding-left:4px;">{h(group_name)}: {h(parts)}</div>'
         items_text_lines.append(f"  • {label}  ×{qty}  =  ${subtotal}{custom_text}")
         items_html_rows.append(f"""
           <tr>
-            <td style="padding:7px 8px;border-bottom:1px solid #f0e8d8;">{label}{custom_html}</td>
-            <td style="padding:7px 8px;border-bottom:1px solid #f0e8d8;text-align:center;">{qty}</td>
-            <td style="padding:7px 8px;border-bottom:1px solid #f0e8d8;text-align:right;">${subtotal}</td>
+            <td style="padding:7px 8px;border-bottom:1px solid {light};">{h(label)}{custom_html}</td>
+            <td style="padding:7px 8px;border-bottom:1px solid {light};text-align:center;">{h(qty)}</td>
+            <td style="padding:7px 8px;border-bottom:1px solid {light};text-align:right;">${h(subtotal)}</td>
           </tr>""")
 
     items_text = "\n".join(items_text_lines) or "  (aucun article / no items)"
@@ -79,20 +89,20 @@ def generate_order_confirmation_email(data: dict) -> tuple[str, str]:
 
     discount_row_text = f"\n  Rabais / Discount        : -${discount_total}" if float(str(discount_total or 0)) > 0 else ""
     tip_row_text = f"\n  Pourboire / Tip          : ${tip_amount}" if float(str(tip_amount or 0)) > 0 else ""
-    discount_row_html = f'<tr><td style="padding:3px 0;color:#666;">Rabais / Discount</td><td style="text-align:right;color:#c0392b;">− ${discount_total}</td></tr>' if float(str(discount_total or 0)) > 0 else ""
-    tip_row_html = f'<tr><td style="padding:3px 0;color:#666;">Pourboire / Tip</td><td style="text-align:right;">${tip_amount}</td></tr>' if float(str(tip_amount or 0)) > 0 else ""
+    discount_row_html = f'<tr><td style="padding:3px 0;color:#666;">Rabais / Discount</td><td style="text-align:right;color:#c0392b;">− ${h(discount_total)}</td></tr>' if float(str(discount_total or 0)) > 0 else ""
+    tip_row_html = f'<tr><td style="padding:3px 0;color:#666;">Pourboire / Tip</td><td style="text-align:right;">${h(tip_amount)}</td></tr>' if float(str(tip_amount or 0)) > 0 else ""
 
     delivery_html = ""
     if is_delivery and address_line:
-        delivery_html = f'<tr><td style="color:#666;padding:3px 0;">Adresse / Address</td><td>{address_line}</td></tr>'
+        delivery_html = f'<tr><td style="color:#666;padding:3px 0;">Adresse / Address</td><td>{h(address_line)}</td></tr>'
     if delivery_note:
-        delivery_html += f'<tr><td style="color:#666;padding:3px 0;">Note</td><td style="font-style:italic;">{delivery_note}</td></tr>'
+        delivery_html += f'<tr><td style="color:#666;padding:3px 0;">Note</td><td style="font-style:italic;">{h(delivery_note)}</td></tr>'
 
     # ══════════════════════════════════════════════════════════════════════════
     # PLAIN TEXT
     # ══════════════════════════════════════════════════════════════════════════
     plain = f"""
-Merci pour votre commande Sweet Vanilla ! / Thank you for your Sweet Vanilla order!
+Merci pour votre commande {brand} ! / Thank you for your {brand} order!
 ====================================================================================
 
 Bonjour {client_name},
@@ -123,15 +133,33 @@ Voir votre commande / View your order:
 AVIS : Ceci n'est pas une facture.
 NOTE: This is not an invoice. A receipt will be sent upon payment.
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-Merci de magasiner chez Sweet Vanilla !
-Thank you for shopping at Sweet Vanilla!
+Merci de magasiner chez {brand} !
+Thank you for shopping at {brand}!
 
-hello@sweetvanilla.ca  |  +1-506-898-1684
+{contact_line}
 """.strip()
 
     # ══════════════════════════════════════════════════════════════════════════
     # HTML
     # ══════════════════════════════════════════════════════════════════════════
+    # Everything below goes into HTML: escape it (the plain text above stays raw).
+    header_brand = (
+        f'<img src="{h(b["logo_url"])}" alt="{h(brand)}" style="max-height:56px;max-width:240px;">'
+        if b["logo_url"] else h(brand)
+    )
+    primary = h(primary)
+    light = h(light)
+    page_bg = h(page_bg)
+    brand = h(brand)
+    contact = h(contact)
+    phone = h(phone)
+    client_name = h(client_name)
+    order_number = h(order_number)
+    delivery_date = h(delivery_date)
+    tax = h(tax)
+    total_after_charge = h(total_after_charge)
+    order_url = h(order_url)
+
     html = f"""<!DOCTYPE html>
 <html lang="fr">
 <head>
@@ -139,16 +167,16 @@ hello@sweetvanilla.ca  |  +1-506-898-1684
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Confirmation de commande #{order_number}</title>
 </head>
-<body style="margin:0;padding:0;background:#fdf6ee;font-family:Arial,sans-serif;color:#3d2b1f;">
-  <table width="100%" cellpadding="0" cellspacing="0" style="background:#fdf6ee;padding:24px 0;">
+<body style="margin:0;padding:0;background:{page_bg};font-family:Arial,sans-serif;color:#333333;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="background:{page_bg};padding:24px 0;">
     <tr><td align="center">
       <table width="600" cellpadding="0" cellspacing="0" style="background:#fff;border-radius:10px;overflow:hidden;box-shadow:0 2px 10px rgba(0,0,0,.08);">
 
         <!-- Header -->
         <tr>
-          <td style="background:#b5581a;padding:28px 32px;text-align:center;">
-            <h1 style="margin:0;color:#fff;font-size:24px;letter-spacing:0.5px;">Sweet Vanilla</h1>
-            <p style="margin:8px 0 0;color:#ffe0c2;font-size:14px;">
+          <td style="background:{primary};padding:28px 32px;text-align:center;">
+            <h1 style="margin:0;color:#fff;font-size:24px;letter-spacing:0.5px;">{header_brand}</h1>
+            <p style="margin:8px 0 0;color:#ffffff;font-size:14px;">
               Confirmation de commande &nbsp;·&nbsp; Order Confirmation
             </p>
           </td>
@@ -168,7 +196,7 @@ hello@sweetvanilla.ca  |  +1-506-898-1684
         <!-- Order meta -->
         <tr>
           <td style="padding:20px 32px 0;">
-            <h2 style="margin:0 0 12px;font-size:14px;color:#b5581a;border-bottom:2px solid #f5e0cc;padding-bottom:6px;text-transform:uppercase;letter-spacing:0.5px;">
+            <h2 style="margin:0 0 12px;font-size:14px;color:{primary};border-bottom:2px solid {light};padding-bottom:6px;text-transform:uppercase;letter-spacing:0.5px;">
               Commande / Order &nbsp;<span style="color:#888;font-weight:normal;">#{order_number}</span>
             </h2>
             <table width="100%" cellpadding="0" cellspacing="0" style="font-size:14px;">
@@ -182,15 +210,15 @@ hello@sweetvanilla.ca  |  +1-506-898-1684
         <!-- Items -->
         <tr>
           <td style="padding:20px 32px 0;">
-            <h2 style="margin:0 0 12px;font-size:14px;color:#b5581a;border-bottom:2px solid #f5e0cc;padding-bottom:6px;text-transform:uppercase;letter-spacing:0.5px;">
+            <h2 style="margin:0 0 12px;font-size:14px;color:{primary};border-bottom:2px solid {light};padding-bottom:6px;text-transform:uppercase;letter-spacing:0.5px;">
               Articles / Items
             </h2>
             <table width="100%" cellpadding="0" cellspacing="0" style="font-size:13px;border-collapse:collapse;">
               <thead>
-                <tr style="background:#fdf0e4;">
-                  <th style="padding:8px;text-align:left;border-bottom:2px solid #f5e0cc;">Article / Item</th>
-                  <th style="padding:8px;text-align:center;border-bottom:2px solid #f5e0cc;">Qté</th>
-                  <th style="padding:8px;text-align:right;border-bottom:2px solid #f5e0cc;">Sous-total</th>
+                <tr style="background:{light};">
+                  <th style="padding:8px;text-align:left;border-bottom:2px solid {light};">Article / Item</th>
+                  <th style="padding:8px;text-align:center;border-bottom:2px solid {light};">Qté</th>
+                  <th style="padding:8px;text-align:right;border-bottom:2px solid {light};">Sous-total</th>
                 </tr>
               </thead>
               <tbody>{items_html}</tbody>
@@ -205,9 +233,9 @@ hello@sweetvanilla.ca  |  +1-506-898-1684
               {discount_row_html}
               <tr><td style="padding:3px 0;color:#888;">Taxes / Tax</td><td style="text-align:right;">${tax}</td></tr>
               {tip_row_html}
-              <tr style="border-top:2px solid #b5581a;">
+              <tr style="border-top:2px solid {primary};">
                 <td style="padding:8px 0 4px;font-weight:bold;font-size:16px;">TOTAL</td>
-                <td style="text-align:right;font-weight:bold;font-size:16px;color:#b5581a;">${total_after_charge}</td>
+                <td style="text-align:right;font-weight:bold;font-size:16px;color:{primary};">${total_after_charge}</td>
               </tr>
             </table>
           </td>
@@ -230,7 +258,7 @@ hello@sweetvanilla.ca  |  +1-506-898-1684
         <!-- CTA -->
         {f'''<tr>
           <td style="padding:24px 32px;text-align:center;">
-            <a href="{order_url}" style="display:inline-block;background:#b5581a;color:#fff;text-decoration:none;padding:12px 28px;border-radius:6px;font-size:14px;font-weight:bold;">
+            <a href="{order_url}" style="display:inline-block;background:{primary};color:#fff;text-decoration:none;padding:12px 28px;border-radius:6px;font-size:14px;font-weight:bold;">
               Voir ma commande &nbsp;/&nbsp; View my order
             </a>
           </td>
@@ -238,10 +266,10 @@ hello@sweetvanilla.ca  |  +1-506-898-1684
 
         <!-- Footer -->
         <tr>
-          <td style="background:#fdf0e4;padding:16px 32px;text-align:center;font-size:12px;color:#aa7755;border-top:1px solid #f5e0cc;">
-            Merci de magasiner chez Sweet Vanilla ! &nbsp;·&nbsp; Thank you for shopping at Sweet Vanilla!<br>
-            <a href="mailto:hello@sweetvanilla.ca" style="color:#b5581a;">hello@sweetvanilla.ca</a>
-            &nbsp;·&nbsp; +1-506-898-1684
+          <td style="background:{light};padding:16px 32px;text-align:center;font-size:12px;color:#777777;border-top:1px solid {light};">
+            Merci de magasiner chez {brand} ! &nbsp;·&nbsp; Thank you for shopping at {brand}!<br>
+            <a href="mailto:{contact}" style="color:{primary};">{contact}</a>
+            {("&nbsp;·&nbsp; " + phone) if phone else ""}
           </td>
         </tr>
 

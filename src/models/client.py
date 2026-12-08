@@ -1,12 +1,14 @@
 from datetime import datetime
-import re
 
 from src.models.base_model import BaseModel
 from src.models.address import Address
 from src.models.constants import ClientType, ClientStatus
+from src.utils.model_fields import parse_datetime, to_iso, typed_list
+from src.utils.validators import is_valid_email, is_valid_phone_number
 
 
 class ClientNotes:
+    """A staff note on a client record."""
 
     def __init__(self, note=None, created_at=None, updated_at=None, user_id=None):
         self.note = note or ""
@@ -17,8 +19,8 @@ class ClientNotes:
     def to_dict(self):
         return {
             "note": self.note,
-            "created_at": self.created_at.isoformat() if self.created_at else None,
-            "updated_at": self.updated_at.isoformat() if self.updated_at else None,
+            "created_at": to_iso(self.created_at),
+            "updated_at": to_iso(self.updated_at),
             "user_id": self.user_id,
         }
 
@@ -26,16 +28,8 @@ class ClientNotes:
     def from_dict(cls, data):
         return cls(
             note=data.get("note", ""),
-            created_at=(
-                datetime.fromisoformat(data["created_at"])
-                if data.get("created_at")
-                else None
-            ),
-            updated_at=(
-                datetime.fromisoformat(data["updated_at"])
-                if data.get("updated_at")
-                else None
-            ),
+            created_at=parse_datetime(data.get("created_at")),
+            updated_at=parse_datetime(data.get("updated_at")),
             user_id=data.get("user_id", ""),
         )
 
@@ -124,28 +118,14 @@ class Client(BaseModel):
         if not data.get("email"):
             raise ValueError("Email is required")
         else:
-            if not cls.validate_email(data["email"]):
+            if not is_valid_email(data["email"]):
                 raise ValueError("Invalid email format")
         if not data.get("phone_number"):
             raise ValueError("Phone number is required")
         else:
-            if not cls.validate_phone_number(data["phone_number"]):
+            if not is_valid_phone_number(data["phone_number"]):
                 raise ValueError("Invalid phone number format")
         return True
-
-    @classmethod
-    def validate_email(cls, email):
-        email_regex = r"^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+$"
-        if re.match(email_regex, email):
-            return True
-        return False
-
-    @classmethod
-    def validate_phone_number(cls, phone_number):
-        phone_regex = r"^\+?[1-9]\d{1,14}$"
-        if re.match(phone_regex, phone_number):
-            return True
-        return False
 
     @classmethod
     def validate_billing_address(cls, billing_address):
@@ -166,28 +146,17 @@ class Client(BaseModel):
     def from_dict(cls, data):
         billing_address = (
             Address.from_dict(data["billing_address"])
-            if "billing_address" in data
+            if isinstance(data.get("billing_address"), dict)
             else None
         )
-        notes = []
-        if "notes" in data and data["notes"]:
-            if data["notes"] and isinstance(data["notes"], list):
-                notes = [
-                    ClientNotes.from_dict(note) if isinstance(note, dict) else note
-                    for note in data["notes"]
-                ]
-            else:
-                if isinstance(data["notes"], str) and data["notes"].strip():
-                    note = ClientNotes(
-                        note=data["Notes"],
-                        created_at=datetime.now(),
-                        updated_at=datetime.now(),
-                    )
-                    notes.append(note)
-
-        # Ensure billing_address has an address_id
-        if billing_address.address_id is None:
-            billing_address.address_id = Address.generate_object_id()
+        raw_notes = data.get("notes")
+        if isinstance(raw_notes, list):
+            notes = typed_list(ClientNotes, raw_notes)
+        elif isinstance(raw_notes, str) and raw_notes.strip():
+            # A single note sent as plain text.
+            notes = [ClientNotes(note=raw_notes, created_at=datetime.now(), updated_at=datetime.now())]
+        else:
+            notes = []
 
         return cls(
             client_id=data.get("client_id", cls.generate_object_id()),

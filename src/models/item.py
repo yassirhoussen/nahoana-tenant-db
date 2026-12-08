@@ -1,7 +1,7 @@
 from datetime import datetime
 from src.models.base_model import BaseModel
-from decimal import Decimal
 from src.models.constants import ItemStatus, ItemBundleType
+from src.utils.model_fields import typed_list
 from src.utils.utils import safe_decimal, safe_int, normalize_bool
 
 
@@ -67,7 +67,7 @@ class CustomizationGroup(BaseModel):
         self.max_quantity_per_choice = safe_int(max_quantity_per_choice) if max_quantity_per_choice is not None else None
         self.sort_order = safe_int(sort_order)
         self.status = status
-        self.choices = choices or []
+        self.choices = typed_list(CustomizationChoice, choices)
 
     def to_dict(self):
         return {
@@ -79,18 +79,11 @@ class CustomizationGroup(BaseModel):
             "max_quantity_per_choice": self.max_quantity_per_choice,
             "sort_order": self.sort_order,
             "status": self.status,
-            "choices": [
-                c.to_dict() if hasattr(c, "to_dict") else c
-                for c in self.choices
-            ],
+            "choices": [c.to_dict() for c in self.choices],
         }
 
     @classmethod
     def from_dict(cls, data):
-        choices = [
-            CustomizationChoice.from_dict(c) if isinstance(c, dict) else c
-            for c in data.get("choices", [])
-        ]
         return cls(
             customization_group_id=data.get("customization_group_id"),
             name=data.get("name"),
@@ -100,7 +93,7 @@ class CustomizationGroup(BaseModel):
             max_quantity_per_choice=data.get("max_quantity_per_choice"),
             sort_order=data.get("sort_order", 0),
             status=data.get("status", "active"),
-            choices=choices,
+            choices=data.get("choices") or [],
         )
 
 
@@ -130,6 +123,16 @@ class ItemImage(BaseModel):
             "image_id": self.image_id,
             "status": self.status,
         }
+
+    @classmethod
+    def from_dict(cls, data):
+        return cls(
+            url=data.get("url"),
+            image_id=data.get("image_id"),
+            image_buffer=data.get("image_buffer"),
+            sort_order=data.get("sort_order", 0),
+            status=data.get("status", ItemStatus.INACTIVE),
+        )
 
 
 class ItemSize(BaseModel):
@@ -164,6 +167,18 @@ class ItemSize(BaseModel):
             "bundle_available": self.bundle_available,
             "bundle_price": safe_decimal(self.bundle_price),
         }
+
+    @classmethod
+    def from_dict(cls, data):
+        return cls(
+            size_id=data.get("size_id"),
+            name=data.get("name"),
+            size=data.get("size"),
+            price=data.get("price", "0.00"),
+            status=data.get("status", ItemStatus.INACTIVE),
+            bundle_available=data.get("bundle_available", True),
+            bundle_price=data.get("bundle_price", "0.00"),
+        )
 
 
 class ItemOption(BaseModel):
@@ -205,6 +220,20 @@ class ItemOption(BaseModel):
             "sort_order": self.sort_order,
             "capacity": self.capacity,
         }
+
+    @classmethod
+    def from_dict(cls, data):
+        return cls(
+            option_id=data.get("option_id"),
+            name=data.get("name"),
+            price=data.get("price"),
+            status=data.get("status", ItemStatus.INACTIVE),
+            bundle_available=data.get("bundle_available", True),
+            bundle_price=data.get("bundle_price"),
+            capacity=data.get("capacity"),
+            price_range=data.get("price_range", "0"),
+            sort_order=data.get("sort_order"),
+        )
 
 
 class Item(BaseModel):
@@ -265,25 +294,60 @@ class Item(BaseModel):
         self.price = safe_decimal(price)
         self.description = description
         self.short_description = short_description or ""
-        self.images = images or []
+        self.images = images
         self.category_id = category_id
-        self.options = options or []
-        self.sizes = sizes or []
+        self.options = options
+        self.sizes = sizes
         self.sku = sku
         self.related_items = related_items or []
         self.status = status
         self.created_at = created_at or datetime.now()
         self.updated_at = updated_at or datetime.now()
         self.item_type = item_type
+        # Not typed yet: no defined shape and nothing reads it (stored as sent).
         self.combo_items = combo_items or []
         self.is_taxable = normalize_bool(is_taxable, True)
         self.is_front_visible = normalize_bool(is_front_visible, True)
-        self.customization_groups = customization_groups or []
+        self.customization_groups = customization_groups
         self.sort_order = sort_order
 
     @property
     def is_active(self):
         return self.status == ItemStatus.ACTIVE
+
+    # Typed embedded lists. The update handlers assign request values with
+    # setattr(), so they convert on every assignment, not only in from_dict.
+    @property
+    def options(self):
+        return self._options
+
+    @options.setter
+    def options(self, value):
+        self._options = typed_list(ItemOption, value)
+
+    @property
+    def sizes(self):
+        return self._sizes
+
+    @sizes.setter
+    def sizes(self, value):
+        self._sizes = typed_list(ItemSize, value)
+
+    @property
+    def images(self):
+        return self._images
+
+    @images.setter
+    def images(self, value):
+        self._images = typed_list(ItemImage, value)
+
+    @property
+    def customization_groups(self):
+        return self._customization_groups
+
+    @customization_groups.setter
+    def customization_groups(self, value):
+        self._customization_groups = typed_list(CustomizationGroup, value)
 
     @staticmethod
     def serialize_list(obj_list):
@@ -342,26 +406,6 @@ class Item(BaseModel):
 
     @classmethod
     def from_dict(cls, data):
-        options = [
-            ItemOption(**opt) if isinstance(opt, dict) else opt
-            for opt in data.get("options", [])
-        ]
-        sizes = [
-            ItemSize(**size) if isinstance(size, dict) else size
-            for size in data.get("sizes", [])
-        ]
-        images = [
-            ItemImage(**img) if isinstance(img, dict) else img
-            for img in data.get("images", [])
-        ]
-        combo_items = [
-            combo if isinstance(combo, dict) else combo
-            for combo in data.get("combo_items", [])
-        ]
-        customization_groups = [
-            CustomizationGroup.from_dict(g) if isinstance(g, dict) else g
-            for g in data.get("customization_groups", [])
-        ]
         return cls(
             item_id=data.get("item_id"),
             name=data.get("name"),
@@ -370,10 +414,10 @@ class Item(BaseModel):
             sku=data.get("sku", ""),
             description=data.get("description"),
             short_description=data.get("short_description", ""),
-            images=images,
+            images=data.get("images") or [],
             category_id=data.get("category_id"),
-            options=options,
-            sizes=sizes,
+            options=data.get("options") or [],
+            sizes=data.get("sizes") or [],
             related_items=data.get("related_items", []),
             status=data.get("status", ItemStatus.INACTIVE),
             created_at=(
@@ -387,13 +431,13 @@ class Item(BaseModel):
                 else None
             ),
             item_type=data.get("item_type", ItemBundleType.SINGLE),
-            combo_items=combo_items,
+            combo_items=data.get("combo_items") or [],
             is_taxable=data.get("is_taxable", True),
             # Records loaded from DynamoDB that pre-date this field default to False
             # (not visible on front end until explicitly set). New items created via
             # the constructor still default to True (see __init__).
             is_front_visible=data["is_front_visible"] if "is_front_visible" in data else False,
-            customization_groups=customization_groups,
+            customization_groups=data.get("customization_groups") or [],
             sort_order=(
                 int(data["sort_order"])
                 if data.get("sort_order") not in (None, "")

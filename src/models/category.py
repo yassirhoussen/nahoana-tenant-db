@@ -1,5 +1,6 @@
 from datetime import datetime
 from src.models.base_model import BaseModel
+from src.utils.model_fields import optional_int, parse_datetime
 from src.models.constants import CategoryStatus
 
 
@@ -68,31 +69,12 @@ class Category(BaseModel):
 
     @classmethod
     def from_dict(cls, data):
-        # Defensive: handle both string and datetime for created_at/updated_at
-        def parse_dt(val):
-            if val is None:
-                return None
-            if isinstance(val, datetime):
-                return val
-            try:
-                return datetime.fromisoformat(val)
-            except Exception:
-                return datetime.now()
-
-        def parse_sort_order(val):
-            if val is None or val == "":
-                return None
-            try:
-                return int(val)
-            except (TypeError, ValueError):
-                return None
-
         return cls(
             category_id=data.get("category_id"),
             name=data.get("name"),
             description=data.get("description"),
             status=data.get("status", CategoryStatus.INACTIVE),
-            created_at=parse_dt(data.get("created_at")),
-            updated_at=parse_dt(data.get("updated_at")),
-            sort_order=parse_sort_order(data.get("sort_order")),
+            created_at=parse_datetime(data.get("created_at"), on_error=datetime.now()),
+            updated_at=parse_datetime(data.get("updated_at"), on_error=datetime.now()),
+            sort_order=optional_int(data.get("sort_order")),
         )

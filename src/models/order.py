@@ -1,13 +1,10 @@
 from datetime import datetime
 from decimal import Decimal
-from src.business_logic.order_logic import DeliveryMethod
 from src.models.base_model import BaseModel
 from src.models.address import Address
 
-from src.dao.item_dao import ItemDAO
-from src.dao.client_dao import ClientDAO
-from src.dao.discount_dao import DiscountDAO
 from src.models.constants import OrderStatus, DeliveryMethod
+from src.utils.model_fields import typed_list
 from src.utils.utils import safe_decimal, safe_int, normalize_bool
 
 
@@ -74,6 +71,60 @@ class OrderOverride:
         )
 
 
+class CustomizationSelection:
+    """One chosen option inside a customization group, e.g. "Madagascar Vanilla" x2.
+    Names are snapshotted at order time (OrderLogic.snapshot_customizations), so
+    they stay as ordered even if the item master changes later."""
+
+    def __init__(self, choice_id, choice_name="", quantity=1):
+        self.choice_id = choice_id
+        self.choice_name = choice_name or ""
+        self.quantity = safe_int(quantity)
+
+    def to_dict(self):
+        return {
+            "choice_id": self.choice_id,
+            "choice_name": self.choice_name,
+            "quantity": self.quantity,
+        }
+
+    @classmethod
+    def from_dict(cls, data):
+        return cls(
+            choice_id=data.get("choice_id"),
+            choice_name=data.get("choice_name", ""),
+            quantity=data.get("quantity", 1),
+        )
+
+
+class OrderItemCustomization:
+    """The customer's selections for one customization group of an order line."""
+
+    def __init__(self, customization_group_id, group_name="", selections=None):
+        self.customization_group_id = customization_group_id
+        self.group_name = group_name or ""
+        self.selections = typed_list(CustomizationSelection, selections)
+
+    def summary(self):
+        """"Choice A ×1, Choice B ×2": the text shown under the line in emails and invoices."""
+        return ", ".join(f"{sel.choice_name} ×{sel.quantity}" for sel in self.selections)
+
+    def to_dict(self):
+        return {
+            "customization_group_id": self.customization_group_id,
+            "group_name": self.group_name,
+            "selections": [sel.to_dict() for sel in self.selections],
+        }
+
+    @classmethod
+    def from_dict(cls, data):
+        return cls(
+            customization_group_id=data.get("customization_group_id"),
+            group_name=data.get("group_name", ""),
+            selections=data.get("selections") or [],
+        )
+
+
 class OrderItem:
     def __init__(self, item_id, quantity, option_id="", price=None, is_taxable=True, customizations=None):
         self.item_id = item_id
@@ -81,7 +132,8 @@ class OrderItem:
         self.option_id = option_id  # Placeholder for any selected options or modifiers
         self.price = safe_decimal(price)  # Optional, can be calculated later
         self.is_taxable = normalize_bool(is_taxable, default=True)
-        self.customizations = customizations or None
+        # List of OrderItemCustomization, or None when the line has none.
+        self.customizations = typed_list(OrderItemCustomization, customizations) or None
 
     def to_dict(self):
         d = {
@@ -92,7 +144,7 @@ class OrderItem:
             "is_taxable": self.is_taxable,
         }
         if self.customizations:
-            d["customizations"] = self.customizations
+            d["customizations"] = [c.to_dict() for c in self.customizations]
         return d
 
     @classmethod
@@ -168,7 +220,7 @@ class Order(BaseModel):
         )  # Optional, can be generated later
         self.client_id = client_id
         # self.item_ids = item_ids  # List of item IDs
-        self.orderItems = orderItems or []  # List of OrderItem objects
+        self.orderItems = typed_list(OrderItem, orderItems)  # [OrderItem]
         self.discount_ids = discount_ids or []
         self.status = status
         self.delivery_date = delivery_date
@@ -176,18 +228,10 @@ class Order(BaseModel):
         self.created_at = created_at or datetime.now()
         self.updated_at = updated_at or datetime.now()
         self.delivery_method = delivery_method
-        # if isinstance(delivery_address, dict):
-        #     self.delivery_address = Address.from_dict(delivery_address)
-        # elif isinstance(delivery_address, Address):
-        #     self.delivery_address = delivery_address
-        # else:
-        #     raise ValueError("delivery_address must be an Address object or a dict")
         self.delivery_address = (
-            delivery_address  # Assume it's already an Address object or None
-        )
-        self.ovverride = (
-            ovverride if ovverride is not None else []
-        )  # List of OrderOverride objects
+            Address.from_dict(delivery_address) if isinstance(delivery_address, dict) else delivery_address
+        )  # Address or None
+        self.ovverride = typed_list(OrderOverride, ovverride)  # [OrderOverride]
         self.source = source or "in-store"  # "ecommerce" | "in-store"
         self.allow_partial_payment = normalize_bool(allow_partial_payment, default=False)
         self.access_token_hash = access_token_hash
@@ -199,10 +243,7 @@ class Order(BaseModel):
             "tenant_id": self.tenant_id,
             "order_number": self.order_number,
             "client_id": self.client_id,
-            "orderItems": [
-                item.to_dict() if hasattr(item, "to_dict") else item
-                for item in self.orderItems
-            ],
+            "orderItems": [item.to_dict() for item in self.orderItems],
             "discount_ids": self.discount_ids,
             "delivery_note": self.delivery_note,
             "status": self.status,
@@ -217,11 +258,7 @@ class Order(BaseModel):
             "allow_partial_payment": self.allow_partial_payment,
             "access_token_hash": self.access_token_hash,
             "active_order_link_exp": self.active_order_link_exp,
-            "ovverride": (
-                [override.to_dict() for override in self.ovverride]
-                if self.ovverride
-                else []
-            ),
+            "ovverride": [override.to_dict() for override in self.ovverride],
         }
 
     @classmethod
@@ -229,21 +266,14 @@ class Order(BaseModel):
         # Rebuild Address object if delivery_address is present as dict
         delivery_address = (
             Address.from_dict(data["delivery_address"])
-            if "delivery_address" in data
+            if isinstance(data.get("delivery_address"), dict)
             else None
         )
-
-        orderItems = []
-        if "orderItems" in data and data["orderItems"]:
-            orderItems = [
-                OrderItem.from_dict(oi) if isinstance(oi, dict) else oi
-                for oi in data["orderItems"]
-            ]
         return cls(
             order_id=data.get("order_id"),
             order_number=data.get("order_number"),
             client_id=data.get("client_id"),
-            orderItems=orderItems,
+            orderItems=data.get("orderItems") or [],
             discount_ids=data.get("discount_ids"),
             status=data.get("status"),
             delivery_address=delivery_address,
@@ -264,8 +294,5 @@ class Order(BaseModel):
             allow_partial_payment=data.get("allow_partial_payment", False),
             access_token_hash=data.get("access_token_hash"),
             active_order_link_exp=data.get("active_order_link_exp"),
-            ovverride=[
-                OrderOverride.from_dict(override)
-                for override in data.get("ovverride", [])
-            ],
+            ovverride=data.get("ovverride") or [],
         )

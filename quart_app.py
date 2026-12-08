@@ -40,7 +40,8 @@ from src.handlers.pay_link_management import pay_link_management
 
 # import config file
 from src.config.config import config
-from src.dao.tenant_dao import TenantApiKeyDAO, TenantDAO
+from src.dao.tenant_api_key_dao import TenantApiKeyDAO
+from src.dao.tenant_dao import TenantDAO
 from src.models.tenant_api_key import ApiKeyScope
 from src.utils.tenant_context import clear_current_tenant, set_current_tenant
 
@@ -127,7 +128,9 @@ async def check_api_key():
         return jsonify({"error": "Forbidden"}), 403
 
     if key_record.scope == ApiKeyScope.ECOM:
-        if (request.method, rule) not in ECOM_ALLOWED_ROUTES:
+        # Platform default + this tenant's ecom_allow - ecom_deny, never the
+        # platform's never-allowed routes (settings.api_access, 2.12).
+        if (request.method, rule) not in tenant.settings.api_access.ecom_routes(ECOM_ALLOWED_ROUTES):
             logger.warning(f"Ecom key denied for {request.method} {request.path}")
             return jsonify({"error": "Forbidden"}), 403
     elif key_record.scope != ApiKeyScope.ADMIN:

@@ -1,5 +1,6 @@
 from datetime import datetime
 from src.models.base_model import BaseModel
+from src.utils.model_fields import parse_datetime, to_iso
 
 
 class InquiryEmailStatus:
@@ -85,13 +86,6 @@ class Inquiry(BaseModel):
         self.updated_at = updated_at or datetime.now()
 
     def to_dict(self):
-        def _iso(val):
-            if val is None:
-                return None
-            if isinstance(val, datetime):
-                return val.isoformat()
-            return val
-
         return {
             "inquiry_id": self.inquiry_id,
             "tenant_id": self.tenant_id,
@@ -104,29 +98,19 @@ class Inquiry(BaseModel):
             "phone": self.phone,
             "expected_date": self.expected_date,
             "expected_location": self.expected_location,
-            "received_at": _iso(self.received_at),
-            "internal_email_sent_at": _iso(self.internal_email_sent_at),
+            "received_at": to_iso(self.received_at),
+            "internal_email_sent_at": to_iso(self.internal_email_sent_at),
             "internal_email_status": self.internal_email_status,
-            "customer_email_sent_at": _iso(self.customer_email_sent_at),
+            "customer_email_sent_at": to_iso(self.customer_email_sent_at),
             "customer_email_status": self.customer_email_status,
             "status": self.status,
-            "status_updated_at": _iso(self.status_updated_at),
-            "created_at": _iso(self.created_at),
-            "updated_at": _iso(self.updated_at),
+            "status_updated_at": to_iso(self.status_updated_at),
+            "created_at": to_iso(self.created_at),
+            "updated_at": to_iso(self.updated_at),
         }
 
     @classmethod
     def from_dict(cls, data):
-        def _dt(val):
-            if val is None:
-                return None
-            if isinstance(val, datetime):
-                return val
-            try:
-                return datetime.fromisoformat(val)
-            except Exception:
-                return None
-
         return cls(
             inquiry_id=data.get("inquiry_id"),
             client_id=data.get("client_id"),
@@ -138,13 +122,13 @@ class Inquiry(BaseModel):
             phone=data.get("phone"),
             expected_date=data.get("expected_date"),
             expected_location=data.get("expected_location"),
-            received_at=_dt(data.get("received_at")),
-            internal_email_sent_at=_dt(data.get("internal_email_sent_at")),
+            received_at=parse_datetime(data.get("received_at")),
+            internal_email_sent_at=parse_datetime(data.get("internal_email_sent_at")),
             internal_email_status=data.get("internal_email_status", InquiryEmailStatus.PENDING),
-            customer_email_sent_at=_dt(data.get("customer_email_sent_at")),
+            customer_email_sent_at=parse_datetime(data.get("customer_email_sent_at")),
             customer_email_status=data.get("customer_email_status", InquiryEmailStatus.PENDING),
             status=data.get("status"),
-            status_updated_at=_dt(data.get("status_updated_at")),
-            created_at=_dt(data.get("created_at")),
-            updated_at=_dt(data.get("updated_at")),
+            status_updated_at=parse_datetime(data.get("status_updated_at")),
+            created_at=parse_datetime(data.get("created_at")),
+            updated_at=parse_datetime(data.get("updated_at")),
         )
