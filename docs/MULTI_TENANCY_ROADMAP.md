@@ -1,6 +1,6 @@
 # Multi-Tenancy Roadmap: every phase to true multi-tenancy
 
-> Status (2026-12-07): **Phases 0 and 1 done** (uncommitted). Phases 2–10 are not started.
+> Status (2026-12-07): **Phases 0 and 1 done** (committed `9f6ecf7`). Phases 2–10 are not started.
 > Core design and rationale: [MULTI_TENANCY_REQUEST.md](MULTI_TENANCY_REQUEST.md).
 > Current state and next action: the "Resume here" block in [../WORK_STATE.md](../WORK_STATE.md).
 > **Per-phase records** (questions, answers, decisions, resolution): [multi-tenancy/](multi-tenancy/README.md).

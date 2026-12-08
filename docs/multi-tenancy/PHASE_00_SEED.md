@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Done** 2026-12-07 (not committed) |
+| Status | **Done** 2026-12-07 (committed `9f6ecf7`) |
 | Scope | [Roadmap, Phase 0](../MULTI_TENANCY_ROADMAP.md#phase-0-seed-done-2026-12-07) |
 | Next | [Phase 1](PHASE_01_TENANT_FOUNDATION.md) |
 

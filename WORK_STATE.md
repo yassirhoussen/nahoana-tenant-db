@@ -3,8 +3,7 @@
 ## Resume here
 
 **Project state (2026-12-07):** Phases 0 (seed) and **1 (tenant foundation)**
-are done, **nothing committed**. The remote
-`https://github.com/yassirhoussen/nahoana-tenant-db.git` is still empty.
+are done, **committed and pushed** to `main` (`9f6ecf7`, 2026-12-07).
 Phase 1: API key → tenant, tables per tenant, `tenant_id` stamped and checked
 on every record, fail-closed context. `tests/test_tenant_isolation.py` passes
 offline (moto); the seeded suites still pass. Nothing deployed.
@@ -68,15 +67,11 @@ that. Before any deploy:
 or Phase 3: 3.Q1–Q5 if AWS setup comes first) need answers before that work.
 
 **Next action:**
-1. Owner reviews the Phase 1 changes.
-2. Owner commits and pushes. Suggested message: "Seed from sw-db-lambda @
-   e180593 + multi-tenancy Phase 1 (tenant foundation)". Phase 0 was never
-   committed on its own; the pristine seed can always be reproduced with
-   `git -C <sw-db-lambda> archive e180593`.
-3. Copy `API_CONTRACT.md` (v7.0) to `nahoana-core-front` (owner, per that
+1. Copy `API_CONTRACT.md` (v7.0) to `nahoana-core-front` (owner, per that
    repo's working agreement).
-4. Then either Phase 2 (tenant settings and branding), or AWS setup and a
-   first deploy to the test function (see `TODO.md`).
+2. Answer the next phase's open questions, then either Phase 2 (tenant
+   settings and branding: 2.Q1–Q5) or AWS setup and a first deploy to the
+   test function (Phase 3: 3.Q1–Q5).
 
 ## Session log
 
@@ -191,3 +186,9 @@ or Phase 3: 3.Q1–Q5 if AWS setup comes first) need answers before that work.
 - The roadmap links each phase to its record. Phase 1's "as built" notes
   moved to its record. `CLAUDE.md` now requires recording answers and
   decisions there in the same turn.
+
+### 2026-12-07: first commit
+- `9f6ecf7` "Seed from sw-db-lambda @ e180593 + multi-tenancy Phase 1
+  (tenant foundation)", pushed to `origin/main` (the first commit on the
+  repo). Secret scan before committing: no AWS identifiers or keys;
+  `.deploy.env` stays ignored.

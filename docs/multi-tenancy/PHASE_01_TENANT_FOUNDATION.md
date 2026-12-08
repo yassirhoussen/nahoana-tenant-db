@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Done** 2026-12-07 (not committed, not deployed) |
+| Status | **Done** 2026-12-07 (committed `9f6ecf7`, not deployed) |
 | Scope | [Roadmap, Phase 1](../MULTI_TENANCY_ROADMAP.md#phase-1-tenant-foundation-done-2026-12-07) |
 | Previous / next | [Phase 0](PHASE_00_SEED.md) / [Phase 2](PHASE_02_SETTINGS_AND_BRANDING.md) |
 
@@ -28,7 +28,7 @@
 | 1.D8 | The isolation tests run on **moto** (in-process DynamoDB), added in `requirements-dev.txt`. | Docker isn't installed on the development machine. moto keeps the tests offline with no AWS needed. It's never shipped in the Lambda package. |
 | 1.D9 | Platform tables are created by a separate `POST /api/platform/setup-db` (platform key). `POST /api/setup-db` is tenant-admin only and creates that tenant's tables. | Platform operations need a platform credential, never a tenant one. |
 | 1.D10 | Scripts take a required `--tenant` (`src/utils/tenant_cli.py`). | There's no default tenant; a script must name the tables it touches. |
-| 1.D11 | Suggested a single commit covering Phases 0 and 1. | Phase 0 was never committed on its own. The pristine seed can be reproduced from `sw-db-lambda`'s commit `e180593`. |
+| 1.D11 | One commit covering Phases 0 and 1 (`9f6ecf7`, pushed 2026-12-07). | Phase 0 was never committed on its own. The pristine seed can be reproduced from `sw-db-lambda`'s commit `e180593`. |
 
 ## Resolution
 
