@@ -67,7 +67,7 @@ def validate_pay_link_token(request, invoice_id: str, scope: str):
     # single-use guarantee comes from PayLinkConsumptionDAO.create_if_absent's
     # conditional write, not this check — a race here is still possible and
     # is expected to be caught there.
-    if PayLinkConsumptionDAO.get_by_composite_key(invoice_id, exp) is not None:
+    if PayLinkConsumptionDAO.get({"invoice_id": invoice_id, "exp": int(exp)}) is not None:
         return None
 
     return invoice, exp

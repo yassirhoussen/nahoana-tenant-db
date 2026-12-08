@@ -12,18 +12,113 @@
 |---|---|---|---|
 | 3.1 | 2026-12-07 | Same AWS account as Sweet Vanilla, or a separate one? | **Same account.** The owner created the prod function `nahoana-tenant-db` in the same account and region as `sw-db-lambda`. Consequence: the effective table prefix must never be empty outside Sweet Vanilla's migration, and IAM must never grant Sweet Vanilla's unprefixed tables. |
 | 3.2 | 2026-12-07 | Is there a test function? | **Yes.** The owner created `test-nahoana-tenant-db` with **reserved concurrency 2** (512 MB, 900 s timeout). |
-| 3.Q1 → 3.3 | 2026-12-07 | Table naming: environment prefix per Lambda, and the tenant prefix convention? | **Every table of these two Lambdas starts with `nh_test_` (test) or `nh_` (prod)**, i.e. `TABLE_PREFIX=nh_test_` / `nh_`. Tenant prefix `<slug>_` follows: `nh_acme_Orders` (prod), `nh_test_acme_Orders` (test); platform tables `nh_Tenants` / `nh_test_Tenants`. |
+| 3.Q1 → 3.3 | 2026-12-07 | Table naming: environment prefix per Lambda, and the tenant prefix convention? | **Every table of these two Lambdas starts with `nh_test_` (test) or `nh_` (prod)**, i.e. `TABLE_PREFIX=nh_test_` / `nh_`. Tenant prefix `<slug>_` follows: `nh_acme_Orders` (prod), `nh_test_acme_Orders` (test); platform tables `nh_Tenants` / `nh_test_Tenants`. **The tenant-prefix part is superseded by 3.8 (shared tables); the environment prefixes stand.** |
+| 3.4 | 2026-12-07 | (Was 3.Q2) IAM: a pattern per Lambda, or one policy per tenant? | **A pattern per Lambda.** Prod role: `table/nh_*` and `table/nh_*/index/*`, with an explicit deny on `nh_test_*`. Test role: `table/nh_test_*` and its indexes only. No IAM change when a tenant is added. Gateway secrets (2.15), when a role needs them: `ssm:GetParameter` on `parameter/nh/<env>/tenants/*` plus `kms:Decrypt`, prod never on `/nh/test/*`. |
+| 3.5 | 2026-12-07 | (Was 3.Q3) Function settings? | **Both functions: Python 3.15, 15 min timeout (900 s), 512 MB memory, 512 MB ephemeral storage, reserved concurrency 2.** The build must produce dependencies for Python 3.15 on Lambda's Linux, not the build machine's (3.D3). |
+| 3.6 | 2026-12-07 | (Was 3.Q4) Which two test tenants? | **`alpha` and `beta`**: names "Alpha Test Bakery" / "Beta Test Shop", prefixes `alpha_` / `beta_` → tables `nh_test_alpha_Orders`, `nh_test_beta_Orders`. |
+| 3.7 | 2026-12-07 | (Was 3.Q5) Where do issued plaintext keys go? | **A text file.** The owner configures each consumer with its keys. `provision_tenant.py` writes the keys it issues to a git-ignored local text file (one per environment and tenant, owner-only permissions) instead of only printing them; that file is the handover. Only hashes are stored in DynamoDB. |
+| 3.8 | 2026-12-07 | (Owner clarification) Does each tenant get its own tables? | **No. That was never the intent.** All tenants share one set of tables per environment (`nh_test_Orders`, `nh_test_Categories`, …; `nh_Orders` … on prod), and each record belongs to its tenant through `tenant_id`. IDs stay plain (`orders_<random>`, `invoices_<random>`), never tenant-tagged. Supersedes the tenant-prefix half of 3.3 (`nh_acme_Orders`); the environment prefixes `nh_` / `nh_test_` stay. Design: [Preliminary change](#preliminary-change-shared-tables-proposed). |
 
 ## Open questions
 
-Answer these before or during the phase, then move each one into the table above with its date.
+None.
 
-| # | Question |
-|---|---|
-| 3.Q2 | IAM: a pattern per Lambda (prod `table/nh_*`, test `table/nh_test_*`) or one policy per tenant added at provisioning? Note `nh_*` also matches `nh_test_*`, so the prod role needs an explicit deny on `nh_test_*` to keep prod out of test tables. Sweet Vanilla's tables are unprefixed and match neither pattern. Gateway secrets (answer 2.15): whichever role reads them needs `ssm:GetParameter` on `parameter/nh/<env>/tenants/*` and `kms:Decrypt` for its key, the prod role never on `/nh/test/*`. |
-| 3.Q3 | Function settings for both functions: Python 3.13 (matching `sw-db-lambda`) or 3.15 as created? Memory and timeout for prod (currently 128 MB / 3 s)? Does prod also get reserved concurrency? |
-| 3.Q4 | Which two test tenants (names and prefixes) for the isolation run on real DynamoDB? |
-| 3.Q5 | Where are issued plaintext keys handed over and stored (password manager, git-ignored env file)? |
+## Preliminary change: shared tables (proposed)
+
+Status: **proposed 2026-12-07, to be built before the rest of Phase 3**
+(provisioning, deploy). Owner direction from 3.8, points 1–5 below; the
+assessment and design notes are mine, for the owner to confirm.
+
+**Why it must come first:** the code today gives each tenant its own 13 tables
+(`nh_test_alpha_Orders`, `nh_test_beta_Orders`, …: 28 tables for alpha and
+beta, 132 for 10 tenants on prod). Nothing is deployed or provisioned yet, so
+this is the cheapest moment to change the layout.
+
+**Target layout (test Lambda, alpha and beta):** 15 tables whatever the number
+of tenants: `nh_test_Tenants`, `nh_test_TenantApiKeys` (platform) and
+`nh_test_Categories`, `nh_test_Items`, `nh_test_Discounts`, `nh_test_Clients`,
+`nh_test_Orders`, `nh_test_Payments`, `nh_test_Invoices`, `nh_test_Markets`,
+`nh_test_Users`, `nh_test_Inquiries`, `nh_test_ClientCreditEntry`,
+`nh_test_PayLinkConsumption`, `nh_test_PaymentClaims`, each holding both
+tenants' records.
+
+| # | Owner direction | Assessment and design notes |
+|---|---|---|
+| P1 | **IDs: random part from 6 to 12 characters.** | Agreed. `generate_uuid` produces hex, so 12 hex characters = 48 bits (~2.8 × 10¹⁴ values): about 0.002 expected collisions per million records in one tenant, against ~3 per 10,000 at 6. Format unchanged: `orders_3f9a1c07b2de`. Also makes IDs much harder to guess (CLAUDE.md notes 6-character IDs are guessable). With P2, a cross-tenant overwrite becomes impossible anyway (different keys); P1 covers collisions inside one tenant. Contract note: IDs get longer; consumers must not assume 6 characters (`API_CONTRACT.md` revision when built). |
+| P2 | **`tenant_id` part of the primary key of every model; lookups by business values (code, SKU, email, order number, …) go through the tenant.** | Agreed. Design: **partition key `tenant_id`, sort key the model's ID** (`order_id`, `invoice_id`, …). Every read and write then names the tenant in the key, so reading or overwriting another tenant's record is impossible by construction, not just checked; the `tenant_id` check on read (Phase 1) stays as a second barrier. `BaseDAO` adds `tenant_id` to every key from the tenant context, so callers keep passing `{"order_id": …}`. Business-value indexes become **`tenant_id` + value** (e.g. `CodeIndex`: `tenant_id` / `code`), so two tenants can both have `WELCOME10`, the same SKU or the same client email; uniqueness checks (order and invoice numbers) are per tenant. Indexes concerned: `CodeIndex`, `SkuIndex`, `NameIndex`, `EmailIndex`, `UsernameIndex`, `OrderNumberIndex`, `InvoiceNumberIndex`, `TransactionNumberIndex`, `StatusIndex`, `CategoryIndex`, `ClientIdIndex`, `OrderIdIndex`, `InvoiceIdIndex`, `PaymentTypeIndex`, `RefundPaymentIdIndex`. **Exception: platform tables** (`Tenants`, `TenantApiKeys`, later `TenantSlugs`) keep their own keys, because they're read before the tenant is known (an API key is looked up by its hash to find the tenant). Throughput: all of a tenant's records share one partition-key value; DynamoDB splits hot key ranges by sort key, and at 2–10 small tenants this is far below the per-partition limits. No local secondary indexes (they'd cap a tenant at 10 GB). Possible later: AWS-level isolation with `dynamodb:LeadingKeys`, which needs the tenant as partition key, which this design provides. |
+| P3 | **A better way to implement lists.** | With P2, a list is a **Query on the tenant's partition** with DynamoDB's own cursor (`LastEvaluatedKey`): it reads only that tenant's records, never the whole table, and `limit` is exact (no more short pages after a filter on a scan). Date-ordered lists (orders, invoices, payments, clients, inquiries) get an index `tenant_id` + `created_at`; status filters an index `tenant_id` + `status#created_at` (or a filter on the date index where the volume is small). Categories and items keep their `sort_order` ordering by reading the tenant's partition and sorting in code (a few hundred rows per tenant). Free-text search (`?q`) still filters in code, but only within the tenant. Exact index list to be fixed per endpoint when built. |
+| P4 | **`PaymentClaims`: with `tenant_id` in the key, the cross-tenant clash is gone; same for reads.** | Agreed. Key becomes `tenant_id` + `txn#<number>`: the same Helcim or Square transaction number at two tenants (different merchant accounts) no longer blocks either one, and the atomic claim (`TransactWriteItems`) is unchanged. `PayLinkConsumption` becomes `tenant_id` + `<invoice_id>#<exp>`. Reads of every model are covered by P2. |
+| P5 | **Cache as `dict[tenant_id → dict]`**, each tenant's values in its own dictionary. | Agreed. Each tenant's cache is its own dictionary (LRU, with the per-tenant cap from 1.D14), and platform records sit under a separate platform entry. Two tenants' items, discount codes or anything else with the same key can't collide or evict each other, and the whole cache of one tenant can be dropped at once (on suspension or a settings change). The global cap stays: when it's reached, the least recently used tenant's oldest entries go first. Values are still stored and returned as copies; per-tenant TTLs (2.D18) unchanged. |
+
+**Where P2 is implemented (owner question, 2026-12-07): once, not per model.**
+Models keep declaring their key and indexes as today (`order_id`, `CodeIndex`
+on `code`, …). `BaseModel` derives the physical schema for every
+tenant-scoped model: partition key `tenant_id`, sort key the declared ID;
+each declared index becomes `tenant_id` + its declared partition attribute
+(a declared second attribute such as `status` becomes a filter). The one
+declared two-attribute table key (`PayLinkConsumption`: `invoice_id`, `exp`)
+gets a generated sort key `<invoice_id>#<exp>` by the same generic rule.
+`dynamodb_service` / `BaseDAO` add `tenant_id` from the tenant context to
+every get, put condition, delete, batch get and index query, and turn
+`scan()` into a query on the tenant's partition, so the ~40 handler
+`.scan()` calls and all `{"order_id": …}` keys stay as they are. Code that
+bypasses the shared layer moves into it:
+- *(Done, 3.D4.)* `PaymentClaimDAO.get_for_transaction` called DynamoDB directly because it
+  needs a **strongly consistent read** (a request that just lost the claim
+  race must see the winner's claim), and the shared `get` has no such option
+  and would serve it from the cache. Fix: a `consistent=True` option on the
+  shared get, which also skips the cache.
+- *(Done for today's key, 3.D4.)* `PayLinkConsumptionDAO.get_by_composite_key` worked around `BaseDAO.get`
+  not handling two-attribute keys. With the generated sort key
+  `<invoice_id>#<exp>` it becomes a plain `BaseDAO.get`, and
+  `PayLinkConsumption` gets `tenant_id` as partition key like every tenant
+  model (owner, 2026-12-07: a consumption record belongs to its tenant).
+- `scripts/backfill_payment_claims.py` scans the payments table directly.
+
+**Consumers (owner, 2026-12-07: "the BFF repo will need to account for
+that").** What the storefront BFF and the admin console must handle:
+- each tenant's own storefront / admin API key, which is what tells the
+  backend the tenant (already so since Phase 1);
+- IDs 12 characters long instead of 6 (P1): no 6-character assumptions in
+  routes, validation or storage;
+- nothing for `PayLinkConsumption` or `PaymentClaims`: they're internal to
+  the backend and never sent or received; the pay-link calls stay
+  `invoice_id` in the URL plus `X-Pay-Link-Token`, with the tenant taken
+  from the key.
+Listed in `API_CONTRACT.md` with the revision that ships P1/P2. Platform models
+(`tenant_scoped = False`) keep their declared keys.
+
+**Shared-throughput risk (owner question, 2026-12-07):** with on-demand
+capacity and 2–10 small tenants the DynamoDB risk is low; the real shared
+bottleneck is Lambda concurrency (2 reserved, 3.5), where one tenant's
+burst or a request stuck up to the 900 s timeout takes slots from every
+tenant. To handle in Phase 6: per-tenant rate limits (`429`), shorter
+outbound timeouts (geocoding, SES), throttling alarms, consumed capacity
+per tenant. DynamoDB specifics: a burst past twice the table's recent peak
+can be throttled briefly for all tenants; a throttled index throttles writes
+to its table; one tenant's partition is capped at ~1,000 writes/s and
+~3,000 reads/s per key range; AWS bills the shared table, so per-tenant cost
+needs metering (Phase 8). Whole-tenant reads (analytics) stay inside the
+tenant's partition after P3, never the whole table.
+
+**What goes away:** `Tenant.table_prefix` and its validation (3.D2, the
+reserved `test_`), per-tenant `setup-db` (tables are created once per
+environment, a platform operation), and per-tenant table creation in
+`provision_tenant.py` (it only writes the tenant, its keys and its settings).
+
+**Also affected:** the isolation tests (add: two tenants with the same ID, the
+same discount code, the same SKU, the same transaction number); Phase 6 (tenants
+share table throughput; on-demand capacity); Phase 7 (offboarding deletes a
+tenant's partition instead of dropping tables; a point-in-time restore is per
+table, so restoring one tenant means copying its partition out of a restored
+copy); Phase 10 (Sweet Vanilla's records are copied into the shared tables with
+`tenant_id` added, instead of pointing a tenant at its old tables); docs (Phase
+1 record, roadmap principles, design doc, `CLAUDE.md`, `WORK_STATE.md`
+decision 1).
+
+**Unchanged:** API key → tenant resolution, the tenant context, `tenant_id`
+stamping and the read check, tenant settings, human-readable order and invoice
+numbers, payloads (`API_CONTRACT.md` changes only for the longer IDs).
 
 ## Prerequisites
 
@@ -36,6 +131,8 @@ Answer these before or during the phase, then move each one into the table above
 |---|---|---|
 | 3.D1 | Enforced 3.3 in code (2026-12-07): in production, the Lambda refuses to start unless `TABLE_PREFIX` is `nh_` or `nh_test_` (`_check_table_prefix()` in `src/config/config.py`, checked at import). | The AWS account is shared with Sweet Vanilla, whose tables are unprefixed. With this rule no misconfiguration can reach them. A bad deployment fails on cold start instead of serving traffic. |
 | 3.D2 | Tenant prefixes are validated (`validate_table_prefix()` in `src/models/tenant.py`, applied by `TenantDAO.create/save`): lowercase letters, digits and `_`, starting with a letter, ending in `_`, 2–21 chars, never empty; `test_` reserved. `get_table_name()` also refuses an empty tenant prefix. | `test_` on the prod Lambda would produce `nh_test_…`, the test Lambda's namespace. An empty prefix would let a tenant's tables collide with the platform tables' naming. |
+| 3.D3 | (Planned, from 3.5) `build_lambda.sh` installs dependencies with the host's `pip3`, which on macOS fetches macOS wheels for the local Python. It must instead target Lambda: `--python-version 3.15 --platform manylinux2014_<arch> --only-binary=:all:`, with the architecture matching the functions'. `aiohttp` ships compiled extensions, so this matters. | A package built for the wrong Python or OS fails at cold start, or silently falls back to slower pure-Python code. |
+| 3.D4 | Done 2026-12-07 (owner request, ahead of the rest of the preliminary change): `PaymentClaimDAO` and `PayLinkConsumptionDAO` no longer bypass `BaseDAO`. `BaseDAO.get(key, consistent=False)` and `get_item_by_key(..., consistent=False)` take an optional strongly consistent read (`ConsistentRead=True`), which never reads or writes the cache. `BaseDAO.get` treats a dict holding every attribute of the table's key (one, or HASH + RANGE) as a direct key read. `PaymentClaimDAO.get_for_transaction` = `get(..., consistent=True)`; `PayLinkConsumptionDAO.get_by_composite_key` removed, callers use `PayLinkConsumptionDAO.get({"invoice_id": …, "exp": …})`. | One read path for every table, so the tenant check, the coming tenant key (P2) and the cache rules apply everywhere. Test: `check_consistent_and_composite_get` (`tests/test_typed_models_and_dao.py`). |
 
 ## Onboarding checklist items (from other phases)
 

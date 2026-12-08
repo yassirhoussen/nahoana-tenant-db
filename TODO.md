@@ -20,6 +20,7 @@ Phases come from `docs/MULTI_TENANCY_ROADMAP.md`, which holds the scope and exit
   - Never returns secrets, `table_prefix`, `legacy_token_secret`, `allow_untagged_records`, or API keys or their hashes.
   - Needs `Tenant.config_version` first. Optional: an `X-Tenant-Config-Version` response header on every console call, so the console notices changes without polling.
   - Spec: `docs/ADMIN_CONSOLE_TENANT_SETTINGS_REQUEST.md` §4.3 and §4.4. Add to `API_CONTRACT.md` when built.
+- `[missing]` **Phase 3 preliminary change: shared tables** (`tenant_id` in every primary key, 12-character IDs, tenant-keyed indexes and lists, `PaymentClaims` per tenant, per-tenant cache). Before anything else in Phase 3. Design: Phase 3 record, "Preliminary change".
 - `[missing]` Phase 3: provisioning and test environment (`provision_tenant.py`, test Lambda, IAM)
 - `[missing]` Phase 4: staff auth for the shared admin console (console key, tenant-scoped staff session, server-side roles)
 - `[missing]` Phase 5: localization (locales, currency, time zone, multi-component tax)
@@ -30,11 +31,11 @@ Phases come from `docs/MULTI_TENANCY_ROADMAP.md`, which holds the scope and exit
 - `[missing]` Phase 10: Sweet Vanilla migration
 - `[missing]` **Copy `API_CONTRACT.md` to `nahoana-core-front`** per the API Contract Sync rule. __BACKLOG__: deferred by the owner on 2026-12-07 until setup is complete (Phase 1 record, 1.4). The owner applies it in that repo.
 - `[missing]` **Before the first deploy to the prod function** (same AWS account as Sweet Vanilla):
-  - set the handler to `quart_app.handler`, and memory and timeout to working values
-  - align the Python runtime with the build
+  - set the handler to `quart_app.handler`; Python 3.15, 900 s timeout, 512 MB memory, 512 MB ephemeral storage, reserved concurrency 2 on both functions (Phase 3 record 3.5)
+  - build dependencies for Python 3.15 on Lambda's Linux, not the host's (3.D3)
   - set env vars: `X_API_KEY_PLATFORM`, `TABLE_PREFIX` (**`nh_` prod, `nh_test_` test**, enforced at startup), new token secrets (never Sweet Vanilla's), `SES_SHARED_SENDER` (a verified identity in the account, never Sweet Vanilla's)
   - create the platform tables (`POST /api/platform/setup-db`) and the first test tenant and its keys (by hand until `provision_tenant.py`, Phase 3), then its settings (`scripts/tenant_settings.py set` and `validate`)
-  - add IAM for DynamoDB on that prefix only, plus SES send
+  - add IAM for DynamoDB on that prefix only (`nh_*` with a deny on `nh_test_*` for prod; `nh_test_*` for test; indexes included, 3.4), plus SES send
   - test function exists (`test-nahoana-tenant-db`, reserved concurrency 2) and needs the same handler, runtime, env vars (its own `TABLE_PREFIX`, `nh_test_`) and IAM
 - `[idea]` `sw-db-lambda`'s untracked request docs at fork time
   (`CONSENT_RECORD_…`, `PAYMENT_IDEMPOTENCY_…`, `REPORTING_…`, etc., written

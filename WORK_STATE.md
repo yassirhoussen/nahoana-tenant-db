@@ -17,8 +17,11 @@ from Sweet Vanilla's `sw-db-lambda` @ `e180593`. Design:
 `docs/MULTI_TENANCY_REQUEST.md`.
 
 **Decisions (owner, 2026-12-07):**
-1. Multi-tenancy model: **one shared Lambda, tables per tenant**. The API key
-   identifies the tenant; the tenant's `table_prefix` selects its tables.
+1. Multi-tenancy model: **one shared Lambda, shared tables.** The API key
+   identifies the tenant; every record carries `tenant_id`, which becomes
+   part of each model's primary key. (Clarified 2026-12-07, Phase 3 record
+   3.8: tables per tenant was never the intent. The code still has tables
+   per tenant until the Phase 3 preliminary change is built.)
 2. Scale: 2–10 tenants in 12 months, onboarded by us (provisioning by script,
    no self-serve).
 3. **Do not change `sw-db-lambda`.** Build multi-tenancy in this new repo,
@@ -285,3 +288,20 @@ answers before that work.
   sub-domain (Phase 4 record 4.2, Phase 2 record 2.16).
 - Shared console built in `nahoana-tenant-admin` once all backend work is
   finalized, not now (4.3). Supersedes the console request's "now".
+
+### 2026-12-07: Phase 3 questions answered
+- 3.4 IAM: one pattern per Lambda (`nh_*` + deny `nh_test_*` / `nh_test_*`).
+- 3.5 Both functions: Python 3.15, 900 s, 512 MB memory, 512 MB ephemeral,
+  reserved concurrency 2. Build must target Lambda's Python/OS (3.D3).
+- 3.6 Test tenants `alpha` / `beta`.
+- 3.7 Issued keys go to a git-ignored text file (`.tenant-keys/`); the owner
+  configures each consumer with its keys.
+
+### 2026-12-07: shared tables clarification (Phase 3 preliminary change)
+- Owner: all tenants share one set of tables; records owned via `tenant_id`;
+  IDs stay plain (3.8). Supersedes the tenant-prefix half of 3.3.
+- Proposed design P1–P5 in the Phase 3 record: 12-character IDs,
+  `tenant_id` as partition key on every tenant model (business-value indexes
+  keyed by tenant), lists as queries on the tenant's partition,
+  `PaymentClaims` keyed by tenant, cache as one dictionary per tenant.
+  To build before provisioning and deploy.

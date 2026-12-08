@@ -152,13 +152,15 @@ def get_table(cls_or_name):
         _table_cache[table_name] = get_dynamodb().Table(table_name)
     return _table_cache[table_name]
 
-def get_item_by_key(cls_or_name, key):
+def get_item_by_key(cls_or_name, key, consistent=False):
     """
     Retrieve a single item by its primary key.
     If a class is passed, returns an instance; if a string, returns a dict.
+    consistent=True makes a strongly consistent read (sees every write that
+    completed before it; costs twice the read capacity).
     """
     table = get_table(cls_or_name)
-    response = table.get_item(Key=key)
+    response = table.get_item(Key=key, ConsistentRead=bool(consistent))
     item = response.get("Item")
     if not item:
         return item

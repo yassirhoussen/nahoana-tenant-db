@@ -138,6 +138,11 @@ class BaseDAO:
         return cls.model_cls.key_schema[0]["AttributeName"]
 
     @classmethod
+    def _key_attribute_names(cls) -> set:
+        """Every attribute of the table's primary key (one, or two for a HASH + RANGE key)."""
+        return {k["AttributeName"] for k in cls.model_cls.key_schema}
+
+    @classmethod
     def _extract_pk(cls, key) -> str | None:
         """Return the primary key value as a string if key is a simple single-PK lookup."""
         pk = cls._pk_name()
@@ -150,15 +155,22 @@ class BaseDAO:
     # ------ get ------
 
     @classmethod
-    def get(cls, key):
+    def get(cls, key, consistent=False):
         """
         Retrieve a single item or multiple items by their primary key(s).
         - If key is a list, fetch each item by its key (dict or string).
-        - If key is a dict, fetch a single item by key.
+        - If key is a dict, fetch a single item by key; a dict holding every
+          attribute of a two-attribute (HASH + RANGE) key is a direct key read.
         - If key is a string, fetch a single item by primary key attribute.
         Cache is checked/populated for simple single-PK lookups when cacheable=True.
+
+        consistent=True: strongly consistent read, for a caller that must see a
+        write that just completed (e.g. the winner of a race). It never reads
+        from or writes to the cache, so it always reflects the table.
         """
         tenant_id = cls.require_tenant_id()
+        if consistent:
+            return cls._get_from_db(key, consistent=True)
         if cls.cacheable:
             pk_val = cls._extract_pk(key)
             if pk_val:
@@ -176,32 +188,20 @@ class BaseDAO:
         return result
 
     @classmethod
-    def _get_from_db(cls, key):
+    def _get_from_db(cls, key, consistent=False):
+        pk_name = cls._pk_name()
         if isinstance(key, list):
-            results = []
-            for k in key:
-                if isinstance(k, dict):
-                    results.append(get_item_by_key(cls.model_cls, k))
-                else:
-                    pk_name = cls._pk_name()
-                    results.append(get_item_by_key(cls.model_cls, {pk_name: k}))
-            return results
-        elif isinstance(key, dict):
+            return [cls._get_from_db(k, consistent) for k in key]
+        if isinstance(key, dict):
+            if set(key) == cls._key_attribute_names():
+                # The full primary key (one attribute, or HASH + RANGE): direct read.
+                return get_item_by_key(cls.model_cls, key, consistent=consistent)
             values = list(key.values())
-            if isinstance(values, list) and len(values) > 1:
+            if len(values) > 1:
+                # Legacy: not a primary key, treated as a scan by the first attribute.
                 return scan_by_attribute(cls.model_cls, list(key.keys())[0], values)
-            else:
-                return get_item_by_key(cls.model_cls, key)
-        elif isinstance(key, str):
-            if hasattr(cls.model_cls, "key_schema") and cls.model_cls.key_schema:
-                pk_name = cls._pk_name()
-                return get_item_by_key(cls.model_cls, {pk_name: key})
-            else:
-                return get_item_by_key(cls.model_cls, key)
-        else:
-            pk_name = cls._pk_name()
-            return get_item_by_key(cls.model_cls, {pk_name: key})
-
+            return get_item_by_key(cls.model_cls, key, consistent=consistent)
+        return get_item_by_key(cls.model_cls, {pk_name: key}, consistent=consistent)
 
     @classmethod
     def batch_get(cls, ids_or_keys):

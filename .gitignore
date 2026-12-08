@@ -136,3 +136,5 @@ dmypy.json
 .idea
 # Deployment identifiers (ARNs, account ID): never commit
 .deploy.env
+# Plaintext tenant API keys written by provision_tenant.py (Phase 3, 3.7): never commit
+.tenant-keys/

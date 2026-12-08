@@ -59,6 +59,8 @@ from src.models.invoice import InvoiceItem, InvoiceItemCustomization, InvoiceLin
 from src.models.item import Item, ItemImage, ItemOption  # noqa: E402
 from src.models.market import Market, MarketExtraDate, MarketMessage  # noqa: E402
 from src.models.order import CustomizationSelection, Order, OrderItem, OrderItemCustomization  # noqa: E402
+from src.models.pay_link_consumption import PayLinkConsumption  # noqa: E402
+from src.models.payment_claim import PaymentClaim  # noqa: E402
 from src.models.tenant import Tenant  # noqa: E402
 from src.services import dynamodb_service as ds  # noqa: E402
 from src.utils.db_setup import setup_all_tables, setup_platform_tables  # noqa: E402
@@ -127,7 +129,7 @@ def check_dao_requires_tenant():
             expect(TenantNotSetError, lambda: fn(dao), f"{dao.__name__}.{name}")
     extra = {
         "PaymentClaimDAO.get_for_transaction": lambda: PaymentClaimDAO.get_for_transaction("t"),
-        "PayLinkConsumptionDAO.get_by_composite_key": lambda: PayLinkConsumptionDAO.get_by_composite_key("i", 1),
+        "PaymentClaimDAO.get(consistent=True)": lambda: PaymentClaimDAO.get({"claim_key": "t"}, consistent=True),
         "PaymentDAO.save_with_claim": lambda: PaymentDAO.save_with_claim(obj),
         "ClientCreditDAO.get_by_client_id": lambda: ClientCreditDAO.get_by_client_id("c"),
         "ClientCreditDAO.get_credit_balance": lambda: ClientCreditDAO.get_credit_balance("c"),
@@ -374,6 +376,67 @@ def check_market_typed_and_endpoints():
     print("PASS check_market_typed_and_endpoints")
 
 
+# ── BaseDAO.get: consistent reads and two-attribute keys ─────────────────────
+def check_consistent_and_composite_get():
+    from unittest.mock import patch
+    from src.services import cache as _cache
+
+    # consistent=True reaches DynamoDB as ConsistentRead=True; the default doesn't.
+    seen = []
+    real_get_table = ds.get_table
+
+    class Spy:
+        def __init__(self, table):
+            self._table = table
+
+        def get_item(self, **kwargs):
+            seen.append(kwargs.get("ConsistentRead"))
+            return self._table.get_item(**kwargs)
+
+        def __getattr__(self, name):
+            return getattr(self._table, name)
+
+    _cache.clear()
+    with tenant_scope(TENANTS["a"]):
+        claim = PaymentClaim(claim_key=PaymentClaim.key_for("TXN-1"), payment_id="payments_1")
+        PaymentClaimDAO.create(claim)
+        with patch.object(ds, "get_table", side_effect=lambda c: Spy(real_get_table(c))):
+            got = PaymentClaimDAO.get_for_transaction("TXN-1")
+            PaymentClaimDAO.get({"claim_key": claim.claim_key})
+        assert got is not None and got.payment_id == "payments_1", got
+        assert seen == [True, False], seen
+        assert PaymentClaimDAO.get_for_transaction("TXN-unknown") is None
+
+        # consistent=True bypasses the cache: it sees a change the cache doesn't.
+        cat = Category_new("Before")
+        CategoryDAO.create(cat)
+        assert CategoryDAO.get(cat.category_id).name == "Before"  # now cached
+        ds.get_dynamodb().Table("nh_test_a_Categories").update_item(
+            Key={"category_id": cat.category_id},
+            UpdateExpression="SET #n = :n", ExpressionAttributeNames={"#n": "name"},
+            ExpressionAttributeValues={":n": "After"},
+        )
+        assert CategoryDAO.get(cat.category_id).name == "Before", "default read is served from the cache"
+        assert CategoryDAO.get(cat.category_id, consistent=True).name == "After", "consistent read skips the cache"
+
+        # PayLinkConsumption: a (invoice_id, exp) key is a direct read through BaseDAO.get.
+        assert PayLinkConsumptionDAO.create_if_absent(
+            PayLinkConsumption(invoice_id="invoices_1", exp=1900000000, payment_id="payments_1"),
+            "attribute_not_exists(invoice_id)",
+        ) is True
+        row = PayLinkConsumptionDAO.get({"invoice_id": "invoices_1", "exp": 1900000000})
+        assert row is not None and row.payment_id == "payments_1", row
+        assert PayLinkConsumptionDAO.get({"invoice_id": "invoices_1", "exp": 1900000001}) is None
+
+    # Another tenant's row, planted in B's table, is refused on read.
+    ds.get_dynamodb().Table("nh_test_b_PayLinkConsumption").put_item(
+        Item={"invoice_id": "invoices_x", "exp": 1900000000, "tenant_id": "a"})
+    with tenant_scope(TENANTS["b"]):
+        expect(TenantMismatchError, lambda: PayLinkConsumptionDAO.get({"invoice_id": "invoices_x", "exp": 1900000000}),
+               "B reading a consumption row owned by A")
+    print("PASS check_consistent_and_composite_get")
+
+
 if __name__ == "__main__":
     try:
         setup()
@@ -388,6 +451,7 @@ if __name__ == "__main__":
         check_item_embedded_lists()
         check_client_from_dict()
         check_market_typed_and_endpoints()
+        check_consistent_and_composite_get()
         print("\nAll typed model and DAO checks passed.")
     finally:
         mock.stop()

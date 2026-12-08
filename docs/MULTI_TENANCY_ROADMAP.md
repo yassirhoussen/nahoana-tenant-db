@@ -1,6 +1,6 @@
 # Multi-Tenancy Roadmap: every phase to true multi-tenancy
 
-> Status (2026-12-07): **Phases 0, 1 and 2 done** and pushed to `main`; nothing deployed. Phase 2 has open follow-ups (admin console request). Phases 3–10 are not started.
+> Status (2026-12-07): **Phases 0, 1 and 2 done** and pushed to `main`; nothing deployed. Phase 2 has open follow-ups (admin console request). Phases 3–10 are not started. **2026-12-07: tables are shared by all tenants, not per tenant** (owner clarification, Phase 3 record 3.8); the per-tenant-table wording below is being revised with the Phase 3 preliminary change.
 > Core design and rationale: [MULTI_TENANCY_REQUEST.md](MULTI_TENANCY_REQUEST.md).
 > Current state and next action: the "Resume here" block in [../WORK_STATE.md](../WORK_STATE.md).
 > **Per-phase records** (questions, answers, decisions, resolution): [multi-tenancy/](multi-tenancy/README.md).
