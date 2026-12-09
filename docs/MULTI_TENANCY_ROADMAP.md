@@ -56,6 +56,7 @@ the following hold:
 | 2 | Tenant settings and branding | Nothing business-specific comes from env | 1 (**done 2026-12-07**) | [record](multi-tenancy/PHASE_02_SETTINGS_AND_BRANDING.md) |
 | 3 | Provisioning and test environment | A tenant can be created reliably on a real Lambda | 1, 2, AWS account decision | [record](multi-tenancy/PHASE_03_PROVISIONING_AND_TEST_ENV.md) |
 | 4 | Staff auth for the shared admin console | Staff of tenant A can only act in tenant A, with roles enforced | 1, 3 | [record](multi-tenancy/PHASE_04_STAFF_AUTH_SHARED_CONSOLE.md) |
+| 4B | Audit log | Every important action is recorded by the backend, in its own table, in the same transaction | 4 | [record](multi-tenancy/PHASE_04B_AUDIT_LOG.md) |
 | 5 | Localization | Tenants outside NB / Canada work correctly | 2 | [record](multi-tenancy/PHASE_05_LOCALIZATION.md) |
 | 6 | Observability and noisy-neighbour limits | Every tenant is visible on its own and can't degrade others | 1, 3 | [record](multi-tenancy/PHASE_06_OBSERVABILITY_AND_LIMITS.md) |
 | 7 | Tenant lifecycle | Suspend, rotate keys, offboard, export, migrate schemas | 3 | [record](multi-tenancy/PHASE_07_TENANT_LIFECYCLE.md) |
@@ -262,42 +263,111 @@ isolation suite passes against real DynamoDB.
 ## Phase 4: Staff auth for the shared admin console
 
 **Goal:** one admin console serves every tenant, and staff of tenant A can
-only ever act in tenant A, with roles enforced by the backend.
+only ever act in tenant A, with roles enforced by `nahoana-tenant-db`. `nahoana-tenant-admin`
+(`nahoana-tenant-admin`) decides the policy; `nahoana-tenant-db` enforces it
+(Phase 4 record 4.4, 4.5-4.13). `nahoana-tenant-admin`'s answers:
+`nahoana-tenant-admin/docs/STAFF_AUTH_MULTI_TENANT_REQUEST.md`.
 
 **Scope**
 - **Console key** (scope `console`, platform-level, held only by the shared
   admin console). On its own it can call only the login, OTP,
-  forgot/reset-password and logout routes.
-- **Tenant-aware login:** `/api/users/login` takes a tenant identifier
-  (slug from the console route `/t/<slug>/…`, Phase 4 record 4.2) plus email and password. The
-  OTP flow is unchanged. On success the backend returns a signed **staff
-  session**:
-  - claims: `tenant_id`, `user_id`, `role`, `exp`, `session_version`
-  - HMAC or JWT, with a platform secret `STAFF_SESSION_SECRET` (no default)
-- **Every other console call** sends the console key plus `X-Staff-Session`.
-  `check_api_key()` resolves the tenant from the session, never from the
-  console key, and checks that the user is still active and that
-  `session_version` matches.
-- **Revocation:** disabling a user, changing their role or resetting their
-  password bumps `session_version`, so existing sessions die on the next
-  call.
-- **Server-side role enforcement:** a shared console can't be trusted to
-  gate roles. Wire role checks per route (replace the unused `role_required`
-  in `src/services/auth_service.py` with a decorator that reads the staff
-  session). Map today's console role rules (`UserRole`) into a route → role
-  table.
+  forgot/reset-password and logout routes, and the public slug lookup.
+- **Tenant-aware login:** `POST /api/users/login` takes
+  `{tenant_slug, username, password}` (slug from `nahoana-tenant-admin` route
+  `/t/<slug>/…`, record 4.2). Forgot-password and reset-password also take
+  `tenant_slug`. Username and email are each unique within a tenant.
+- **Pre-OTP state is not a session:** when OTP is required, login returns a
+  short-lived challenge token that works only on verify-OTP and resend-OTP.
+- **Access token:** an opaque bearer token issued after login (and OTP),
+  stored hashed in a new sessions table. Sent as `Authorization: Bearer`
+  next to `nahoana-tenant-admin` key. **Revalidated on every call, with no caching of
+  the session or user reads:** token exists, not revoked or expired, user
+  active, tenant active, 4-hour cap holds. **Tenant and role come from the
+  backend's own records of that token and user**, never from the request.
+- **Lifecycle:** 30-minute token; `POST /api/users/token/refresh` extends the
+  same token when within 10 minutes of expiry, never beyond 4 hours from
+  login; `POST /api/users/logout` revokes it. Expiry, the cap and revocation
+  are enforced by `nahoana-tenant-db` alone.
+- **Revocation:** disable, role change, password reset (including forced
+  reset) and MFA change end all of a user's sessions.
+  `POST /api/users/<id>/revoke-sessions` (ADMIN or SUPER_ADMIN, same tenant,
+  target rank no higher than the caller's).
+- **OTP:** required when the user's `mfa` is not `none`; always for
+  SUPER_ADMIN (email OTP fallback). No remember-device in v1.
+- **Login limits, enforced by `nahoana-tenant-db`:** per tenant and username, 5
+  failed attempts in 15 minutes lock the account's login for 15 minutes; a
+  coarser per-IP limit across tenants; the same limits on verify-OTP,
+  forgot-password and reset-password. `X-Client-IP` and `X-Request-Id` from
+  `nahoana-tenant-admin` are trusted (record 4.9). The user record carries
+  `last_login_at`, `last_failed_login_at`, `failed_login_count`,
+  `locked_until`; `POST /api/users/<id>/unlock` (rank rules apply).
+- **Roles:** `VIEWER < MANAGER < ADMIN < SUPER_ADMIN`, fixed list. SUPER_ADMIN
+  is Nahoana-only (tenants have none); ADMIN is the tenant's top role and
+  manages its users. Backend-enforced guards: no granting a role above one's
+  own; no acting on a user ranked above oneself; no changing one's own role
+  or status; a tenant always keeps one active ADMIN; only a SUPER_ADMIN
+  session creates, changes or removes a SUPER_ADMIN account. Bulk user
+  create and update apply the same rules per entry.
+- **Route → minimum-role table, defined by `nahoana-tenant-admin`** and enforced by the
+  backend (replaces the unused `role_required` in
+  `src/services/auth_service.py`). `nahoana-tenant-db` publishes its route list for
+  `nahoana-tenant-admin` to assign roles to; unlisted routes are refused. A VIEWER may
+  write only: advance an order's status along its chain (never to
+  `Canceled`, never past the balance gate), and own-account actions. The
+  dashboard stats endpoint withholds money fields from VIEWER. Detailed role
+  management and record-level permissions: later (record 4.Q6).
+- **Tenant endpoints `nahoana-tenant-admin` needs:** public slug lookup
+  `GET /api/tenants/public/<slug>` (unknown and suspended answer identically),
+  `GET /api/tenants/current`, and `config_version` in the login and OTP
+  responses (backlog items from `ADMIN_CONSOLE_TENANT_SETTINGS_REQUEST.md`).
+  Writes for a feature the tenant has switched off are refused
+  (`FEATURE_DISABLED`).
+- **Errors:** the unified response shape (`{message, data}`), plus a
+  machine-readable `error_code` (`SESSION_EXPIRED`, `SESSION_REVOKED`,
+  `TENANT_SUSPENDED`, `ROLE_FORBIDDEN`, `FEATURE_DISABLED`). Replaces the
+  `{"error": …}` of the auth hook (TODO.md: one response structure).
+- **First users:** an operator script creates each tenant's first ADMIN and
+  any Nahoana SUPER_ADMIN account (no session exists at that point).
 - Tenant admin keys stay for scripts and integrations, and are never handed
-  to a browser.
-- **Out of scope here:** building or adapting the shared admin console
-  itself, which is a separate repo. This phase defines and documents its
-  contract in `API_CONTRACT.md`.
+  to a browser. The audit log is Phase 4B.
+- **Out of scope here:** building the shared admin console itself, which is a
+  separate repo built after `nahoana-tenant-db` is finalized (record 4.3). This phase
+  documents its contract in `API_CONTRACT.md`.
 
 **Exit criteria**
-1. A tenant A staff session can never reach tenant B data, even if a tenant
-   B ID is put in the URL.
-2. A `VIEWER` session is rejected (`403`) on write routes.
-3. Disabling a user kills their session within one call.
-4. The console key alone can't reach any data route.
+1. A tenant A session can never reach tenant B data, even if a tenant B ID is
+   put in the URL.
+2. A `VIEWER` session is rejected (`403`) on every write route except the
+   ones listed above.
+3. Disabling a user, or changing their role, kills their session on the next
+   call.
+4. `nahoana-tenant-admin` key alone can't reach any data route.
+5. Five failed logins lock the account; a revoked, expired or capped token
+   gets `401` with its `error_code`.
+6. Tests run every route as each role against the route table.
+
+## Phase 4B: Audit log
+
+**Goal:** every important action is recorded by `nahoana-tenant-db` itself, in its
+own table, in the same transaction as the action, so an action can't succeed
+without its record, and activity that bypasses `nahoana-tenant-admin` is recorded too.
+
+**Scope**
+- A separate append-only audit table, keyed by `tenant_id`. Each record
+  holds `tenant_id`, `user_id`, the request (ID, client IP, user agent) and
+  the payload of the action, with secrets never recorded.
+- Written in the same DynamoDB transaction as the action it records.
+- Events: authentication, passwords, users, money, orders, access by
+  Nahoana staff, tenant changes (list in
+  `nahoana-tenant-admin/docs/AUDIT_LOG_BACKEND_REQUEST.md`).
+- API, SUPER_ADMIN only: `GET /api/audit/events` and
+  `GET /api/audit/events/export`, tenant-scoped by the session, a window of at
+  most 30 days. Reading and exporting are themselves recorded.
+- Unknown-tenant login attempts: a platform-level table (open).
+- Retention and volume: open (record).
+
+**Exit criteria:** see `nahoana-tenant-admin/docs/AUDIT_LOG_BACKEND_REQUEST.md`
+(acceptance) and the phase record.
 
 ## Phase 5: Localization
 
@@ -335,7 +405,7 @@ or hide in another's traffic.
   requests, errors, latency, orders, payments and email sends. Alarms for
   error rate, `TenantMismatchError` (any occurrence is critical) and email
   failures.
-- **Rate limits:**
+- **Rate limits** (the login, OTP and password limits are in Phase 4):
   - per-tenant, per-scope fixed-window counter in DynamoDB (one conditional
     update per request); over the limit returns `429` with `Retry-After`
   - limits live in tenant settings, with platform defaults

@@ -45,7 +45,7 @@ async def create_discount():
     try:
         data = await request.get_json()
         if not data:
-            return error_response("Invalid JSON payload", 400)
+            return await error_response("Invalid JSON payload", 400)
         # Validate required fields
         required_fields = ['name', 'description', 'start_datetime', 'end_datetime', 'scope']
         match data.get('scope'):
@@ -98,7 +98,7 @@ async def get_discount(discount_id):
         return await success_response("record found successfully", discount.to_dict())
     except Exception as e:
         logger.error("Error in get_discount: %s", e)
-        return error_response(f"Error retrieving discount: {str(e)}", 500)
+        return await error_response(f"Error retrieving discount: {str(e)}", 500)
    
 @discount_management.route('/update/<discount_id>', methods=['PUT']) 
 async def update_discount(discount_id):
@@ -259,7 +259,7 @@ async def deactivate_discount(discount_id):
         return await success_response("discount deactivated", discount.to_dict())
     except Exception as e:
         print ("Error in deactivate_discount:", e)
-        return error_response(f"Error deactivating discount: {str(e)}", 500)
+        return await error_response(f"Error deactivating discount: {str(e)}", 500)
 
 @discount_management.route('/lookup', methods=['GET'])
 async def lookup_discount_by_code():

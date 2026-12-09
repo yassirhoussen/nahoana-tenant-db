@@ -150,7 +150,9 @@ numbers, payloads (`API_CONTRACT.md` changes only for the longer IDs).
 tenant (alpha) is usable end to end on the deployed test function
 (`tests/live_exit_check.py`, 30/30), and isolation holds against real
 DynamoDB (`tests/live_isolation_check.py`, 4/4). Follow-up before the first
-prod deploy (Phase 9): the prod role policy and prod env vars (TODO.md).
+prod deploy (Phase 9): `ENVIRONMENT=production` and reserved concurrency 2 on
+the prod function, then the deploy itself (TODO.md). Prod handler, env
+secrets and role policy are in place (2026-12-08).
 
 History: done (code, offline-tested): shared tables (3.D4, 3.D5),
 Lambda-targeted build (3.D3), `scripts/provision_tenant.py` (3.D6),
@@ -179,6 +181,7 @@ DynamoDB, and the exit criteria (roadmap).
 | 2026-12-08 | `tests/live_isolation_check.py` against the test function | First run: 3/4, `get/by/email` 500 (bug 1, 3.D9). After the fix and redeploy: **4/4 pass**, 5/5 records cleaned up; passed again after the final deploy |
 | 2026-12-08 | `tests/live_exit_check.py` as alpha | First runs stopped at bug 2 (item without SKU) and bug 3 (invoice number `INV-1796747679`). After both fixes and redeploy: **30/30 steps pass** — order `AL-261208-29264`, invoice `AL-261208-04429`, total 46.00 (2 × 20.00 + 15 %), deposit 20.00 + pay-link 26.00 → invoice Paid, order confirmation and inquiry emails sent by SES, beta refused on alpha's order, pay-link and order link |
 | 2026-12-08 | Offline suites after the three fixes (7 suites) | All pass; each new regression test fails without its fix |
+| 2026-12-08 | Prod function after the owner's changes (read-only; secrets compared by hash, never printed) | Handler `quart_app.handler`, `python3.15`, `x86_64`, 512 MB / 900 s / 512 MB ephemeral. Env: `TABLE_PREFIX=nh_`, `SES_SHARED_SENDER`, `X_API_KEY_PLATFORM`, `ORDER_LINK_TOKEN_SECRET`, `PAY_LINK_TOKEN_SECRET` (all three 256 characters and different from test's). Role inline policy `prod_dynamo-ses-db-nahoana-tenant` matches `deploy/iam/prod-role-policy.json` statement for statement. Public function URL (`AuthType NONE`; API key still required). **Missing:** `ENVIRONMENT=production` (without it the app runs as `development`: DynamoDB endpoint `http://localhost:8000`, every request fails, and the `nh_`-only startup guard is skipped) and **reserved concurrency 2** (3.5; test has it, prod has none). Code: still the console placeholder (nothing deployed) |
 | 2026-12-07 | `tenant_keys.py` (3.D7), offline against moto, `check_rotation` | Pass: list shows key_ids and no plaintext; issue; both keys work during the overlap; revoked key → `401` and replacement → `200`; keys-file line marked; refusals (already revoked, short prefix, unknown key, another tenant's key); last-key guard and `--allow-last`. All seven suites pass. |
 | 2026-12-07 | `provision_tenant.py` (3.D6), offline against moto, `tests/test_provision_tenant.py` | All 6 checks pass: refused before setup-db; new tenant (row, settings, 2 working keys in a 0600 file, only hashes stored, plaintext not printed); existing tenant (changes refused, `--issue-keys` appends and old keys keep working); 8 refusals with nothing written; no terminal and no `--yes` refused; second tenant gets its own file. The other 6 suites still pass. |
 | 2026-12-07 | Preliminary change (3.D5), offline against moto: `test_tenant_settings`, `test_tenant_isolation`, `test_payment_integrity`, `test_preorder_client_identity`, `test_typed_models_and_dao`, `test_email_escaping` | All pass |

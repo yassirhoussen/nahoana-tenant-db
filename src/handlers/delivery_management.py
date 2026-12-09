@@ -1,9 +1,9 @@
 import math
 
-from quart import Blueprint, jsonify, request
+from quart import Blueprint, request
 
 from src.utils.address_calc import geocode_address, haversine_distance
-from src.utils.response import success_response
+from src.utils.response import error_response, success_response
 from src.config.tenant_settings import delivery_pricing, store_coordinates
 import logging
 logger = logging.getLogger(__name__)
@@ -19,7 +19,7 @@ async def estimate_delivery():
 
     missing = [f for f in _REQUIRED_FIELDS if not body.get(f)]
     if missing:
-        return jsonify({"message": "Missing required address fields", "missing": missing}), 422
+        return await error_response("Missing required address fields", 422, missing=missing)
 
     pricing = delivery_pricing()
     store_lat, store_lon = store_coordinates()

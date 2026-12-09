@@ -11,6 +11,7 @@
 
 | Version | Date | Author | Summary |
 |---|---|---|---|
+| 7.7 | 2026-12-09 | Romy Lai (yha) | **One response structure, and user-route hardening (Phase 4 step 4.1, nahoana-tenant-db).** **Every JSON response**, success or error, is now `{"message", "data"}` (`data` is `null` on errors; `pagination`, `error_code`, `path`, `missing` and similar sit beside them); `GET /api/health` alone stays `{"status": "ok"}`. Changed shapes: the auth errors (`401`/`403`), `404`, `500` and `418` were `{"error": ...}`; `POST /api/items/create` answered `{"type", "message", "result"}`, now `{"message", "data": <item>}` (`201`); `POST /api/delivery/estimate` `422` and the deprecated `/api/admin/*` `410` keep their message in `message`; `POST /api/platform/setup-db` is `{"message", "data": {"tables", "errors"}}` (`500` when `errors` is not empty, `data` still present). **Users:** `POST /users/create` answers `{"message", "data": <user>}` (`201`; `200` when a deleted account is reactivated), not the bare user object, and reads only `username`, `email`, `first_name`/`firstname`, `last_name`/`lastname`, `phone`, `role`, `status`, `mfa`, `client_id` (the user ID is always generated; a password, one-time code, password hash or `tenant_id` in the payload is ignored); `role` defaults to `VIEWER` (was `USER`, which does not exist and failed). `PUT /users/update/<id>` accepts only the profile fields; `PUT /users/<id>/role`, `/status` and `/mfa` accept only their own field. Any other field returns `400` naming it (it used to be written onto the user, including role and password hash). `PUT /users/bulk-update` applies the same field list per entry. Names sent as `first_name`/`last_name` are now stored. `POST /users/verify-otp` answers `{"message", "data": {"redirect", "user"}}`. `POST /users/forgot-password` answers the same `200` (no `user_id`) whether or not the email is registered; `POST /users/reset-password` answers one generic `400` for a wrong code, an unknown email or an expired code. One-time codes and reset codes are stored hashed and are single use. `PUT /users/<id>/revoke-admin` demotes to `VIEWER` (it failed before). |
 | 7.6 | 2026-12-08 | Romy Lai (yha) | **Fixes found by the Phase 3 live checks (nahoana-tenant-db).** `POST /api/invoices/create`: `invoice_number` is now the documented per-tenant `<PREFIX>-<YYMMDD>-<5 digits>` (was `INV-<unix seconds>`, which could repeat within one second). `GET /api/invoices/generate/<order_id>` (preview): `invoice_number` is now `null` (the number is assigned when the invoice is saved; the old preview value never matched it). `GET /api/clients/get/by/email|phone/<value>`: returned `500` on every match; now `200` with one client (an active record before a merged one, then the oldest). `POST /api/items/create` without a `sku` no longer fails (`400`). Noted, unchanged: `POST /api/items/create` answers under `result`, not `data`. |
 | 7.5 | 2026-12-07 | Romy Lai (yha) | **Shared tables (Phase 3, nahoana-tenant-db).** All tenants' records now live in the same tables, keyed by `tenant_id` (taken from the API key, never from the request). **New IDs are longer:** `<table>_<12 hex characters>` (e.g. `orders_3f9a1c07b2de`) instead of 6; existing IDs are unchanged. Consumers must not assume an ID length. Two tenants may now use the same discount code, SKU, client email or gateway transaction number. **`POST /api/setup-db` removed** (and `SETUP_COMPLETED` with it): `POST /api/platform/setup-db` (platform key) creates every table of the environment, once. No other request/response shape changes. |
 | 7.4 | 2026-12-07 | Romy Lai (yha) | **Per-tenant storefront routes.** The routes the ecom (storefront) key may call can now differ per tenant: the default list plus routes the tenant has enabled, minus routes it has turned off. A call outside that set still returns `403`. Token-mint endpoints, `POST /api/setup-db`, and `/api/users/`, `/api/admin/`, `/api/platform/` routes can never be enabled for an ecom key. No request/response shape changes. |
@@ -78,7 +79,7 @@
 { "message": "Human readable string", "data": {} }
 ```
 
-Errors follow the same shape — `data` is omitted or `null`, `message` describes the failure.
+Errors use the same shape: `message` describes the failure and `data` is `null`. Extra keys sit beside them when a route has something more to say (`error_code`, `path`, `missing`, `pagination`). This holds for every endpoint, including the `401`/`403` of the API-key check, `404`, `500` and `418`; the one exception is `GET /api/health`, which answers `{"status": "ok"}`. Callers should read `message` for the text and never expect an `error` or `result` key.
 
 ---
 
@@ -1165,12 +1166,9 @@ Create one or more items. Accepts a single object or an array.
 
 **Response `201`**
 ```json
-{ "type": "success", "message": "Item created successfully", "result": { /* Item object or [items] */ } }
+{ "message": "Item created successfully", "data": { /* Item object */ } }
 ```
-**Note:** this endpoint answers under `result`, not `data` like the rest of
-the API (inherited from `sw-db-lambda`; kept as is so existing callers don't
-break, TODO.md). `sku` is optional: an item without one is simply not in
-the SKU index.
+`sku` is optional: an item without one is simply not in the SKU index. (Until 7.7 this endpoint answered `{"type", "message", "result"}`.)
 
 ---
 
@@ -2646,9 +2644,9 @@ Resend a new OTP to the user's email.
 { "email": "user@example.com" }
 ```
 
-**Response `200`**
+**Response `200`** (identical whether or not the email is registered; no `user_id`)
 ```json
-{ "message": "Password reset code sent", "data": { "user_id": "users_abc" } }
+{ "message": "If that email is registered, a reset code has been sent", "data": null }
 ```
 
 ---
@@ -2668,6 +2666,7 @@ Resend a new OTP to the user's email.
 ```json
 { "message": "Password reset successful, please log in again with new password", "data": { "redirect": "/login" } }
 ```
+A wrong code, an unknown email or an expired code all return the same `400` (`"Invalid or expired reset code"`). A reset code works once.
 
 ---
 
@@ -2685,26 +2684,28 @@ Clears session.
 ---
 
 ### POST `/create`
-Create a new user account. No password required in the payload — a random temporary hash is generated and a "Set your password" email is sent to the user with a link to `ADMIN_URL?email=...&reset_code=...`.
+Create a new user account. No password in the payload: a random temporary hash is generated and a "Set your password" email is sent with a link to `ADMIN_URL?email=...&reset_code=...`.
+
+Only these fields are read; anything else is ignored: `username`, `email` (both required), `first_name`/`firstname`, `last_name`/`lastname`, `phone`, `role`, `status`, `mfa`, `client_id`. The user ID is always generated (a `user_id` in the payload is ignored, so a request can never replace an existing user), and a password, password hash, one-time code, reset code or `tenant_id` is ignored.
 
 **Request**
 ```json
 {
   "username": "jdoe",
-  "email": "jdoe@sweetvanilla.ca",
+  "email": "jdoe@example.com",
   "role": "MANAGER",
   "mfa": "email",
   "first_name": "Jane",
   "last_name": "Doe"
 }
 ```
-`role` defaults to `USER`, `status` to `active`, `mfa` to `email` when omitted.
+`role` defaults to `VIEWER`, `status` to `active`, `mfa` to `email`. A `role`, `status` or `mfa` outside the allowed values returns `400`. Username and email must be unused in the tenant (`400`).
 
-If the email belongs to a previously-deleted account, that record is reactivated instead of creating a new one — a reset link is sent in both cases.
+If the email belongs to a previously deleted account, that record is reactivated (same `user_id`, old password discarded) instead of a new one being created; a set-password link is sent in both cases.
 
-**Response `201`** (new user) / **`200`** (deleted email reactivated)
+**Response `201`** (new user) / **`200`** (deleted account reactivated)
 ```json
-{ /* User object */ }
+{ "message": "User created", "data": { /* User object */ } }
 ```
 
 ---
@@ -2739,7 +2740,7 @@ Get user by ID.
 ---
 
 ### PUT `/update/<user_id>`
-Update user profile fields (first_name, last_name, email, phone). Role validation applied if `role` is included.
+Update user profile fields: `first_name`/`firstname`, `last_name`/`lastname`, `email`, `phone`. Any other field (role, status, mfa, password hash, ...) returns `400` naming it: those have their own routes. An email already used by another active user returns `400`.
 
 **Request**
 ```json
@@ -2753,7 +2754,7 @@ Update user profile fields (first_name, last_name, email, phone). Role validatio
 ```json
 { "role": "ADMIN" }
 ```
-**Valid roles:** `SUPER_ADMIN` · `ADMIN` · `MANAGER` · `VIEWER`
+**Valid roles:** `SUPER_ADMIN` · `ADMIN` · `MANAGER` · `VIEWER`. Only `role` is accepted; any other field returns `400`.
 
 ---
 
@@ -2762,7 +2763,7 @@ Update user profile fields (first_name, last_name, email, phone). Role validatio
 ```json
 { "mfa": "email" }
 ```
-**Valid values:** `none` · `email` · `sms` · `push` · `otp`
+**Valid values:** `none` · `email` · `sms` · `push` · `otp`. Only `mfa` is accepted.
 
 ---
 
@@ -2771,7 +2772,7 @@ Update user profile fields (first_name, last_name, email, phone). Role validatio
 ```json
 { "status": "active" }
 ```
-**Valid values:** `active` · `inactive` · `suspended` · `deleted`
+**Valid values:** `active` · `inactive` · `suspended` · `deleted`. Only `status` is accepted.
 
 ---
 
@@ -2786,7 +2787,7 @@ Grant the `ADMIN` role to a user.
 ---
 
 ### PUT `/<user_id>/revoke-admin`
-Revoke the `ADMIN` role from a user (demotes to `USER`). Returns `400` if the user is not currently an admin.
+Revoke the `ADMIN` role from a user (demotes to `VIEWER`). Returns `400` if the user is not currently an admin.
 
 **Response `200`**
 ```json
@@ -2806,13 +2807,13 @@ Soft-delete a user account (sets `status = deleted`).
 ---
 
 ### POST `/bulk-create`
-Create multiple user accounts in one request. Accepts a single object `{}` or an array `[{}, {}]`. Each entry follows the same rules as `POST /create`: `email` and `username` are required, uniqueness is enforced per entry, and a password-reset link email is sent to each successfully created user. Failed entries are collected in `errors[]`.
+Create multiple user accounts in one request. Accepts a single object `{}` or an array `[{}, {}]`. Each entry follows the same rules as `POST /create` (same readable fields, generated user IDs): `email` and `username` are required, uniqueness is enforced per entry (including between entries of the same request), and a password-reset link email is sent to each successfully created user. Failed entries are collected in `errors[]`.
 
 **Request**
 ```json
 [
   { "email": "alice@example.com", "username": "alice", "first_name": "Alice", "last_name": "Smith" },
-  { "email": "bob@example.com", "username": "bob", "first_name": "Bob", "last_name": "Jones", "role": "admin" }
+  { "email": "bob@example.com", "username": "bob", "first_name": "Bob", "last_name": "Jones", "role": "MANAGER" }
 ]
 ```
 
@@ -2830,7 +2831,7 @@ Create multiple user accounts in one request. Accepts a single object `{}` or an
 ---
 
 ### PUT `/bulk-update`
-Update multiple user accounts. Each entry must include `user_id`. Only provided fields are applied. Failed entries appear in `errors[]`.
+Update multiple user accounts. Each entry must include `user_id`. Only provided fields are applied, and only these: `first_name`/`firstname`, `last_name`/`lastname`, `email`, `phone`, `role`, `status`, `mfa` (values validated). An entry with any other field fails with that field named in `errors[]`.
 
 **Request**
 ```json
@@ -3714,29 +3715,33 @@ Each table runs independently — a failure on one is collected in `errors[]` wi
 **200 OK — all tables processed successfully**
 ```json
 {
-  "status": "success",
-  "tables": [
-    { "table": "nh_test_Tenants", "status": "created" },
-    { "table": "nh_test_Items", "status": "skipped", "reason": "table exists and has data" },
-    { "table": "nh_test_Discounts", "status": "skipped", "reason": "table exists (empty)" }
-  ],
-  "errors": []
+  "message": "Tables are ready",
+  "data": {
+    "tables": [
+      { "table": "nh_test_Tenants", "status": "created" },
+      { "table": "nh_test_Items", "status": "skipped", "reason": "table exists and has data" },
+      { "table": "nh_test_Discounts", "status": "skipped", "reason": "table exists (empty)" }
+    ],
+    "errors": []
+  }
 }
 ```
 
 **500 Internal Server Error — one or more tables failed**
 
-HTTP status is `500` only when `errors[]` is non-empty. Successfully processed tables are still included in `tables[]`.
+HTTP status is `500` only when `data.errors[]` is non-empty. Successfully processed tables are still included in `data.tables[]`.
 
 ```json
 {
-  "status": "error",
-  "tables": [
-    { "table": "nh_test_Categories", "status": "created" }
-  ],
-  "errors": [
-    { "table": "nh_test_Orders", "error": "..." }
-  ]
+  "message": "Some tables could not be created",
+  "data": {
+    "tables": [
+      { "table": "nh_test_Categories", "status": "created" }
+    ],
+    "errors": [
+      { "table": "nh_test_Orders", "error": "..." }
+    ]
+  }
 }
 ```
 

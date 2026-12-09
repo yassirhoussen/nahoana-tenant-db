@@ -1,6 +1,6 @@
 import json
 import traceback
-from quart import Blueprint, jsonify, request
+from quart import Blueprint, request
 from src.dao.category_dao import CategoryDAO
 from src.utils.response import success_response, error_response
 from src.models.item import Item, ItemImage, ItemSize, ItemOption, CustomizationGroup, CustomizationChoice
@@ -75,7 +75,7 @@ async def create_item():
         data = await request.get_json()
         logger.debug(f"Received data for item creation: {data}")
         if not data:
-            return jsonify({"type": "error", "message": "No data provided"}), 400
+            return await error_response("No data provided", 400)
         if not data.get("item_id"):
             data["item_id"] = (
                 Item.generate_object_id()
@@ -88,22 +88,10 @@ async def create_item():
             item.sort_order = _next_item_sort_order(item.category_id)
         _assign_option_append_sort_order(item.options)
         ItemDAO.create(item)
-        return (
-            jsonify(
-                {
-                    "type": "success",
-                    "message": "Item created successfully",
-                    "result": item.to_dict(),
-                }
-            ),
-            201,
-        )
+        return await success_response("Item created successfully", item.to_dict(), 201)
     except Exception as e:
         logger.error("Error creating item: %s", e)
-        return (
-            jsonify({"type": "error", "message": f"Error creating item: {str(e)}"}),
-            400,
-        )
+        return await error_response(f"Error creating item: {str(e)}", 400)
 
 
 @item_management.route("/create-item-option", methods=["POST"])

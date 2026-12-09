@@ -389,3 +389,30 @@ answers before that work.
 - Owner request: one response structure for every endpoint, added to
   TODO.md (absorbs the `items/create` `result` item; survey of today's
   shapes and three missing `await`s in `discount_management.py`).
+- Prod function set up by the owner (handler, env secrets distinct from
+  test's, role policy matching the template), verified read-only. Missing:
+  `ENVIRONMENT=production` and reserved concurrency 2 (TODO.md).- Owner decision 2026-12-08: no prod deploy until Phase 9. The prod function
+  stays on the placeholder code; ENVIRONMENT=production and reserved
+  concurrency 2 are on the TODO.md prod checklist for then.
+- 2026-12-09: admin console answered the Phase 4 questions
+  (`nahoana-tenant-admin/docs/STAFF_AUTH_MULTI_TENANT_REQUEST.md`). Owner
+  decisions recorded as 4.5-4.13: stored bearer token revalidated per call
+  (session/user reads uncached), `X-Client-IP` trusted, unified error shape,
+  audit log split into Phase 4B (same transaction, separate table), operator
+  script for first users, console defines the route -> role table. Open:
+  4.Q6 (record-level permissions, draft later), 4.Q7-4.Q9. Nothing built yet.
+- 2026-12-09: **Phase 4 step 4.1 done** (user-route fixes + one response
+  structure; record 4.D2-4.D3, API_CONTRACT v7.7, nine suites pass offline).
+  Decisions 4.14-4.20 recorded (owner agreed hashing codes, shipping the
+  fixes first, repo names everywhere). Not committed. Next: 4.2 (tenant slug,
+  slug table, `GET /api/tenants/public/<slug>`, `GET /api/tenants/current`,
+  `config_version`), then 4.3 sessions/login/OTP/refresh/logout +
+  `check_api_key()` + claim rows, 4.4 lockout and IP limits, 4.5 route table
+  and guards, 4.6 first-user script, 4.7 tests and contract. Open: 4.Q6
+  (record-level permissions, draft later), 4.Q10 (password rules, for
+  `nahoana-tenant-admin`). Test venv: the scratchpad `venv` (moto, quart).
+- 2026-12-09: decision 4.21 (uniqueness = within a tenant, enforced by claim
+  rows; case rules proposed, to confirm) and 4.22 (requirements note written
+  to `nahoana-tenant-admin/docs/NAHOANA_TENANT_DB_REQUIREMENTS_FOR_ADMIN.md`;
+  update it at each Phase 4 step). Claim rows move from step 4.3 to the
+  start of 4.3's user work (needs the user model change first).

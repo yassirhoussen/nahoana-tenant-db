@@ -204,6 +204,8 @@ class UserRole:
     ADMIN = "ADMIN"
     MANAGER = "MANAGER"
     VIEWER = "VIEWER"
+    # Ascending privilege: a higher index outranks a lower one.
+    ALL = (VIEWER, MANAGER, ADMIN, SUPER_ADMIN)
 
 
 class UserMFA:
@@ -212,6 +214,7 @@ class UserMFA:
     SMS = "sms"
     PUSH = "push"
     OTP = "otp"
+    ALL = (NONE, EMAIL, SMS, PUSH, OTP)
 
 
 class UserStatus:
@@ -219,3 +222,4 @@ class UserStatus:
     INACTIVE = "inactive"
     SUSPENDED = "suspended"
     DELETED = "deleted"
+    ALL = (ACTIVE, INACTIVE, SUSPENDED, DELETED)

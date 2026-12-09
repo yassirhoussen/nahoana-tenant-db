@@ -16,30 +16,25 @@ Phases come from `docs/MULTI_TENANCY_ROADMAP.md`, which holds the scope and exit
 
 - `[missing]` Phase 2 follow-ups (admin console request): feature-flag enforcement, `TenantSlugs` + `Tenant.slug`, `Tenant.config_version`. Details: Phase 2 record, Follow-ups.
 - `[missing]` **`GET /api/tenants/current`**: returns the current tenant's `tenant` block (the same one login will return) so the shared admin console can load its tenant's settings, branding and feature flags. __BACKLOG__ (owner, 2026-12-07): must be built before the admin console request work is considered done.
-  - Auth: admin key until Phase 4, then console key plus `X-Staff-Session`; the tenant comes from the key or session, never from the request.
+  - Auth: admin key until Phase 4, then console key plus `Authorization: Bearer` staff token; the tenant comes from the key or session, never from the request.
   - Never returns secrets, `legacy_token_secret`, or API keys or their hashes.
   - Needs `Tenant.config_version` first. Optional: an `X-Tenant-Config-Version` response header on every console call, so the console notices changes without polling.
   - Spec: `docs/ADMIN_CONSOLE_TENANT_SETTINGS_REQUEST.md` §4.3 and §4.4. Add to `API_CONTRACT.md` when built.
-- `[missing]` Phase 4: staff auth for the shared admin console (console key, tenant-scoped staff session, server-side roles)
+- `[missing]` Phase 4: staff auth for the shared admin console (console key, stored bearer token revalidated per call, lockout, server-side roles from the console's route table). Phase 4B: audit log.
 - `[missing]` Phase 5: localization (locales, currency, time zone, multi-component tax)
 - `[missing]` Phase 6: observability and noisy-neighbour limits (tenant-tagged logs and metrics, rate limits, email caps)
 - `[missing]` Phase 7: tenant lifecycle (platform API, suspend/rotate, offboarding export, PITR, migration runner)
 - `[missing]` Phase 8: usage metering (`UsageRecords`, platform usage report)
 - `[missing]` Phase 9: first production tenant (go-live runbook and gate)
 - `[missing]` Phase 10: Sweet Vanilla migration
-- `[missing]` **One response structure for every endpoint** (owner request, 2026-12-08). Every response, success or error, from a handler, the auth hook or an error handler, uses the same envelope, built only by `src/utils/response.py`. Today (survey 2026-12-08):
-  - most handlers (≈670 calls) use `success_response` → `{"message", "data"[, "pagination"]}` and `error_response` → `{"message", ...extra}`
-  - 43 raw `jsonify(...)` calls in `item_management.py`, `user_management.py`, `delivery_management.py`, `admin_management.py`, with their own shapes: `{"type": "success", "message", "result"}` (`POST /api/items/create`, documented in API_CONTRACT v7.6), `{"type": "error", "message"}`
-  - the auth hook and error handlers in `quart_app.py` answer `{"error": "Unauthorized" | "Forbidden" | ...}` (401/403/404/405/500), not `{"message": ...}`
-  - **bug:** three `return error_response(...)` without `await` in `discount_management.py` (lines 48, 101, 262) return a coroutine instead of a response; fix with the rest
-  To do: define the envelope once (e.g. success `{"message", "data", "pagination"?}`, error `{"message", "code"?, "details"?}`, always JSON, same keys whatever the status) in API_CONTRACT and CLAUDE.md; move every handler, the auth hook and the error handlers to the helpers; add a test that walks every route's responses and checks the shape. A contract change for the consumers: do it before the shared admin console and core-front are built against today's shapes, version it in API_CONTRACT, and drop the `result` fallback in `tests/live_exit_check.py` afterwards.
-- `[missing]` Apply the prod role policy (`deploy/iam/prod-role-policy.json`, Phase 3 record 3.D8) before the first prod deploy (Phase 9). The test role and operator policies are applied.
 - `[missing]` **Copy `API_CONTRACT.md` to `nahoana-core-front`** per the API Contract Sync rule. __BACKLOG__: deferred by the owner on 2026-12-07 until setup is complete (Phase 1 record, 1.4). The owner applies it in that repo.
-- `[missing]` **Before the first deploy to the prod function** (same AWS account as Sweet Vanilla):
-  - set the handler to `quart_app.handler`; Python 3.15, 900 s timeout, 512 MB memory, 512 MB ephemeral storage, reserved concurrency 2 on both functions (Phase 3 record 3.5)
-  - set env vars: `X_API_KEY_PLATFORM`, `TABLE_PREFIX=nh_` (enforced at startup), `ORDER_LINK_TOKEN_SECRET` / `PAY_LINK_TOKEN_SECRET` (new, different from test's, never Sweet Vanilla's), `SES_SHARED_SENDER` (verified, never Sweet Vanilla's)
-  - create every table once (`POST /api/platform/setup-db`; ~80 s, so give the client a long timeout), then each tenant and its keys (`scripts/provision_tenant.py --env-file .env`), then its settings (`scripts/tenant_settings.py --env-file .env … set` and `validate`); the operator user needs a prod equivalent of `deploy/iam/operator-test-policy.json` for `nh_*`
-  - apply `deploy/iam/prod-role-policy.json` to the prod role (3.D8)
+- `[missing]` **Before the first deploy to the prod function** (same AWS account as Sweet Vanilla; deferred to Phase 9, owner 2026-12-08). Done 2026-12-08 (owner, verified read-only): handler `quart_app.handler`, runtime and sizes (3.5), `TABLE_PREFIX=nh_`, `X_API_KEY_PLATFORM`, `ORDER_LINK_TOKEN_SECRET` / `PAY_LINK_TOKEN_SECRET` (different from test's), `SES_SHARED_SENDER`, role policy (matches `deploy/iam/prod-role-policy.json`). Left:
+  - **set `ENVIRONMENT=production`** on the prod function: without it the app runs as `development` (DynamoDB endpoint `http://localhost:8000`, so every request fails, and the `nh_`-only startup guard is skipped)
+  - **reserved concurrency 2** on the prod function (3.5; currently none)
+  - deploy: `build_lambda.sh --stage prod --func_name <prod> …` (asks for approval), then `GET /api/health`
+  - create every table once (`POST /api/platform/setup-db`; ~80 s, so give the client a long timeout)
+  - each tenant and its keys (`scripts/provision_tenant.py --env-file .env`), then its settings (`scripts/tenant_settings.py --env-file .env … set` and `validate`); the operator user needs a prod equivalent of `deploy/iam/operator-test-policy.json` for `nh_*` (minus `nh_test_*`) only when that's needed (Phase 9)
+  - a tenant with its own sender: add its SES identity to both roles' SES statement
   - (the test function is fully set up and passed the Phase 3 exit check, 2026-12-08: use it as the reference)
 - `[idea]` `sw-db-lambda`'s untracked request docs at fork time
   (`CONSENT_RECORD_…`, `PAYMENT_IDEMPOTENCY_…`, `REPORTING_…`, etc., written
@@ -357,7 +352,7 @@ Options in priority order:
 - **Pre-aggregated stats table** — a scheduled Lambda writes hourly/daily summary records; dashboard reads those instead of full scans. Most cost-efficient long-term.
 
 ### [idea] Auth Upgrade — Per-User JWT Tokens
-The global `X-API-KEY` is fine for internal tools but won't scale for third-party integrations (carrier APIs, partner portals, customer-facing tracking). Plan a migration to short-lived JWT tokens scoped per user/tenant, using the existing `UserRole` enum for permission levels. The `require_auth` and `role_required` decorators in `src/services/auth_service.py` are already defined — they just need to be wired to routes.
+The global `X-API-KEY` is fine for internal tools but won't scale for third-party integrations (carrier APIs, partner portals, customer-facing tracking). Plan a migration to short-lived JWT tokens scoped per user/tenant, using the existing `UserRole` enum for permission levels. Superseded by the Phase 4 staff token design (`docs/multi-tenancy/PHASE_04_STAFF_AUTH_SHARED_CONSOLE.md`); `auth_service.py` was deleted in step 4.1.
 
 ### [idea] `DeliveryDateIndex` GSI for `Order.delivery_date`
 `GET /api/orders/list`'s `delivery_date_from`/`delivery_date_to` filter and `sort=delivery_date` (added 2026-07-17, v5.0) run via the existing full-table-scan + Python-filter path — same pattern as `from`/`to`/`status`/`source`/`q` already use, no new index. A real index would need more than a single-attribute HASH GSI: DynamoDB range queries (`≥`/`≤`) only work on a sort key given a fixed partition key, so it'd need a constant or year/year-month-bucketed `order_bucket` HASH + `delivery_date` RANGE key — a new synthetic attribute derived on every create/update, plus finally enforcing `delivery_date` format (currently unvalidated free text — `validate_delivery_date` in `order_logic.py` exists but is dead code) since GSI backfill silently omits items missing a key attribute (orders with no `delivery_date` — allowed today — would need an explicit fallback, not just disappear from list results). Also needs a manual `update-table` GSI addition since `db_setup.py`'s `_ensure_table()` only creates missing tables, it doesn't diff/alter GSIs on existing ones. __BACKLOG__ — revisit if the scan-cap limitation on `/list` filters actually becomes a problem in practice.

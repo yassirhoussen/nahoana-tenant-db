@@ -1,6 +1,6 @@
 import hmac
 import os
-from quart import Quart, jsonify, request, g
+from quart import Quart, request, g
 import logging
 import json
 from decimal import Decimal
@@ -43,6 +43,7 @@ from src.config.config import config
 from src.dao.tenant_api_key_dao import TenantApiKeyDAO
 from src.dao.tenant_dao import TenantDAO
 from src.models.tenant_api_key import ApiKeyScope
+from src.utils.response import error_response, success_response
 from src.utils.tenant_context import clear_current_tenant, set_current_tenant
 
 # Set up logging
@@ -77,9 +78,13 @@ ECOM_ALLOWED_ROUTES = config.get("ECOM_ALLOWED_ROUTES")
 EXEMPT_PATHS = ("/api/health", "/")
 
 
-def _unauthorized():
+async def _unauthorized():
     logger.warning(f"Unauthorized access attempt to {request.path}")
-    return jsonify({"error": "Unauthorized"}), 401
+    return await error_response("Unauthorized", 401)
+
+
+async def _forbidden():
+    return await error_response("Forbidden", 403)
 
 
 @app.before_request
@@ -103,7 +108,7 @@ async def check_api_key():
         return
     api_key = request.headers.get(API_KEY_HEADER)
     if not api_key:
-        return _unauthorized()
+        return await _unauthorized()
 
     rule = request.url_rule.rule if request.url_rule else None
     is_platform_route = request.path.startswith(PLATFORM_ROUTE_PREFIX)
@@ -111,30 +116,30 @@ async def check_api_key():
     if PLATFORM_API_KEY and hmac.compare_digest(api_key, PLATFORM_API_KEY):
         if not is_platform_route:
             logger.warning(f"Platform key denied for {request.method} {request.path}")
-            return jsonify({"error": "Forbidden"}), 403
+            return await _forbidden()
         g.api_scope = "platform"
         return
 
     key_record = TenantApiKeyDAO.find_active(api_key)
     if key_record is None:
-        return _unauthorized()
+        return await _unauthorized()
     tenant = TenantDAO.get(key_record.tenant_id)
     if tenant is None or not tenant.is_active:
         logger.warning(f"Inactive or missing tenant for key on {request.path}")
-        return _unauthorized()
+        return await _unauthorized()
 
     if is_platform_route:
         logger.warning(f"Tenant key denied for platform route {request.method} {request.path}")
-        return jsonify({"error": "Forbidden"}), 403
+        return await _forbidden()
 
     if key_record.scope == ApiKeyScope.ECOM:
         # Platform default + this tenant's ecom_allow - ecom_deny, never the
         # platform's never-allowed routes (settings.api_access, 2.12).
         if (request.method, rule) not in tenant.settings.api_access.ecom_routes(ECOM_ALLOWED_ROUTES):
             logger.warning(f"Ecom key denied for {request.method} {request.path}")
-            return jsonify({"error": "Forbidden"}), 403
+            return await _forbidden()
     elif key_record.scope != ApiKeyScope.ADMIN:
-        return _unauthorized()
+        return await _unauthorized()
 
     g.api_scope = key_record.scope
     g.tenant = tenant
@@ -172,7 +177,7 @@ async def health():
 # default route
 @app.route("/", methods=["GET"])
 async def serve():
-    return jsonify({"error": "I'm a teapot"}), 418
+    return await error_response("I'm a teapot", 418)
 
 
 @app.errorhandler(401)
@@ -182,7 +187,7 @@ async def forbidden(e):
     Handle 401 and 403 errors by returning a JSON error.
     """
     logger.error(f"403 Error: {e}")
-    return jsonify({"error": "Forbidden"}), 403
+    return await error_response("Forbidden", 403)
 
 
 @app.errorhandler(404)
@@ -191,16 +196,7 @@ async def not_found(e):
     Handle 404 errors by returning a JSON error.
     """
     logger.error(f"404 Error: {e}")
-    return (
-        jsonify(
-            {
-                "error": "Not found",
-                "message": "The requested URL was not found on the server.",
-                "path": request.path,
-            }
-        ),
-        404,
-    )
+    return await error_response("The requested URL was not found on the server.", 404, path=request.path)
 
 
 @app.errorhandler(500)
@@ -209,7 +205,7 @@ async def internal_server_error(e):
     Handle 500 errors by returning a JSON error.
     """
     logger.error(f"500 Error: {e}", exc_info=True)
-    return jsonify({"error": "Internal server error"}), 500
+    return await error_response("Internal server error", 500)
 
 
 @app.route("/api/platform/setup-db", methods=["POST"])
@@ -224,16 +220,10 @@ async def setup_platform_db():
 
     outcome = setup_all_tables()
     failed = bool(outcome["errors"])
-    return (
-        jsonify(
-            {
-                "status": "error" if failed else "success",
-                "tables": outcome["results"],
-                "errors": outcome["errors"],
-            }
-        ),
-        500 if failed else 200,
-    )
+    data = {"tables": outcome["results"], "errors": outcome["errors"]}
+    if failed:
+        return await error_response("Some tables could not be created", 500, data=data)
+    return await success_response("Tables are ready", data)
 
 
 

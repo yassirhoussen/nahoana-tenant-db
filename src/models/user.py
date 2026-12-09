@@ -1,3 +1,5 @@
+import hashlib
+import hmac
 from datetime import datetime, timedelta
 from src.models.base_model import BaseModel
 from src.models.constants import UserRole, UserStatus, UserMFA
@@ -82,8 +84,18 @@ class User(BaseModel):
         self.updated_at = updated_at or datetime.now()
         self.client_id = client_id or ""  # Optional client association
 
+    def _code_digest(self, code):
+        """SHA-256 of a one-time code, salted with the user ID. Codes are stored only as this digest."""
+        return hashlib.sha256(f"{self.user_id}:{code}".encode()).hexdigest()
+
+    def _matches(self, stored, code):
+        return bool(stored) and code is not None and hmac.compare_digest(stored, self._code_digest(code))
+
     def set_otp(self, otp, expiry_minutes=5):
-        self.otp = otp
+        # Stored hashed (never the plain code): a read of the table, an export or
+        # a log doesn't reveal a live code. A 6-digit code can still be guessed
+        # offline from its digest, so this does not replace the attempt limits.
+        self.otp = self._code_digest(otp)
         self.otp_expiry = datetime.now() + timedelta(minutes=expiry_minutes)
 
     def clear_otp(self):
@@ -93,12 +105,12 @@ class User(BaseModel):
     def is_otp_valid(self, otp):
         if not self.otp or not self.otp_expiry:
             return False
-        if self.otp != otp:
+        if not self._matches(self.otp, otp):
             return False
         return datetime.now() <= self.otp_expiry
 
     def set_reset_code(self, reset_code, expiry_minutes=15):
-        self.reset_code = reset_code
+        self.reset_code = self._code_digest(reset_code)
         self.reset_code_expiry = datetime.now() + timedelta(minutes=expiry_minutes)
 
     def clear_reset_code(self):
@@ -108,7 +120,7 @@ class User(BaseModel):
     def is_reset_code_valid(self, reset_code):
         if not self.reset_code or not self.reset_code_expiry:
             return False
-        if self.reset_code != reset_code:
+        if not self._matches(self.reset_code, reset_code):
             return False
         return datetime.now() <= self.reset_code_expiry
 

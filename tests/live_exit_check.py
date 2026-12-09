@@ -46,12 +46,7 @@ def step(name, cond, detail=""):
 
 def expect(name, status, resp, ok=(200, 201)):
     step(name, status in ok, f"HTTP {status} {resp}")
-    data = data_of(resp)
-    if data is None and isinstance(resp, dict):
-        # POST /api/items/create answers under "result", not "data" as the
-        # contract says (inherited; TODO.md).
-        data = resp.get("result")
-    return data
+    return data_of(resp)
 
 
 def main():
