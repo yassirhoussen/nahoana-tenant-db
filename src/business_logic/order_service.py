@@ -23,7 +23,7 @@ from src.models.invoice import InvoiceItem
 from src.models.order import Order, OrderItem
 from src.utils.access_control import (ORDER_LINK_SCOPE_HIERARCHY, generate_access_token, hash_access_token,
                                       mint_order_link_token)
-from src.utils import audit
+from src.utils import audit, metrics
 from src.utils.audit import AuditType
 from src.utils.features import SELF_SERVICE_SCOPE_CEILING
 from src.utils.geocoding import resolve_delivery_address
@@ -209,6 +209,7 @@ async def create(data, *, is_admin):
         delivery_method=method, discount_ids=discount_ids, allow_partial_payment=bool(data.get("allow_partial_payment")),
         source=data.get("source") or "in-store", access_token_hash=hash_access_token(token))
     save_audited(order, AuditType.RECORD_CREATED, {})
+    metrics.emit("OrdersCreated")
     return order, token
 
 

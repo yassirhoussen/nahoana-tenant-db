@@ -167,6 +167,15 @@ config = {
         # container's write to a cached list at once instead of when the TTL runs out.
         "VERSION_STAMP": os.getenv("CACHE_VERSION_STAMP", "false").strip().lower() in ("1", "true", "yes"),
     },
+    # Per-tenant limits (Phase 6, owner answer 6.Q1). A tenant's `limits` settings override these.
+    # 0 = no limit. Requests count per tenant and key scope in a one-minute window; the email cap is per day.
+    "LIMITS": {
+        "ADMIN_REQUESTS_PER_MINUTE": int(os.getenv("LIMIT_ADMIN_REQUESTS_PER_MINUTE", 600)),
+        "ECOM_REQUESTS_PER_MINUTE": int(os.getenv("LIMIT_ECOM_REQUESTS_PER_MINUTE", 300)),
+        "EMAILS_PER_DAY": int(os.getenv("LIMIT_EMAILS_PER_DAY", 500)),
+    },
+    # Log lines as JSON objects tagged with tenant_id, api_scope and request_id (Phase 6). "false" keeps plain text.
+    "JSON_LOGS": os.getenv("JSON_LOGS", "true").strip().lower() in ("1", "true", "yes"),
     # Most entries one bulk request may carry (each costs a read and a write).
     "BULK_MAX_ENTRIES": int(os.getenv("BULK_MAX_ENTRIES", 200)),
     "ECOM_ALLOWED_ROUTES": _load_ecom_allowed_routes(),

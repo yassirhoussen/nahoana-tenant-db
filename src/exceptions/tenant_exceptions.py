@@ -11,7 +11,15 @@ class TenantNotSetError(TenantContextError):
 
 
 class TenantMismatchError(RuntimeError):
-    """A record belonging to another tenant (or to no tenant) was read or written."""
+    """A record belonging to another tenant (or to no tenant) was read or written.
+
+    Creating one is always reported (a critical log line and the `TenantMismatch` metric, Phase 6), however
+    far up it is caught: any occurrence means isolation was about to break and pages the platform owner."""
+
+    def __init__(self, *args):
+        super().__init__(*args)
+        from src.utils.tenant_alert import report_mismatch  # deferred: that module imports the tenant context
+        report_mismatch(str(self))
 
 
 class TenantIdError(ValueError):

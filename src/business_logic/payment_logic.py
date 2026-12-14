@@ -17,7 +17,7 @@ from src.models.constants import InvoiceStatus, OrderStatus, PaymentSource, Paym
 from src.models.client_credit import ClientCreditEntry
 from src.models.payment import Payment
 from src.services.email_service import EmailService
-from src.utils import audit
+from src.utils import audit, metrics
 from src.utils.audit import AuditType
 
 logger = logging.getLogger(__name__)
@@ -182,6 +182,7 @@ class PaymentLogic:
                 PaymentDAO.delete({"payment_id": payment.payment_id})
             raise
 
+        metrics.emit("PaymentsCreated")
         PaymentLogic._send_payment_received_emails(order, invoice, payment, computed_payment_stage)
         return payment, invoice, order
 

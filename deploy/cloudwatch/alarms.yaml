@@ -1,0 +1,100 @@
+# CloudWatch alarms for the platform (Phase 6, docs/multi-tenancy/PHASE_06_OBSERVABILITY_AND_LIMITS.md).
+# The metrics come from src/utils/metrics.py (Embedded Metric Format, namespace Nahoana/TenantDb);
+# the platform-wide alarms use the dimensionless series, one alarm per tenant would use TenantId.
+#
+#   aws cloudformation deploy --stack-name nahoana-tenant-db-alarms \
+#     --template-file deploy/cloudwatch/alarms.yaml --parameter-overrides AlarmTopicArn=<sns topic arn> \
+#     --region ca-central-1
+#
+# AlarmTopicArn is an SNS topic whose subscribers are the people who get paged (owner answer 6.Q2).
+# Not applied from this repository: it needs cloudformation and cloudwatch permissions.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Platform alarms for nahoana-tenant-db
+
+Parameters:
+  AlarmTopicArn:
+    Type: String
+    Description: SNS topic notified by every alarm
+  ErrorRatePercent:
+    Type: Number
+    Default: 5
+    Description: Alarm when 5xx answers exceed this percentage of requests over 5 minutes
+  EmailFailuresPer15Min:
+    Type: Number
+    Default: 5
+
+Resources:
+  TenantMismatch:
+    # Any occurrence means one tenant's data was about to reach another: always critical.
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: nahoana-tenant-mismatch-CRITICAL
+      AlarmDescription: A record of another tenant was read or written (TenantMismatchError). Investigate at once.
+      Namespace: Nahoana/TenantDb
+      MetricName: TenantMismatch
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopicArn]
+
+  ErrorRate:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: nahoana-error-rate
+      AlarmDescription: More than the allowed percentage of requests answered 5xx (all tenants)
+      Metrics:
+        - Id: rate
+          Expression: "100 * errors / requests"
+          Label: ErrorRatePercent
+          ReturnData: true
+        - Id: errors
+          ReturnData: false
+          MetricStat:
+            Metric: {Namespace: Nahoana/TenantDb, MetricName: Errors}
+            Period: 300
+            Stat: Sum
+        - Id: requests
+          ReturnData: false
+          MetricStat:
+            Metric: {Namespace: Nahoana/TenantDb, MetricName: Requests}
+            Period: 300
+            Stat: Sum
+      EvaluationPeriods: 1
+      Threshold: !Ref ErrorRatePercent
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopicArn]
+
+  EmailsFailed:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: nahoana-emails-failed
+      AlarmDescription: Emails are failing to send (SES rejects, unverified sender, quota)
+      Namespace: Nahoana/TenantDb
+      MetricName: EmailsFailed
+      Statistic: Sum
+      Period: 900
+      EvaluationPeriods: 1
+      Threshold: !Ref EmailFailuresPer15Min
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopicArn]
+
+  RateLimited:
+    # Not an outage: a tenant is hitting its limit. Worth a look, not a page.
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: nahoana-rate-limited
+      AlarmDescription: Requests are being refused with 429 (a tenant over its per-minute limit)
+      Namespace: Nahoana/TenantDb
+      MetricName: RateLimited
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 3
+      Threshold: 50
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopicArn]

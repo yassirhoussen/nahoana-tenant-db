@@ -24,6 +24,7 @@ table, and modelled as explicit classes, one per section, the same way
     ├── api_access: ApiAccessSettings          (storefront key routes, 2.12)
     │   └── ecom_allow / ecom_deny: [EcomRoute]
     ├── cache: CacheSettings                   (read-cache TTLs, 2.13)
+    ├── limits: LimitSettings                  (requests per minute, emails per day; Phase 6)
     └── order_number_prefix
 
 The admin console's request for most of these sections:
@@ -954,6 +955,56 @@ class CacheSettings:
         return errors
 
 
+class LimitSettings:
+    """
+    This tenant's traffic limits (Phase 6, owner answer 6.Q1), so one tenant can't crowd out the others.
+    Each is a whole number (0 = no limit) or unset for the platform default (config["LIMITS"]):
+    requests per minute for the admin key (and staff sessions) and for the storefront key, and
+    customer/internal emails per day.
+    """
+
+    RULES = {
+        "admin_requests_per_minute": (check.whole_number(0, 1000000), False),
+        "ecom_requests_per_minute": (check.whole_number(0, 1000000), False),
+        "emails_per_day": (check.whole_number(0, 1000000), False),
+    }
+
+    def __init__(self, admin_requests_per_minute=None, ecom_requests_per_minute=None, emails_per_day=None):
+        self.admin_requests_per_minute = admin_requests_per_minute
+        self.ecom_requests_per_minute = ecom_requests_per_minute
+        self.emails_per_day = emails_per_day
+
+    @staticmethod
+    def _effective(own, platform_key):
+        value = own if own is not None else config["LIMITS"][platform_key]
+        return value or None  # 0 means unlimited
+
+    def requests_per_minute(self, scope):
+        """The limit for an api scope ("admin" or "ecom"), or None for no limit."""
+        if scope == "ecom":
+            return self._effective(self.ecom_requests_per_minute, "ECOM_REQUESTS_PER_MINUTE")
+        return self._effective(self.admin_requests_per_minute, "ADMIN_REQUESTS_PER_MINUTE")
+
+    def emails_per_day_cap(self):
+        return self._effective(self.emails_per_day, "EMAILS_PER_DAY")
+
+    def to_dict(self):
+        return check.drop_none({
+            "admin_requests_per_minute": self.admin_requests_per_minute,
+            "ecom_requests_per_minute": self.ecom_requests_per_minute,
+            "emails_per_day": self.emails_per_day,
+        })
+
+    @classmethod
+    def from_dict(cls, data):
+        data = data or {}
+        return cls(**{f: check.convert_field(cls.RULES, data, f) for f in cls.RULES})
+
+    @classmethod
+    def validate(cls, data, prefix="limits.", require_complete=True):
+        return check.validate_fields(cls, data, prefix, require_complete)
+
+
 class TenantSettings:
     """Everything business-specific about one tenant. Embedded in `Tenant.settings`."""
 
@@ -977,12 +1028,13 @@ class TenantSettings:
         "payments": PaymentSettings,
         "api_access": ApiAccessSettings,
         "cache": CacheSettings,
+        "limits": LimitSettings,
     }
 
     def __init__(self, store=None, tax=None, delivery=None, email=None, urls=None,
                  branding=None, locale=None, features=None, partial_payment=None, links=None,
                  board=None, prep_sheet=None, markets=None, payments=None,
-                 api_access=None, cache=None, order_number_prefix="NH"):
+                 api_access=None, cache=None, limits=None, order_number_prefix="NH"):
         self.store = store or StoreSettings()
         self.tax = tax or TaxSettings()
         self.delivery = delivery or DeliverySettings()
@@ -999,6 +1051,7 @@ class TenantSettings:
         self.payments = payments or PaymentSettings()
         self.api_access = api_access or ApiAccessSettings()
         self.cache = cache or CacheSettings()
+        self.limits = limits or LimitSettings()
         self.order_number_prefix = order_number_prefix
 
     def tax_for_destination(self, country=None, region=None):
@@ -1050,6 +1103,7 @@ class TenantSettings:
             "payments": self.payments.to_dict(),
             "api_access": self.api_access.to_dict(),
             "cache": self.cache.to_dict(),
+            "limits": self.limits.to_dict(),
             "order_number_prefix": self.order_number_prefix,
         }
 
@@ -1073,6 +1127,7 @@ class TenantSettings:
             payments=PaymentSettings.from_dict(data.get("payments")),
             api_access=ApiAccessSettings.from_dict(data.get("api_access")),
             cache=CacheSettings.from_dict(data.get("cache")),
+            limits=LimitSettings.from_dict(data.get("limits")),
             order_number_prefix=check.convert_field(cls.RULES, data, "order_number_prefix") or "NH",
         )
 

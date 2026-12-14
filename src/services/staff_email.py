@@ -30,7 +30,7 @@ def send_set_password_email(user, reset_code, tenant_slug=None):
         plain_text, html = generate_password_reset_link_email(
             {"reset_link": link, "first_name": user.firstname, "timestamp": _now()}
         )
-        EmailService().send_email(
+        EmailService().send_email(capped=False, 
             to_address=user.email,
             subject=f"Set your {current_settings().store.name} password",
             body_text=plain_text,
@@ -44,7 +44,7 @@ def send_otp_email(user, otp):
     from src.email_template.OTP import generate_otp_email
 
     text, html = generate_otp_email({"otp": otp, "first_name": user.firstname, "timestamp": _now()})
-    EmailService().send_email(to_address=user.email, subject="Your OTP Code", body_text=text, body_html=html)
+    EmailService().send_email(capped=False, to_address=user.email, subject="Your OTP Code", body_text=text, body_html=html)
 
 
 def send_reset_code_email(user, reset_code):
@@ -53,7 +53,7 @@ def send_reset_code_email(user, reset_code):
     text, html = generate_password_reset_email(
         {"reset_code": reset_code, "first_name": user.firstname, "timestamp": _now()}
     )
-    EmailService().send_email(
+    EmailService().send_email(capped=False, 
         to_address=user.email, subject="Your Password Reset Code", body_text=text, body_html=html
     )
 
@@ -63,7 +63,7 @@ def send_password_changed_email(user):
 
     try:
         text, html = generate_password_changed_email({"first_name": user.firstname, "timestamp": _now()})
-        EmailService().send_email(
+        EmailService().send_email(capped=False, 
             to_address=user.email,
             subject=f"Your {current_settings().store.name} password was changed",
             body_text=text,

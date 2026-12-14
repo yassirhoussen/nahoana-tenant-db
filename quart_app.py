@@ -1,4 +1,6 @@
 import hmac
+import re
+import time
 import os
 from quart import Quart, request, g
 import logging
@@ -36,13 +38,15 @@ from src.exceptions import AuthError
 from src.models.constants import ErrorCode
 from src.utils.response import auth_error_response, error_response, success_response
 from src.utils.api_lifecycle import ApiLifecycle
+from src.utils import metrics, rate_limit, structured_logging
 from src.utils.error_mapper import install_error_mapper
 from src.utils.route_registry import RouteRegistry
 from src.utils.tenant_context import clear_current_tenant, get_current_tenant_or_none, set_current_tenant
 
-# Set up logging
+# Set up logging: JSON lines tagged with tenant_id, api_scope and request_id (Phase 6).
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
+structured_logging.install(logger, json_logs=config["JSON_LOGS"])
 
 
 app = Quart(__name__)
@@ -98,6 +102,15 @@ def _bearer_token():
     header = request.headers.get("Authorization", "")
     scheme, _, token = header.partition(" ")
     return token.strip() if scheme.lower() == "bearer" and token.strip() else None
+
+
+@app.before_request
+async def begin_request():
+    """First hook: start the request's log context and clock (Phase 6). The id comes from the caller's
+    X-Request-Id when it sent a sane one, so a console or storefront request can be followed end to end."""
+    sent = request.headers.get("X-Request-Id", "")
+    g.request_id = structured_logging.begin_request(sent if re.fullmatch(r"[A-Za-z0-9._-]{8,64}", sent) else None)
+    g.started = time.monotonic()
 
 
 @app.before_request
@@ -202,6 +215,31 @@ async def check_api_key():
     g.api_scope = key_record.scope
     g.tenant = tenant
     set_current_tenant(tenant)
+
+
+@app.before_request
+async def enforce_rate_limit():
+    """Per-tenant request limit (Phase 6). Runs after check_api_key, so only for a request that resolved to
+    a tenant; platform calls and the health check are not counted. Over the limit: 429 with Retry-After."""
+    tenant = g.get("tenant")
+    scope = g.get("api_scope")
+    structured_logging.set_scope(scope)
+    if tenant is not None and scope in (ApiKeyScope.ADMIN, ApiKeyScope.ECOM):
+        rate_limit.check_request(tenant, scope)
+
+
+@app.after_request
+async def record_request_metrics(response):
+    """Per-tenant request, error and latency metrics, and the request id on every answer (Phase 6)."""
+    response.headers["X-Request-Id"] = g.get("request_id") or structured_logging.current_request_id()
+    if request.path not in EXEMPT_PATHS:
+        metrics.emit("Requests")
+        if response.status_code >= 500:
+            metrics.emit("Errors")
+        started = g.get("started")
+        if started is not None:
+            metrics.emit("Latency", round((time.monotonic() - started) * 1000, 1), "Milliseconds")
+    return response
 
 
 @app.after_request

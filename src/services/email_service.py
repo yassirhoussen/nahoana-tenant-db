@@ -6,6 +6,7 @@ import boto3
 from src.config.config import config
 from src.config.tenant_settings import current_settings
 from src.exceptions import SenderUnavailableError, TenantSettingsError
+from src.utils import metrics, rate_limit
 from src.utils.tenant_context import get_current_tenant_or_none
 
 
@@ -50,7 +51,7 @@ class EmailService:
         )
         self.logger = logging.getLogger(__name__)
 
-    def send_email(self, to_address, subject, body_text, body_html=None):
+    def send_email(self, to_address, subject, body_text, body_html=None, capped=True):
         """Send a transactional email via AWS SES, from the current tenant's sender.
 
         Args:
@@ -58,6 +59,8 @@ class EmailService:
             subject (str): Email subject line.
             body_text (str): Plain-text body.
             body_html (str, optional): HTML body; falls back to body_text if omitted.
+            capped (bool): count toward the tenant's daily email cap (`limits.emails_per_day`). Staff
+                sign-in emails (OTP, password reset) pass False: a cap must never lock staff out.
         Returns:
             dict: {"success": True, "message_id": str} or {"success": False, "error": str}.
             Never raises: a missing sender is logged and reported, so the
@@ -72,6 +75,12 @@ class EmailService:
                 getattr(tenant, "tenant_id", None), to_address, e,
             )
             return {"success": False, "error": f"Email sender unavailable: {e}"}
+
+        tenant = get_current_tenant_or_none()
+        if capped and tenant is not None and not rate_limit.email_allowed(tenant):
+            self.logger.error("[email_capped] tenant=%s to=%s: daily email cap reached", tenant.tenant_id, to_address)
+            metrics.emit("EmailsCapped")
+            return {"success": False, "error": "Daily email limit reached"}
 
         body = {"Text": {"Data": body_text, "Charset": "UTF-8"}}
         if body_html:
@@ -89,7 +98,9 @@ class EmailService:
             )
             message_id = response.get("MessageId")
             self.logger.info(f"Email sent to {to_address}: {message_id}")
+            metrics.emit("EmailsSent")
             return {"success": True, "message_id": message_id}
         except Exception as e:
             self.logger.error(f"Failed to send email to {to_address}: {e}")
+            metrics.emit("EmailsFailed")
             return {"success": False, "error": str(e)}
