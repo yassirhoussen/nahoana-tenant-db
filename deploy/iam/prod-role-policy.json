@@ -37,6 +37,15 @@
       "Effect": "Allow",
       "Action": "ses:SendEmail",
       "Resource": "arn:aws:ses:${REGION}:${ACCOUNT_ID}:identity/${SES_SHARED_SENDER}"
+    },
+    {
+      "Sid": "WriteAndVerifyTenantExports",
+      "Effect": "Allow",
+      "Action": [
+        "s3:PutObject",
+        "s3:GetObject"
+      ],
+      "Resource": "arn:aws:s3:::nahona-db-tenant-offboarding/tenants/*"
     }
   ]
 }

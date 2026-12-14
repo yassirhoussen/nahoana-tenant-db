@@ -27,7 +27,8 @@
     "pay_link_management": "/pay-link",
     "tenant_management": "/tenants",
     "audit_management": "/audit",
-    "platform_audit": "/platform/audit"
+    "platform_audit": "/platform/audit",
+    "platform_tenants": "/platform/tenants"
   },
   "unmounted": [],
   "routes": {

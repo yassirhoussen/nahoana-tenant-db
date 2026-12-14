@@ -1,5 +1,5 @@
 """Exceptions for tenant resolution, isolation and settings."""
-from src.exceptions.app_exceptions import RuleViolation
+from src.exceptions.app_exceptions import AppError, RuleViolation
 
 
 class TenantContextError(RuntimeError):
@@ -34,3 +34,8 @@ class TaxRegionError(RuleViolation, ValueError):
     """The tenant doesn't ship to the order's destination (no tax rate set for that region, or
     international shipping isn't enabled). A 422; also a ValueError so code that treats
     "address not serviceable" as a ValueError keeps working."""
+
+
+class ExportFailedError(AppError):
+    """The offboarding export could not be written to the bucket; nothing about the tenant was changed."""
+    status = 502

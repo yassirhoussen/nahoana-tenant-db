@@ -178,6 +178,18 @@ config = {
         # Address lookups (Nominatim, 1 request/second for the whole platform); past it, the default fee applies
         "GEOCODES_PER_DAY": int(os.getenv("LIMIT_GEOCODES_PER_DAY", 2000)),
     },
+    # Tenant lifecycle (Phase 7, docs/multi-tenancy/PHASE_07_TENANT_LIFECYCLE.md)
+    "LIFECYCLE": {
+        # Private bucket the offboarding export is written to (owner answer 7.Q2). The ARN given was
+        # arn:aws:s3:::nahona-db-tenant-offboarding (sic).
+        "OFFBOARDING_BUCKET": os.getenv("OFFBOARDING_BUCKET", "nahona-db-tenant-offboarding"),
+        # Empty = the bucket's default encryption (SSE-S3). A KMS key id/ARN makes every export object aws:kms.
+        "OFFBOARDING_KMS_KEY_ID": os.getenv("OFFBOARDING_KMS_KEY_ID", ""),
+        # Days between offboarding and the earliest deletion of a tenant's records (owner answer 7.Q1).
+        "OFFBOARDING_RETENTION_DAYS": int(os.getenv("OFFBOARDING_RETENTION_DAYS", 90)),
+        # A tenant API key older than this is due for rotation (owner answer 7.Q3).
+        "KEY_ROTATION_DAYS": int(os.getenv("KEY_ROTATION_DAYS", 90)),
+    },
     # Log lines as JSON objects tagged with tenant_id, api_scope and request_id (Phase 6). "false" keeps plain text.
     "JSON_LOGS": os.getenv("JSON_LOGS", "true").strip().lower() in ("1", "true", "yes"),
     # Most entries one bulk request may carry (each costs a read and a write).

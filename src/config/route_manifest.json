@@ -27,7 +27,8 @@
     "order_management": "/orders",
     "preorder_management": "/preorders",
     "item_management": "/items",
-    "analytics": "/stats"
+    "analytics": "/stats",
+    "platform_tenants": "/platform/tenants"
   },
   "unmounted": [],
   "routes": {

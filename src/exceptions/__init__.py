@@ -27,6 +27,7 @@ from src.exceptions.tenant_exceptions import (
     TenantIdError,
     TenantSettingsError,
     TaxRegionError,
+    ExportFailedError,
 )
 
 __all__ = [
@@ -53,4 +54,5 @@ __all__ = [
     "TenantIdError",
     "TenantSettingsError",
     "TaxRegionError",
+    "ExportFailedError",
 ]

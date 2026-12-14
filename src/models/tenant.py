@@ -8,7 +8,9 @@ from src.utils.model_fields import to_iso
 class TenantStatus:
     ACTIVE = "active"
     SUSPENDED = "suspended"
-    ALL = (ACTIVE, SUSPENDED)
+    OFFBOARDING = "offboarding"  # exported to the offboarding bucket; keys and staff stopped; records kept until delete_after
+    DELETED = "deleted"          # records and keys removed; the registry row stays for audit
+    ALL = (ACTIVE, SUSPENDED, OFFBOARDING, DELETED)
 
 
 class Tenant(BaseModel):
@@ -45,6 +47,10 @@ class Tenant(BaseModel):
         slug=None,
         config_version=1,
         data_versions=None,
+        offboarded_at=None,
+        delete_after=None,
+        export_location=None,
+        deleted_at=None,
     ):
         self.tenant_id = tenant_id
         # The public name in the console URL (/t/<slug>/...); defaults to the
@@ -56,6 +62,12 @@ class Tenant(BaseModel):
         # table -> a counter bumped by every write to that cached tenant table (CACHE VERSION_STAMP): how a
         # container tells another container wrote. Only TenantDAO.bump_data_version changes it.
         self.data_versions = {k: int(v) for k, v in (data_versions or {}).items()}
+        # Offboarding (Phase 7): when it started, the earliest day its records may be deleted (retention), where the
+        # export was written (s3://bucket/prefix/), and when the records were deleted.
+        self.offboarded_at = offboarded_at
+        self.delete_after = delete_after
+        self.export_location = export_location
+        self.deleted_at = deleted_at
         self.name = name
         self.status = status
         # Business settings: a TenantSettings object (src/models/tenant_settings.py).
@@ -82,6 +94,10 @@ class Tenant(BaseModel):
             "status": self.status,
             "settings": self.settings.to_dict(),
             "legacy_token_secret": self.legacy_token_secret,
+            "offboarded_at": to_iso(self.offboarded_at),
+            "delete_after": to_iso(self.delete_after),
+            "export_location": self.export_location,
+            "deleted_at": to_iso(self.deleted_at),
             "created_at": to_iso(self.created_at),
             "updated_at": to_iso(self.updated_at),
         }
@@ -99,4 +115,8 @@ class Tenant(BaseModel):
             slug=data.get("slug"),
             config_version=data.get("config_version", 1),
             data_versions=data.get("data_versions"),
+            offboarded_at=data.get("offboarded_at"),
+            delete_after=data.get("delete_after"),
+            export_location=data.get("export_location"),
+            deleted_at=data.get("deleted_at"),
         )

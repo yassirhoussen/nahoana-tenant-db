@@ -74,6 +74,12 @@ class AuditType:
     TENANT_SETTINGS_CHANGED = "tenant_settings_changed"
     TENANT_SUSPENDED = "tenant_suspended"
     TENANT_REACTIVATED = "tenant_reactivated"
+    TENANT_KEY_ISSUED = "tenant_key_issued"      # platform key: a tenant API key was issued (never the key itself)
+    TENANT_KEY_REVOKED = "tenant_key_revoked"
+    TENANT_EXPORTED = "tenant_exported"          # the tenant's records were written to the offboarding bucket
+    TENANT_OFFBOARDING = "tenant_offboarding"    # offboarding started (export done, tenant stopped, retention running)
+    TENANT_DELETED = "tenant_deleted"            # the tenant's records and keys were deleted after retention
+    PLATFORM_READ = "platform_read"              # the platform key read tenant data or the platform audit log
 
     ALL = tuple(v for k, v in vars().items() if k.isupper() and isinstance(v, str))
 
@@ -100,8 +106,34 @@ def request_hints():
     return {
         "client_ip": (ip or "").strip()[:64] or None,
         "user_agent": (request.headers.get("User-Agent") or "")[:200] or None,
-        "request_id": (request.headers.get("X-Request-Id") or "")[:100] or None,
+        "request_id": (g.get("request_id") or request.headers.get("X-Request-Id") or "")[:100] or None,
     }
+
+
+OPERATOR_LIKE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._@+\-]{1,99}$")
+OPERATOR_HEADER = "X-Platform-Operator"
+
+
+def platform_operator():
+    """The person a platform-key caller names in `X-Platform-Operator` (2-100 characters of letters, digits, space
+    and `. _ @ + -`), or None when absent or malformed. A claim of whoever holds the platform key, not proof."""
+    try:
+        from quart import has_request_context, request
+    except ImportError:  # pragma: no cover
+        return None
+    if not has_request_context():
+        return None
+    value = (request.headers.get(OPERATOR_HEADER) or "").strip()
+    return value if OPERATOR_LIKE.match(value) else None
+
+
+def _caller_fields():
+    """`actor_kind` (what Caller says: STAFF, PLATFORM_KEY, ...) and, for the platform key, `operator`."""
+    from src.utils.caller import Caller, CallerKind
+    kind = Caller.current().kind
+    if kind == CallerKind.NONE:
+        return {}
+    return {"actor_kind": kind, "operator": platform_operator() if kind == CallerKind.PLATFORM_KEY else None}
 
 
 def _current_user():
@@ -171,7 +203,7 @@ def _prepare(model_cls, event_type, outcome, failure_reason, actor, target_type,
     return model_cls(
         event_type, outcome=outcome, failure_reason=failure_reason, target_type=target_type, target_id=target_id,
         changes=[c for c in (changes or []) if c is not None], ttl=ttl,
-        **_actor_fields(actor), **request_hints(), **extra,
+        **_actor_fields(actor), **request_hints(), **_caller_fields(), **extra,
     )
 
 
@@ -187,11 +219,13 @@ def build(event_type, outcome=Outcome.SUCCESS, failure_reason=None, actor=None, 
 
 
 def build_platform(event_type, outcome=Outcome.FAILURE, failure_reason=None, attempted_username=None,
-                   attempted_workspace=None):
-    """A PlatformAuditEvent: no tenant (unknown or suspended workspace)."""
+                   attempted_workspace=None, target_type=None, target_id=None, changes=None):
+    """A PlatformAuditEvent: no tenant (unknown or suspended workspace), or a platform-key action on a tenant
+    (`target_id` is then its tenant_id) that has to outlive the tenant's own log."""
     extra = {"attempted_username": safe_username(attempted_username) if attempted_username is not None else None,
              "attempted_workspace": _short(attempted_workspace)}
-    return _prepare(PlatformAuditEvent, event_type, outcome, failure_reason, None, None, None, None, extra)
+    return _prepare(PlatformAuditEvent, event_type, outcome, failure_reason, None, target_type, target_id, changes,
+                    extra)
 
 
 # --- writing ----------------------------------------------------------------------------

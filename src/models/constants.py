@@ -237,6 +237,10 @@ class ErrorCode:
     USERNAME_TAKEN = "USERNAME_TAKEN"
     PASSWORD_TOO_WEAK = "PASSWORD_TOO_WEAK"
     RATE_LIMITED = "RATE_LIMITED"
+    OPERATOR_REQUIRED = "OPERATOR_REQUIRED"          # a platform change without X-Platform-Operator
+    RETENTION_NOT_REACHED = "RETENTION_NOT_REACHED"  # deleting an offboarded tenant before its retention period ends
+    EXPORT_FAILED = "EXPORT_FAILED"                  # the offboarding export could not be written (nothing changed)
+    TENANT_STATE = "TENANT_STATE"                    # the tenant's status does not allow that action
     WINDOW_TOO_LARGE = "WINDOW_TOO_LARGE"    # audit read or export over the allowed number of days
     LAST_ADMIN = "LAST_ADMIN"                # the change would leave the tenant without an active ADMIN
     API_VERSION_SUNSET = "API_VERSION_SUNSET"  # the API version in the URL was retired (410); data names the replacement

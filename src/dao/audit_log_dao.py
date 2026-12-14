@@ -12,7 +12,7 @@ from boto3.dynamodb.conditions import Attr
 from src.models.audit_event import AuditEvent, PlatformAuditEvent, event_id_bound
 from src.services.dynamodb_service import _decode_cursor, _encode_cursor, query_key_range
 
-FILTER_FIELDS = ("event_type", "actor_user_id", "target_id", "outcome", "platform_staff")
+FILTER_FIELDS = ("event_type", "actor_user_id", "target_id", "outcome", "platform_staff", "actor_kind", "operator")
 
 
 def _filter(filters):

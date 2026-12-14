@@ -33,7 +33,7 @@ platform_audit = Blueprint("platform_audit", __name__)
 
 CSV_COLUMNS = (
     "event_id", "occurred_at", "event_type", "outcome", "failure_reason", "actor_user_id", "actor_username",
-    "actor_role", "platform_staff", "target_type", "target_id", "attempted_username", "attempted_workspace",
+    "actor_role", "actor_kind", "operator", "platform_staff", "target_type", "target_id", "attempted_username", "attempted_workspace",
     "changes", "client_ip", "user_agent", "request_id",
 )
 
@@ -55,7 +55,7 @@ def _window():
     if end < start:
         return None, None, "to must not be before from"
     filters = {}
-    for name in ("event_type", "actor_user_id", "target_id", "outcome"):
+    for name in ("event_type", "actor_user_id", "target_id", "outcome", "actor_kind", "operator"):
         if args.get(name):
             filters[name] = args[name]
     if args.get("platform_staff") not in (None, ""):
@@ -153,6 +153,8 @@ async def list_platform_events():
     if refused is not None:
         return refused
     limit, cursor = parse_pagination_params(request.args)
+    audit.record_quietly(audit.build_platform(AuditType.PLATFORM_READ, outcome=Outcome.SUCCESS,
+                                              target_type="platform_audit"))
     events, next_cursor = PlatformAuditLog.window(start, end, filters, limit=limit, cursor=cursor)
     return await success_response(
         "Platform audit events", [_public(e) for e in events], pagination=build_pagination(limit, cursor, next_cursor))

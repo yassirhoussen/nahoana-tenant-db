@@ -15,11 +15,11 @@ Where a row says **Needed**, go-live is blocked without it. **Decide** means an 
 ## 0. Before anything: what is not built yet
 
 The roadmap's go-live gate for an external tenant is Phases 1, 2, 3, 4 and 6, plus suspend and key rotation from
-Phase 7 (`docs/MULTI_TENANCY_ROADMAP.md`, Phase 9). Phases 1 to 6 are built and tested. **Phase 7 (platform API to
-suspend a tenant and rotate its keys) is not built.** Until it is, those two jobs are done by hand with
-`scripts/tenant_keys.py` and by editing the tenant's status in the `Tenants` table, so go-live needs either Phase 7's
-first part or the owner accepting the manual procedure. Not built either, and not gating: point-in-time recovery
-automation, offboarding export, the migration runner (Phase 7) and usage metering (Phase 8).
+Phase 7 (`docs/MULTI_TENANCY_ROADMAP.md`, Phase 9). Phases 1 to 6 are built and tested. **Phase 7's first part (platform API to
+suspend or reactivate a tenant and issue or revoke its keys, `/api/platform/tenants`) is built and tested offline
+(2026-12-14), not deployed**: with it, the go-live gate's suspend and rotation items are met once deployed with
+`X_API_KEY_PLATFORM` set. Not built, and not gating: point-in-time recovery automation, offboarding export, the
+migration runner (the rest of Phase 7) and usage metering (Phase 8).
 
 ## 1. Lambda function
 
@@ -72,6 +72,10 @@ value (`docs/HOWTO/HOWTO_CREATE_TENANT.md`, "Keys to prepare in advance").
 | `LIMIT_EMAILS_PER_DAY` | 500 | Same: the default daily cap on customer and internal emails stored on a new tenant (staff sign-in emails are exempt). |
 | `LIMIT_STAFF_EMAILS_PER_DAY` | 100 | The default daily cap on staff sign-in emails (one-time codes, reset codes, set-password links), counted apart from customer emails. |
 | `LIMIT_GEOCODES_PER_DAY` | 2000 | The default daily address lookups per tenant. Nominatim allows 1 request/second for the whole platform; past the cap a tenant gets its default delivery fee, as when a lookup fails. |
+| `OFFBOARDING_BUCKET` | `nahona-db-tenant-offboarding` | The private S3 bucket the offboarding export is written to (Phase 7, owner answer 7.Q2). Leave the default unless the bucket is renamed. |
+| `OFFBOARDING_KMS_KEY_ID` | _(empty)_ | Empty = the bucket's default encryption (SSE-S3, already set on the bucket). A KMS key id or ARN makes every export object `aws:kms` (the role then also needs `kms:GenerateDataKey` and `kms:Decrypt` on that key). |
+| `OFFBOARDING_RETENTION_DAYS` | 90 | Days between offboarding a tenant and the earliest day its records may be deleted (owner answer 7.Q1). |
+| `KEY_ROTATION_DAYS` | 90 | A tenant API key at least this old is flagged `rotation_due` (owner answer 7.Q3); nothing is forced. |
 | `JSON_LOGS` | `true` | JSON log lines with `tenant_id`, `api_scope`, `request_id`. |
 | `ECOM_ALLOWED_ROUTES` | built-in list | Platform default for what the storefront key may call; a tenant adds or removes routes in `api_access`. |
 | `STAFF_SESSION_MINUTES` 30, `STAFF_ABSOLUTE_MAX_MINUTES` 240, `STAFF_LOGIN_MAX_FAILURES` 5, `STAFF_LOGIN_LOCK_MINUTES` 15, `STAFF_IP_LIMIT` 50, `STAFF_PASSWORD_MIN_LENGTH` 12, and the other `STAFF_*` | see `src/config/config.py` | Staff session lifetime, lockout, limits and password rules (Phase 4). |
@@ -87,6 +91,7 @@ Unused (leave unset): `SES_ARN_TOPIC`, `STATIC_BUCKET_NANE`, `STATIC_BUCKET_PATH
 | Item | Action | State |
 |---|---|---|
 | Execution role `nahoana-tenant-db-role-xxvqsb23`, inline policy | `deploy/iam/prod-role-policy.json`: DynamoDB on `nh_*` (explicit **deny** on `nh_test_*`), `GetItem PutItem DeleteItem Query Scan BatchGetItem DescribeTable CreateTable UpdateTable UpdateItem UpdateTimeToLive DescribeTimeToLive`, and `ses:SendEmail` as `SES_SHARED_SENDER` only. Re-apply it after any change to the template. | matches as of 2026-12-08; **re-verify** it still includes `UpdateItem`, `UpdateTimeToLive`, `DescribeTimeToLive` (added in Phase 4) |
+| Offboarding bucket `nahona-db-tenant-offboarding` (exists, `ca-central-1`; default encryption SSE-S3 and public access blocked already set; **no bucket policy yet**; versioning off) | An account admin applies the bucket policy that lets the prod and test Lambda roles write and read `tenants/*` and requires TLS and encryption: `aws s3api put-bucket-policy --bucket nahona-db-tenant-offboarding --policy file://deploy/s3/offboarding-bucket-policy.json`. The two role ARNs in the file are the ones currently on the functions (`nahoana-tenant-db-role-xxvqsb23`, `test-nahoana-tenant-db-role-j1hysuhf`); re-check them before applying. Same account, so the bucket policy alone is enough, but also add `deploy/s3/lambda-offboarding-iam-policy.json` to the prod role's policy so it works if the bucket policy is ever replaced. Decide: bucket versioning, and a lifecycle rule for old exports (none proposed). The exports hold password hashes: nobody but platform operators should be able to read the bucket. | **Needed** for offboarding (not for go-live) |
 | A tenant with its own sender | add that identity's ARN to the SES statement of the role (and of test's role if tested there) | per tenant |
 | Operator access for the scripts | a prod equivalent of `deploy/iam/operator-test-policy.json` for `nh_*` tables only (no `CreateTable`; tables come from `setup-db`), attached to the IAM user who runs `provision_all.py`, `tenant_keys.py`, `tenant_settings.py`. Does not exist yet. | **Needed** at provisioning time; remove or narrow afterwards |
 | Alarms and metrics | whoever applies `deploy/cloudwatch/alarms.yaml` needs CloudFormation and CloudWatch rights (the app itself needs none: metrics are log lines) | **Needed** for alarms |
@@ -175,8 +180,10 @@ With the prod env file (`--env-file .env`), after sections 1 to 5:
 4. Deploy the code (`--stage prod`, approval prompt), set reserved concurrency and log retention.
 5. `GET /api/health`; `POST /api/platform/setup-db` (long timeout); verify TTL; enable PITR and deletion protection.
 6. Apply the alarm stack with the SNS topic.
-7. Provision the tenant (section 7) and its settings; give the console and storefront their values (section 8).
-8. Smoke test by hand: staff login with OTP, create and read a category, create an order and a payment on a test
+7. Apply the offboarding bucket policy (section 3), and have the front end and the admin console confirm key rotation
+   (checklist in `docs/multi-tenancy/PHASE_07_TENANT_LIFECYCLE.md`). Platform calls need `X-Platform-Operator`.
+8. Provision the tenant (section 7) and its settings; give the console and storefront their values (section 8).
+9. Smoke test by hand: staff login with OTP, create and read a category, create an order and a payment on a test
    order, a pay-link and an order-view link, an order confirmation email, a `429` on a deliberately low limit, and
    one cross-tenant read that must `404`. Watch `TenantMismatch` stay at zero for two weeks (Phase 9 exit).
 

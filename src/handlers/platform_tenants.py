@@ -1,0 +1,313 @@
+"""
+Tenant lifecycle, platform key only (Phase 7, docs/multi-tenancy/PHASE_07_TENANT_LIFECYCLE.md):
+
+    GET  /api/platform/tenants                              every tenant, with its keys (?rotation_due=true: only those with a key due)
+    GET  /api/platform/tenants/<tenant_id>                  one tenant, with its keys (never a key's secret)
+    POST /api/platform/tenants/<tenant_id>/suspend          body {"reason": "..."} (optional)
+    POST /api/platform/tenants/<tenant_id>/reactivate       from suspended or offboarding (not once deleted)
+    POST /api/platform/tenants/<tenant_id>/keys             body {"scope": "admin"|"ecom", "label": "..."}:
+                                                            the new key is in the answer once and never again
+    POST /api/platform/tenants/<tenant_id>/keys/<key_id>/revoke   body {"allow_last": true} (optional)
+    POST /api/platform/tenants/<tenant_id>/export           write the tenant's records to the offboarding bucket
+    POST /api/platform/tenants/<tenant_id>/offboard         export, then stop the tenant; delete allowed after 90 days
+    POST /api/platform/tenants/<tenant_id>/delete           body {"confirm": "<tenant_id>"}: after retention only
+
+Who called: only the platform key reaches these routes (check_api_key). Every change must also carry
+`X-Platform-Operator: <name>` (the person acting; 400 OPERATOR_REQUIRED otherwise), and every call, read or change,
+is recorded with the caller kind, that name, the client IP, user agent and request id (owner answer 7.Q4):
+changes in the tenant's own audit log (until the tenant is deleted) and in the platform audit log (kept), reads in
+the platform audit log.
+
+Timing: a suspension, an offboarding and a revocation apply at once in the container that handled the call; another
+warm container keeps its cached copy for up to the cache TTL (60 s). Staff calls read the tenant fresh, so they stop
+at once.
+"""
+import logging
+from datetime import datetime, timezone
+
+from quart import Blueprint, request
+
+from src.business_logic import tenant_lifecycle
+from src.config.config import config
+from src.dao.tenant_api_key_dao import TenantApiKeyDAO
+from src.dao.tenant_dao import TenantDAO
+from src.exceptions import Conflict, NotFound, ValidationFailed
+from src.models.constants import ErrorCode
+from src.models.tenant import TenantStatus
+from src.models.tenant_api_key import ApiKeyScope, ApiKeyStatus
+from src.models.tenant_settings import TenantSettings
+from src.utils import audit
+from src.utils.audit import AuditType, Outcome
+from src.utils.response import success_response
+from src.utils.tenant_context import tenant_scope
+
+logger = logging.getLogger(__name__)
+
+platform_tenants = Blueprint("platform_tenants", __name__)
+
+NOT_FOUND = "Tenant not found"
+MAX_REASON_LENGTH = 200
+
+
+# --- views --------------------------------------------------------------------------------
+
+
+def _age_days(created_at):
+    try:
+        return max(0, (tenant_lifecycle.now() - tenant_lifecycle.parse_time(created_at)).days)
+    except (TypeError, ValueError):
+        return None
+
+
+def _key_view(record):
+    age = _age_days(record.created_at)
+    due = record.is_active and age is not None and age >= config["LIFECYCLE"]["KEY_ROTATION_DAYS"]
+    return {"key_id": record.key_id, "scope": record.scope, "status": record.status, "label": record.label,
+            "created_at": record.created_at, "revoked_at": record.revoked_at, "age_days": age,
+            "rotation_due": bool(due)}
+
+
+def _tenant_view(tenant, keys=None):
+    full = tenant.to_dict()
+    data = {"tenant_id": tenant.tenant_id, "slug": tenant.slug, "name": tenant.name, "status": tenant.status,
+            "config_version": tenant.config_version, "created_at": full["created_at"], "updated_at": full["updated_at"],
+            "offboarded_at": full["offboarded_at"], "delete_after": full["delete_after"],
+            "export_location": tenant.export_location, "deleted_at": full["deleted_at"]}
+    if keys is not None:
+        views = [_key_view(k) for k in keys]
+        data["keys"] = views
+        data["active_keys"] = {scope: sum(1 for k in keys if k.scope == scope and k.is_active) for scope in ApiKeyScope.ALL}
+        data["rotation_due"] = [k["key_id"] for k in views if k["rotation_due"]]
+    return data
+
+
+# --- who called ---------------------------------------------------------------------------
+
+
+async def _body():
+    data = await request.get_json(silent=True)
+    return data if isinstance(data, dict) else {}
+
+
+def _require_operator():
+    """The operator named in X-Platform-Operator; a change without one is refused (7.Q4)."""
+    operator = audit.platform_operator()
+    if operator is None:
+        raise ValidationFailed(
+            f"A platform change must name who is acting: send the {audit.OPERATOR_HEADER} header (2-100 characters)",
+            error_code=ErrorCode.OPERATOR_REQUIRED)
+    return operator
+
+
+def _platform_record(event_type, tenant_id, changes=None, outcome=Outcome.SUCCESS):
+    """The platform-log copy of a lifecycle change (the tenant's own log is deleted with the tenant)."""
+    audit.record_quietly(audit.build_platform(
+        event_type, outcome=outcome, target_type="tenant", target_id=tenant_id, changes=changes))
+
+
+def _record_read(target_type, target_id=None):
+    audit.record_quietly(audit.build_platform(
+        AuditType.PLATFORM_READ, outcome=Outcome.SUCCESS, target_type=target_type, target_id=target_id))
+
+
+def _load(tenant_id):
+    tenant = TenantDAO.get_fresh(tenant_id)
+    if tenant is None:
+        raise NotFound(NOT_FOUND)
+    return tenant
+
+
+def _not_deleted(tenant, action):
+    if tenant.status == TenantStatus.DELETED:
+        raise Conflict(f"Tenant is deleted: it cannot be {action}", error_code=ErrorCode.TENANT_STATE)
+
+
+# --- reads --------------------------------------------------------------------------------
+
+
+@platform_tenants.route("", methods=["GET"])
+async def list_tenants():
+    tenants = sorted(TenantDAO.scan(), key=lambda t: t.tenant_id)
+    keys = {}
+    for record in TenantApiKeyDAO.scan():
+        keys.setdefault(record.tenant_id, []).append(record)
+    views = [_tenant_view(t, keys.get(t.tenant_id, [])) for t in tenants]
+    if (request.args.get("rotation_due") or "").lower() in ("1", "true", "yes"):
+        views = [v for v in views if v["rotation_due"]]
+    _record_read("tenants")
+    return await success_response("Tenants", views)
+
+
+@platform_tenants.route("/<tenant_id>", methods=["GET"])
+async def get_tenant(tenant_id):
+    tenant = _load(tenant_id)
+    _record_read("tenant", tenant_id)
+    return await success_response("Tenant", _tenant_view(tenant, TenantApiKeyDAO.list_for_tenant(tenant_id)))
+
+
+# --- suspend, reactivate ------------------------------------------------------------------
+
+
+async def _set_status(tenant_id, status, event_type):
+    _require_operator()
+    tenant = _load(tenant_id)
+    _not_deleted(tenant, "suspended" if status == TenantStatus.SUSPENDED else "reactivated")
+    if tenant.status == status:  # idempotent: nothing to write, nothing to audit
+        return await success_response(f"Tenant already {status}", {**_tenant_view(tenant), "changed": False})
+    if status == TenantStatus.SUSPENDED and tenant.status == TenantStatus.OFFBOARDING:
+        raise Conflict("Tenant is offboarding: reactivate it first, or delete it after retention",
+                       error_code=ErrorCode.TENANT_STATE)
+    reason = str((await _body()).get("reason") or "").strip()[:MAX_REASON_LENGTH]
+    before = tenant.status
+    tenant.status = status
+    if status == TenantStatus.ACTIVE:  # leaving offboarding cancels it
+        tenant.offboarded_at = tenant.delete_after = None
+    changes = [audit.change("status", before, status)]
+    if reason:
+        changes.append(audit.change("reason", None, reason))
+    with tenant_scope(tenant):
+        audit.save(TenantDAO, tenant, event_type, "tenant", tenant.tenant_id, changes)
+    _platform_record(event_type, tenant_id, changes)
+    logger.warning("[tenant_%s] tenant=%s reason=%s", status, tenant_id, reason or "-")
+    return await success_response(f"Tenant {status}", {**_tenant_view(tenant), "changed": True})
+
+
+@platform_tenants.route("/<tenant_id>/suspend", methods=["POST"])
+async def suspend(tenant_id):
+    return await _set_status(tenant_id, TenantStatus.SUSPENDED, AuditType.TENANT_SUSPENDED)
+
+
+@platform_tenants.route("/<tenant_id>/reactivate", methods=["POST"])
+async def reactivate(tenant_id):
+    return await _set_status(tenant_id, TenantStatus.ACTIVE, AuditType.TENANT_REACTIVATED)
+
+
+# --- keys ---------------------------------------------------------------------------------
+
+
+@platform_tenants.route("/<tenant_id>/keys", methods=["POST"])
+async def issue_key(tenant_id):
+    _require_operator()
+    tenant = _load(tenant_id)
+    _not_deleted(tenant, "given a key")
+    body = await _body()
+    scope = body.get("scope")
+    if scope not in ApiKeyScope.ALL:
+        raise ValidationFailed(f"scope must be one of: {', '.join(ApiKeyScope.ALL)}")
+    label = str(body.get("label") or f"{scope} key, {datetime.now().date().isoformat()}").strip()[:100]
+    plaintext, record = TenantApiKeyDAO.new_key(tenant_id, scope, label)
+    TenantApiKeyDAO.create(record)
+    changes = [audit.change("scope", None, scope), audit.change("label", None, label)]
+    with tenant_scope(tenant):
+        audit.record(audit.build(AuditType.TENANT_KEY_ISSUED, target_type="tenant_key", target_id=record.key_id,
+                                 changes=changes))
+    _platform_record(AuditType.TENANT_KEY_ISSUED, tenant_id, [audit.change("key_id", None, record.key_id), *changes])
+    # The plaintext is shown here once: only its hash is stored.
+    return await success_response("Key issued: store it now, it is not shown again",
+                                  {**_key_view(record), "api_key": plaintext}, 201)
+
+
+@platform_tenants.route("/<tenant_id>/keys/<key_id>/revoke", methods=["POST"])
+async def revoke_key(tenant_id, key_id):
+    _require_operator()
+    tenant = _load(tenant_id)
+    keys = TenantApiKeyDAO.list_for_tenant(tenant_id)
+    matches = [k for k in keys if len(key_id) >= 8 and k.key_id.startswith(key_id[:12])]
+    if len(matches) != 1:
+        raise NotFound("Key not found")
+    record = matches[0]
+    if record.status == ApiKeyStatus.REVOKED:
+        return await success_response("Key already revoked", {**_key_view(record), "changed": False})
+    others = [k for k in keys if k.scope == record.scope and k.is_active and k.key_hash != record.key_hash]
+    if not others and (await _body()).get("allow_last") is not True:
+        raise Conflict(f"That is the last active {record.scope} key: revoking it cuts that consumer off. "
+                       "Issue its replacement first, or send allow_last: true.")
+    TenantApiKeyDAO.revoke(record)
+    changes = [audit.change("scope", record.scope, None)]
+    with tenant_scope(tenant):
+        audit.record(audit.build(AuditType.TENANT_KEY_REVOKED, target_type="tenant_key", target_id=record.key_id,
+                                 changes=changes))
+    _platform_record(AuditType.TENANT_KEY_REVOKED, tenant_id, [audit.change("key_id", None, record.key_id), *changes])
+    return await success_response("Key revoked", {**_key_view(record), "changed": True})
+
+
+# --- offboarding --------------------------------------------------------------------------
+
+
+def _export_changes(result):
+    return [audit.change("export_location", None, result["location"]),
+            audit.change("items", None, sum(t["items"] for t in result["tables"]))]
+
+
+@platform_tenants.route("/<tenant_id>/export", methods=["POST"])
+async def export(tenant_id):
+    """A copy of the tenant's records in the offboarding bucket; the tenant keeps running."""
+    _require_operator()
+    tenant = _load(tenant_id)
+    _not_deleted(tenant, "exported")
+    result = tenant_lifecycle.export_tenant(tenant)
+    with tenant_scope(tenant):
+        audit.record(audit.build(AuditType.TENANT_EXPORTED, target_type="tenant", target_id=tenant_id,
+                                 changes=_export_changes(result)))
+    _platform_record(AuditType.TENANT_EXPORTED, tenant_id, _export_changes(result))
+    return await success_response("Tenant exported", {"location": result["location"], "tables": result["tables"]})
+
+
+@platform_tenants.route("/<tenant_id>/offboard", methods=["POST"])
+async def offboard(tenant_id):
+    """Export, then stop the tenant (its keys and staff sessions stop) and start the retention period."""
+    _require_operator()
+    tenant = _load(tenant_id)
+    _not_deleted(tenant, "offboarded")
+    if tenant.status == TenantStatus.OFFBOARDING:
+        return await success_response("Tenant already offboarding", {**_tenant_view(tenant), "changed": False})
+    reason = str((await _body()).get("reason") or "").strip()[:MAX_REASON_LENGTH]
+    result = tenant_lifecycle.export_tenant(tenant)  # raises, and changes nothing, if it cannot be written
+    started = tenant_lifecycle.now()
+    before = tenant.status
+    tenant.status = TenantStatus.OFFBOARDING
+    tenant.offboarded_at = started.isoformat(timespec="seconds")
+    tenant.delete_after = tenant_lifecycle.retention_deadline(started).isoformat(timespec="seconds")
+    tenant.export_location = result["location"]
+    changes = [audit.change("status", before, tenant.status), audit.change("delete_after", None, tenant.delete_after),
+               *_export_changes(result)]
+    if reason:
+        changes.append(audit.change("reason", None, reason))
+    with tenant_scope(tenant):
+        audit.save(TenantDAO, tenant, AuditType.TENANT_OFFBOARDING, "tenant", tenant_id, changes)
+    _platform_record(AuditType.TENANT_OFFBOARDING, tenant_id, changes)
+    logger.warning("[tenant_offboarding] tenant=%s delete_after=%s export=%s", tenant_id, tenant.delete_after,
+                   result["location"])
+    return await success_response("Tenant offboarding", {**_tenant_view(tenant), "changed": True})
+
+
+@platform_tenants.route("/<tenant_id>/delete", methods=["POST"])
+async def delete(tenant_id):
+    """Delete an offboarded tenant's records and keys once the retention period has ended and its export is
+    still in the bucket. The registry row stays, as `deleted`, with its settings cleared."""
+    _require_operator()
+    tenant = _load(tenant_id)
+    if tenant.status == TenantStatus.DELETED:
+        return await success_response("Tenant already deleted", {**_tenant_view(tenant), "changed": False})
+    if (await _body()).get("confirm") != tenant_id:
+        raise ValidationFailed("Send {\"confirm\": \"<tenant_id>\"} to delete this tenant's records")
+    if tenant.status != TenantStatus.OFFBOARDING:
+        raise Conflict("Only an offboarding tenant can be deleted: offboard it first", error_code=ErrorCode.TENANT_STATE)
+    deadline = tenant_lifecycle.parse_time(tenant.delete_after)
+    if tenant_lifecycle.now() < deadline:
+        raise Conflict(f"Retention runs until {deadline.isoformat(timespec='seconds')}: nothing is deleted before then",
+                       error_code=ErrorCode.RETENTION_NOT_REACHED, delete_after=deadline.isoformat(timespec="seconds"))
+    if not tenant_lifecycle.export_exists(tenant.export_location):
+        raise Conflict("The export is not in the offboarding bucket: export the tenant again before deleting",
+                       error_code=ErrorCode.EXPORT_FAILED)
+    counts = tenant_lifecycle.delete_tenant_data(tenant)
+    tenant.status = TenantStatus.DELETED
+    tenant.deleted_at = tenant_lifecycle.now().isoformat(timespec="seconds")
+    tenant.settings = TenantSettings()   # contact details and branding are personal data: gone with the records
+    TenantDAO.save(tenant)
+    changes = [audit.change("status", TenantStatus.OFFBOARDING, TenantStatus.DELETED),
+               audit.change("export_location", None, tenant.export_location),
+               audit.change("items", None, sum(counts.values()))]
+    _platform_record(AuditType.TENANT_DELETED, tenant_id, changes)   # the tenant's own log is deleted with it
+    logger.warning("[tenant_deleted] tenant=%s counts=%s", tenant_id, counts)
+    return await success_response("Tenant deleted", {**_tenant_view(tenant), "changed": True, "deleted": counts})

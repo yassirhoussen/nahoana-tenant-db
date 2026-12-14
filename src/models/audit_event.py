@@ -54,12 +54,13 @@ class _AuditBase(BaseModel):
         "actor_user_id", "actor_username", "actor_role", "platform_staff",
         "target_type", "target_id", "attempted_username", "attempted_workspace",
         "client_ip", "user_agent", "request_id", "ttl",
+        "actor_kind", "operator",
     )
 
     def __init__(self, event_type, outcome="success", failure_reason=None, event_id=None, occurred_at=None,
                  actor_user_id=None, actor_username=None, actor_role=None, platform_staff=False,
                  target_type=None, target_id=None, changes=None, attempted_username=None,
-                 attempted_workspace=None, client_ip=None, user_agent=None, request_id=None, ttl=None):
+                 attempted_workspace=None, client_ip=None, user_agent=None, request_id=None, ttl=None, actor_kind=None, operator=None):
         now = datetime.now(timezone.utc)
         self.event_id = event_id or new_event_id(now)
         self.occurred_at = occurred_at or now.isoformat(timespec="microseconds")
@@ -78,6 +79,10 @@ class _AuditBase(BaseModel):
         self.client_ip = client_ip
         self.user_agent = user_agent
         self.request_id = request_id
+        # Who called, from `Caller` (STAFF, TENANT_ADMIN_KEY, ECOM_KEY, PLATFORM_KEY, CONSOLE_PUBLIC), and, for a
+        # platform-key call, the person named in the X-Platform-Operator header (a claim of the key holder, not proof).
+        self.actor_kind = actor_kind
+        self.operator = operator
         self.ttl = int(ttl) if ttl else int((now + timedelta(days=DEFAULT_RETENTION_DAYS)).timestamp())
 
     def to_dict(self):
