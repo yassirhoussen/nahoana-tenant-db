@@ -1,0 +1,2209 @@
+{
+  "info": {
+    "name": "nahoana-tenant-db: discounts (BaseHandler)",
+    "_postman_id": "46f04157-c616-5f1d-a978-6311e31e5249",
+    "description": "Run top to bottom against the alpha tenant (docs/HOWTO/HOWTO_POSTMAN.md). Folder 1 loads example discounts (idempotent: matched on code) and saves discount_id / ETag for the later folders. Dates are computed from today by the collection's pre-request script.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "discount_id",
+      "value": ""
+    },
+    {
+      "key": "etag",
+      "value": ""
+    },
+    {
+      "key": "bulk_id",
+      "value": ""
+    },
+    {
+      "key": "cursor",
+      "value": ""
+    },
+    {
+      "key": "access_token",
+      "value": ""
+    },
+    {
+      "key": "start_dt",
+      "value": ""
+    },
+    {
+      "key": "end_dt",
+      "value": ""
+    },
+    {
+      "key": "past_start_dt",
+      "value": ""
+    },
+    {
+      "key": "past_end_dt",
+      "value": ""
+    },
+    {
+      "key": "today",
+      "value": ""
+    },
+    {
+      "key": "in_6_months",
+      "value": ""
+    },
+    {
+      "key": "in_10_days",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "0. Health & versions",
+      "item": [
+        {
+          "name": "Health (no key)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/health",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "health"
+              ],
+              "query": []
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () { pm.expect([200]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "API versions (what is mounted, deprecations)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/versions",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "versions"
+              ],
+              "query": []
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () { pm.expect([200]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "1. Seed alpha: example discounts",
+      "item": [
+        {
+          "name": "Seed 4 discounts (bulk-upsert by code: safe to re-run)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/discounts/bulk-upsert",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "discounts",
+                "bulk-upsert"
+              ],
+              "query": []
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "[\n  {\n    \"code\": \"WELCOME10\",\n    \"name\": \"Welcome 10% off\",\n    \"description\": \"10% off the whole order for new customers\",\n    \"scope\": \"order\",\n    \"type\": \"percent\",\n    \"discount_value\": 10,\n    \"status\": \"active\",\n    \"start_datetime\": \"{{start_dt}}\",\n    \"end_datetime\": \"{{end_dt}}\"\n  },\n  {\n    \"code\": \"SPRING5\",\n    \"name\": \"Spring $5 off\",\n    \"description\": \"$5 off an order of 3 or more items\",\n    \"scope\": \"order\",\n    \"type\": \"fixed\",\n    \"discount_value\": 5,\n    \"min_quantity\": 3,\n    \"status\": \"active\",\n    \"start_datetime\": \"{{start_dt}}\",\n    \"end_datetime\": \"{{end_dt}}\"\n  },\n  {\n    \"code\": \"VIP20\",\n    \"name\": \"VIP 20%\",\n    \"description\": \"Held back: switch on with /activate\",\n    \"scope\": \"order\",\n    \"type\": \"percent\",\n    \"discount_value\": 20,\n    \"status\": \"inactive\",\n    \"start_datetime\": \"{{start_dt}}\",\n    \"end_datetime\": \"{{end_dt}}\"\n  },\n  {\n    \"code\": \"OLDSALE\",\n    \"name\": \"Finished sale\",\n    \"description\": \"Ended two days ago: /lookup answers 410\",\n    \"scope\": \"order\",\n    \"type\": \"percent\",\n    \"discount_value\": 15,\n    \"status\": \"active\",\n    \"start_datetime\": \"{{past_start_dt}}\",\n    \"end_datetime\": \"{{past_end_dt}}\"\n  }\n]",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Creates WELCOME10 (10% order), SPRING5 ($5 off, min 3 items), VIP20 (inactive) and OLDSALE (already ended), or updates them when the code exists. Partial success: read errors[]."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () { pm.expect([200]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create one (201; saves discount_id + ETag)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/discounts/create",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "discounts",
+                "create"
+              ],
+              "query": []
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Postman {{$timestamp}}\",\n  \"description\": \"created from Postman\",\n  \"scope\": \"order\",\n  \"type\": \"percent\",\n  \"discount_value\": 12.5,\n  \"start_datetime\": \"{{start_dt}}\",\n  \"end_datetime\": \"{{end_dt}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Required: name, description, start_datetime, end_datetime (ISO local, no offset), discount_value, scope. A code is generated when omitted."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 201\", function () { pm.expect([201]).to.include(pm.response.code); });",
+                  "let j = {}; try { j = pm.response.json(); } catch (e) {}",
+                  "{ const v = (() => { try { return j[\"data\"][\"discount_id\"]; } catch (e) { return undefined; } })(); if (v !== undefined && v !== null) pm.collectionVariables.set(\"discount_id\", v); }",
+                  "{ const e = pm.response.headers.get(\"ETag\"); if (e) pm.collectionVariables.set(\"etag\", e); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create: item scope needs item_id (400)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/discounts/create",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "discounts",
+                "create"
+              ],
+              "query": []
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"x\",\n  \"description\": \"x\",\n  \"scope\": \"item\",\n  \"type\": \"percent\",\n  \"discount_value\": 5,\n  \"start_datetime\": \"{{start_dt}}\",\n  \"end_datetime\": \"{{end_dt}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 400\", function () { pm.expect([400]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create: percent over 100 (400)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/discounts/create",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "discounts",
+                "create"
+              ],
+              "query": []
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"x\",\n  \"description\": \"x\",\n  \"scope\": \"order\",\n  \"type\": \"percent\",\n  \"discount_value\": 150,\n  \"start_datetime\": \"{{start_dt}}\",\n  \"end_datetime\": \"{{end_dt}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 400\", function () { pm.expect([400]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create: end before start (400)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/discounts/create",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "discounts",
+                "create"
+              ],
+              "query": []
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"x\",\n  \"description\": \"x\",\n  \"scope\": \"order\",\n  \"type\": \"fixed\",\n  \"discount_value\": 5,\n  \"start_datetime\": \"{{end_dt}}\",\n  \"end_datetime\": \"{{start_dt}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 400\", function () { pm.expect([400]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create: duplicate code (409)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/discounts/create",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "discounts",
+                "create"
+              ],
+              "query": []
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"code\": \"WELCOME10\",\n  \"name\": \"dup\",\n  \"description\": \"dup\",\n  \"scope\": \"order\",\n  \"type\": \"fixed\",\n  \"discount_value\": 1,\n  \"start_datetime\": \"{{start_dt}}\",\n  \"end_datetime\": \"{{end_dt}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 409\", function () { pm.expect([409]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create: unknown field (400 VALIDATION_FAILED)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/discounts/create",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "discounts",
+                "create"
+              ],
+              "query": []
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"x\",\n  \"oops\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 400\", function () { pm.expect([400]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "2. Read (GET /<field>/<value> and its aliases)",
+      "item": [
+        {
+          "name": "Get by id (ETag in headers)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/discounts/id/{{discount_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "discounts",
+                "id",
+                "{{discount_id}}"
+              ],
+              "query": []
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () { pm.expect([200]).to.include(pm.response.code); });",
+                  "{ const e = pm.response.headers.get(\"ETag\"); if (e) pm.collectionVariables.set(\"etag\", e); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Find by code (unique lookup)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/discounts/code/WELCOME10",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "discounts",
+                "code",
+                "WELCOME10"
+              ],
+              "query": []
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () { pm.expect([200]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Find by status",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/discounts/status/active",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "discounts",
+                "status",
+                "active"
+              ],
+              "query": []
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () { pm.expect([200]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/discounts/list",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "discounts",
+                "list"
+              ],
+              "query": []
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () { pm.expect([200]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List: search, filter, sort, page",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/discounts/list?q=welcome&status=active&type=percent&sort=name&order=desc&limit=2",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "discounts",
+                "list"
+              ],
+              "query": [
+                {
+                  "key": "q",
+                  "value": "welcome"
+                },
+                {
+                  "key": "status",
+                  "value": "active"
+                },
+                {
+                  "key": "type",
+                  "value": "percent"
+                },
+                {
+                  "key": "sort",
+                  "value": "name"
+                },
+                {
+                  "key": "order",
+                  "value": "desc"
+                },
+                {
+                  "key": "limit",
+                  "value": "2"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () { pm.expect([200]).to.include(pm.response.code); });",
+                  "let j = {}; try { j = pm.response.json(); } catch (e) {}",
+                  "{ const v = (() => { try { return j[\"pagination\"][\"next_cursor\"]; } catch (e) { return undefined; } })(); if (v !== undefined && v !== null) pm.collectionVariables.set(\"cursor\", v); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List: next page (uses the saved cursor)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/discounts/list?limit=2&cursor={{cursor}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "discounts",
+                "list"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "2"
+                },
+                {
+                  "key": "cursor",
+                  "value": "{{cursor}}"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () { pm.expect([200]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Search (legacy alias of /list; deprecated)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/discounts/search?q=spring",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "discounts",
+                "search"
+              ],
+              "query": [
+                {
+                  "key": "q",
+                  "value": "spring"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () { pm.expect([200]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List: unknown filter (400)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/discounts/list?nope=1",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "discounts",
+                "list"
+              ],
+              "query": [
+                {
+                  "key": "nope",
+                  "value": "1"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 400\", function () { pm.expect([400]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get: not found (404)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/discounts/id/discounts_missing",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "discounts",
+                "id",
+                "discounts_missing"
+              ],
+              "query": []
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 404\", function () { pm.expect([404]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "3. Update (PUT / POST twins, If-Match) and status",
+      "item": [
+        {
+          "name": "Update (PUT)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/discounts/update/{{discount_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "discounts",
+                "update",
+                "{{discount_id}}"
+              ],
+              "query": []
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"discount_value\": 15.5,\n  \"min_quantity\": 2\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () { pm.expect([200]).to.include(pm.response.code); });",
+                  "{ const e = pm.response.headers.get(\"ETag\"); if (e) pm.collectionVariables.set(\"etag\", e); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Update (POST twin)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/discounts/update/{{discount_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "discounts",
+                "update",
+                "{{discount_id}}"
+              ],
+              "query": []
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"description\": \"updated via POST\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () { pm.expect([200]).to.include(pm.response.code); });",
+                  "{ const e = pm.response.headers.get(\"ETag\"); if (e) pm.collectionVariables.set(\"etag\", e); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Update with If-Match = current ETag (200)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              },
+              {
+                "key": "If-Match",
+                "value": "{{etag}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/discounts/update/{{discount_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "discounts",
+                "update",
+                "{{discount_id}}"
+              ],
+              "query": []
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Postman renamed\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () { pm.expect([200]).to.include(pm.response.code); });",
+                  "{ const e = pm.response.headers.get(\"ETag\"); if (e) pm.collectionVariables.set(\"etag\", e); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Update with a stale If-Match (412 VERSION_CONFLICT)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              },
+              {
+                "key": "If-Match",
+                "value": "2000-01-01T00:00:00"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/discounts/update/{{discount_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "discounts",
+                "update",
+                "{{discount_id}}"
+              ],
+              "query": []
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"never saved\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 412\", function () { pm.expect([412]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Update: percent over 100 (400, nothing saved)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/discounts/update/{{discount_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "discounts",
+                "update",
+                "{{discount_id}}"
+              ],
+              "query": []
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"percent\",\n  \"discount_value\": 500\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 400\", function () { pm.expect([400]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Set status (PUT)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/discounts/update/{{discount_id}}/status/suspended",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "discounts",
+                "update",
+                "{{discount_id}}",
+                "status",
+                "suspended"
+              ],
+              "query": []
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () { pm.expect([200]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Set status (POST twin)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/discounts/update/{{discount_id}}/status/active",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "discounts",
+                "update",
+                "{{discount_id}}",
+                "status",
+                "active"
+              ],
+              "query": []
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () { pm.expect([200]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Activate (legacy alias; deprecated)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/discounts/activate/{{discount_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "discounts",
+                "activate",
+                "{{discount_id}}"
+              ],
+              "query": []
+            },
+            "description": "Same view as /update/<id>/status/active. Replace with the status route."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () { pm.expect([200]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Deactivate (legacy alias; deprecated)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/discounts/deactivate/{{discount_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "discounts",
+                "deactivate",
+                "{{discount_id}}"
+              ],
+              "query": []
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () { pm.expect([200]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Set status: invalid (400)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/discounts/update/{{discount_id}}/status/banana",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "discounts",
+                "update",
+                "{{discount_id}}",
+                "status",
+                "banana"
+              ],
+              "query": []
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 400\", function () { pm.expect([400]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Update: not found (404)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/discounts/update/discounts_missing",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "discounts",
+                "update",
+                "discounts_missing"
+              ],
+              "query": []
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"x\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 404\", function () { pm.expect([404]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "4. Bulk (partial success, errors[])",
+      "item": [
+        {
+          "name": "Bulk create (2 good, 1 bad)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/discounts/bulk-create",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "discounts",
+                "bulk-create"
+              ],
+              "query": []
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "[\n  {\n    \"name\": \"PM bulk A {{$timestamp}}\",\n    \"description\": \"a\",\n    \"scope\": \"order\",\n    \"type\": \"fixed\",\n    \"discount_value\": 2,\n    \"start_datetime\": \"{{start_dt}}\",\n    \"end_datetime\": \"{{end_dt}}\"\n  },\n  {\n    \"name\": \"PM bulk B {{$timestamp}}\",\n    \"description\": \"b\",\n    \"scope\": \"order\",\n    \"type\": \"fixed\",\n    \"discount_value\": 3,\n    \"start_datetime\": \"{{start_dt}}\",\n    \"end_datetime\": \"{{end_dt}}\"\n  },\n  {\n    \"name\": \"missing everything else\"\n  }\n]",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200 or 201\", function () { pm.expect([200, 201]).to.include(pm.response.code); });",
+                  "let j = {}; try { j = pm.response.json(); } catch (e) {}",
+                  "{ const v = (() => { try { return j[\"data\"][\"created\"][0][\"discount_id\"]; } catch (e) { return undefined; } })(); if (v !== undefined && v !== null) pm.collectionVariables.set(\"bulk_id\", v); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Bulk update (PUT)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/discounts/bulk-update",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "discounts",
+                "bulk-update"
+              ],
+              "query": []
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "[\n  {\n    \"discount_id\": \"{{bulk_id}}\",\n    \"description\": \"bulk updated\"\n  }\n]",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () { pm.expect([200]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Bulk update (POST twin)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/discounts/bulk-update",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "discounts",
+                "bulk-update"
+              ],
+              "query": []
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "[\n  {\n    \"discount_id\": \"{{bulk_id}}\",\n    \"description\": \"bulk updated via POST\"\n  }\n]",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () { pm.expect([200]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Bulk delete (soft)",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/discounts/bulk-delete",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "discounts",
+                "bulk-delete"
+              ],
+              "query": []
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"ids\": [\n    \"{{bulk_id}}\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () { pm.expect([200]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "5. Delete & purge",
+      "item": [
+        {
+          "name": "Delete (soft: status becomes deleted)",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/discounts/delete/{{discount_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "discounts",
+                "delete",
+                "{{discount_id}}"
+              ],
+              "query": []
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () { pm.expect([200]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Still readable after a soft delete",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/discounts/id/{{discount_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "discounts",
+                "id",
+                "{{discount_id}}"
+              ],
+              "query": []
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () { pm.expect([200]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Purge (hard, ADMIN)",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/discounts/purge/{{discount_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "discounts",
+                "purge",
+                "{{discount_id}}"
+              ],
+              "query": []
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () { pm.expect([200]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Gone after purge (404)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/discounts/id/{{discount_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "discounts",
+                "id",
+                "{{discount_id}}"
+              ],
+              "query": []
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 404\", function () { pm.expect([404]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "6. Storefront key (ecom): lookup only",
+      "item": [
+        {
+          "name": "Lookup an active code (200)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{ecom_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/discounts/lookup?code=WELCOME10",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "discounts",
+                "lookup"
+              ],
+              "query": [
+                {
+                  "key": "code",
+                  "value": "WELCOME10"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () { pm.expect([200]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Lookup an inactive code (410)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{ecom_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/discounts/lookup?code=VIP20",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "discounts",
+                "lookup"
+              ],
+              "query": [
+                {
+                  "key": "code",
+                  "value": "VIP20"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 410\", function () { pm.expect([410]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Lookup an ended code (410)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{ecom_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/discounts/lookup?code=OLDSALE",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "discounts",
+                "lookup"
+              ],
+              "query": [
+                {
+                  "key": "code",
+                  "value": "OLDSALE"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 410\", function () { pm.expect([410]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Lookup an unknown code (404)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{ecom_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/discounts/lookup?code=NOPE",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "discounts",
+                "lookup"
+              ],
+              "query": [
+                {
+                  "key": "code",
+                  "value": "NOPE"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 404\", function () { pm.expect([404]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Lookup without a code (400)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{ecom_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/discounts/lookup",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "discounts",
+                "lookup"
+              ],
+              "query": []
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 400\", function () { pm.expect([400]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List with the storefront key (403)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{ecom_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/discounts/list",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "discounts",
+                "list"
+              ],
+              "query": []
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 403\", function () { pm.expect([403]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create with the storefront key (403)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{ecom_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/discounts/create",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "discounts",
+                "create"
+              ],
+              "query": []
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"x\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 403\", function () { pm.expect([403]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "7. Staff session",
+      "item": [
+        {
+          "name": "Login (console key; saves access_token)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{console_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/users/login",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "users",
+                "login"
+              ],
+              "query": []
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"tenant_slug\": \"{{tenant_slug}}\",\n  \"username\": \"{{staff_username}}\",\n  \"password\": \"{{staff_password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Needs the StaffSessions table and a staff user with a password (scripts/tenant_users.py). Saves access_token for the requests that use a staff session."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () { pm.expect([200]).to.include(pm.response.code); });",
+                  "let j = {}; try { j = pm.response.json(); } catch (e) {}",
+                  "{ const v = (() => { try { return j[\"data\"][\"access_token\"]; } catch (e) { return undefined; } })(); if (v !== undefined && v !== null) pm.collectionVariables.set(\"access_token\", v); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List with a staff session",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{console_key}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/discounts/list",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "discounts",
+                "list"
+              ],
+              "query": []
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () { pm.expect([200]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "8. Tenant isolation (the OTHER tenant's key)",
+      "item": [
+        {
+          "name": "List: alpha's discounts are not visible (200, none of them)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{other_admin_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/discounts/list",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "discounts",
+                "list"
+              ],
+              "query": []
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () { pm.expect([200]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get alpha's WELCOME10 by code (404)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{other_admin_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/discounts/code/WELCOME10",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "discounts",
+                "code",
+                "WELCOME10"
+              ],
+              "query": []
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 404\", function () { pm.expect([404]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Same code is free in the other tenant (201)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{other_admin_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/discounts/create",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "discounts",
+                "create"
+              ],
+              "query": []
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"code\": \"WELCOME10\",\n  \"name\": \"Beta welcome\",\n  \"description\": \"beta's own\",\n  \"scope\": \"order\",\n  \"type\": \"percent\",\n  \"discount_value\": 5,\n  \"start_datetime\": \"{{start_dt}}\",\n  \"end_datetime\": \"{{end_dt}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 201 or 409\", function () { pm.expect([201, 409]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "const d = (days) => new Date(Date.now() + days * 86400000);",
+          "const dt = (days) => d(days).toISOString().slice(0, 16);   // 2026-12-13T09:00 (local date-time, no offset)",
+          "const day = (days) => d(days).toISOString().slice(0, 10);  // 2026-12-13",
+          "pm.collectionVariables.set('start_dt', dt(-1)); pm.collectionVariables.set('end_dt', dt(60));",
+          "pm.collectionVariables.set('past_start_dt', dt(-30)); pm.collectionVariables.set('past_end_dt', dt(-2));",
+          "pm.collectionVariables.set('exp', Math.floor(Date.now() / 1000) + 3600);   // a unix time one hour ahead: pay-link / link-token 'exp'",
+          "pm.collectionVariables.set('today', day(0)); pm.collectionVariables.set('in_6_months', day(180)); pm.collectionVariables.set('in_10_days', day(10));"
+        ]
+      }
+    }
+  ]
+}

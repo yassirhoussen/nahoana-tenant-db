@@ -14,7 +14,7 @@ class PaymentDAO(BaseDAO):
     requires_tenant = True  # tenant table: every method raises TenantNotSetError without a tenant
 
     @classmethod
-    def save_with_claim(cls, payment):
+    def save_with_claim(cls, payment, *extra_ops):
         """
         Claim payment.transaction_number and save the payment in one
         transaction. Returns False, writing nothing, if the number is
@@ -30,6 +30,7 @@ class PaymentDAO(BaseDAO):
             reasons = transact_put([
                 (PaymentClaim, claim, "attribute_not_exists(claim_key)"),
                 (Payment, payment, None),
+                *[(op[1], op[2], op[3]) for op in extra_ops],
             ])
             if reasons is None:
                 return True

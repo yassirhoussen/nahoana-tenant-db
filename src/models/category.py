@@ -30,13 +30,13 @@ class Category(BaseModel):
 
     def __init__(
         self,
-        category_id=None,
-        name=None,
-        description=None,
-        status=CategoryStatus.INACTIVE,
+        category_id: str = None,
+        name: str = None,
+        description: str = None,
+        status: str = CategoryStatus.INACTIVE,
         created_at=None,
         updated_at=None,
-        sort_order=None,
+        sort_order: int = None,
     ):
         # Owning tenant: always the request's tenant, never a payload value.
         # Set once; see BaseModel.current_tenant_id() / __setattr__.

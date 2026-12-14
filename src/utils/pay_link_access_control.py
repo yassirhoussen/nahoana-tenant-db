@@ -3,6 +3,7 @@ import hmac
 import time
 
 from src.config.config import config
+from src.utils.caller import scope_of
 from src.utils.token_keys import tenant_token_key
 from src.dao.invoice_dao import InvoiceDAO
 from src.dao.pay_link_consumption_dao import PayLinkConsumptionDAO
@@ -33,7 +34,7 @@ def validate_pay_link_token(request, invoice_id: str, scope: str):
     + a valid token, never admin-key access — staff already have
     POST /api/payments/create for manual entry.
     """
-    if scope != "ecom":
+    if scope_of(scope) != "ecom":
         return None
 
     header = request.headers.get(TOKEN_HEADER)

@@ -21,30 +21,24 @@ class DecimalEncoder(json.JSONEncoder):
         return super().default(obj)
 
 
-# Import your handlers here
-from src.handlers.category_management import category_management
-from src.handlers.order_management import order_management
-from src.handlers.item_management import item_management
-from src.handlers.discount_management import discount_management
-from src.handlers.client_management import client_management
-from src.handlers.order_tracking import order_tracking
-from src.handlers.user_management import user_management
-from src.handlers.payment_management import payment_management
-from src.handlers.invoice_management import invoices_management
-from src.handlers.preorder_management import preorder_management
-from src.handlers.market_management import market_management
-from src.handlers.analytics import analytics
-from src.handlers.delivery_management import delivery_management
-from src.handlers.notification_management import notification_management
-from src.handlers.pay_link_management import pay_link_management
+# Blueprints are found and mounted by RouteRegistry.mount() (src/utils/route_registry.py),
+# from src/config/route_manifest.json.
 
 # import config file
 from src.config.config import config
 from src.dao.tenant_api_key_dao import TenantApiKeyDAO
 from src.dao.tenant_dao import TenantDAO
 from src.models.tenant_api_key import ApiKeyScope
-from src.utils.response import error_response, success_response
-from src.utils.tenant_context import clear_current_tenant, set_current_tenant
+from src.business_logic import auth_logic
+from src.config.route_roles import CONSOLE_PUBLIC_ROUTES, LOGOUT_ROUTE, NON_STAFF_ROUTES, VERSIONS_ROUTE, min_role
+from src.business_logic.user_logic import rank
+from src.exceptions import AuthError
+from src.models.constants import ErrorCode
+from src.utils.response import auth_error_response, error_response, success_response
+from src.utils.api_lifecycle import ApiLifecycle
+from src.utils.error_mapper import install_error_mapper
+from src.utils.route_registry import RouteRegistry
+from src.utils.tenant_context import clear_current_tenant, get_current_tenant_or_none, set_current_tenant
 
 # Set up logging
 logger = logging.getLogger()
@@ -77,14 +71,33 @@ ECOM_ALLOWED_ROUTES = config.get("ECOM_ALLOWED_ROUTES")
 
 EXEMPT_PATHS = ("/api/health", "/")
 
+# The shared admin console's key (nahoana-tenant-admin). Alone it reaches only
+# CONSOLE_PUBLIC_ROUTES; every other call also needs a staff session token.
+CONSOLE_API_KEY = config.get("X_API_KEY_CONSOLE")
+
+# Routes that only make sense for a signed-in staff member: a tenant API key has no user.
+STAFF_ONLY_ROUTES = frozenset({
+    LOGOUT_ROUTE,
+    ("POST", "/api/users/update-password"),
+    ("POST", "/api/users/token/refresh"),
+})
+
 
 async def _unauthorized():
     logger.warning(f"Unauthorized access attempt to {request.path}")
     return await error_response("Unauthorized", 401)
 
 
-async def _forbidden():
+async def _forbidden(error_code=None):
+    if error_code:
+        return await error_response("Forbidden", 403, error_code=error_code)
     return await error_response("Forbidden", 403)
+
+
+def _bearer_token():
+    header = request.headers.get("Authorization", "")
+    scheme, _, token = header.partition(" ")
+    return token.strip() if scheme.lower() == "bearer" and token.strip() else None
 
 
 @app.before_request
@@ -96,6 +109,13 @@ async def check_api_key():
     - Tenant key: sha256(key) -> TenantApiKeys -> Tenants. Key and tenant
       must both be active. Sets g.api_scope ("admin" | "ecom"), g.tenant and
       the tenant context used for table names and the tenant_id check.
+    - Console key (X_API_KEY_CONSOLE, Phase 4): the public auth routes alone;
+      every other route also needs `Authorization: Bearer <staff token>`. The
+      token is re-checked in full on every call (session, user and tenant read
+      fresh), the tenant and role come from our own records, and the route's
+      minimum role (src/config/route_roles.py) is enforced here. Staff calls run
+      with g.api_scope = "admin" (admin-equivalent inside the tenant), plus
+      g.user / g.role / g.session.
     - Platform key: only routes under /api/platform/, no tenant context.
     - Anything else: 401.
     """
@@ -103,6 +123,9 @@ async def check_api_key():
     clear_current_tenant()
     g.tenant = None
     g.api_scope = None
+    g.user = None
+    g.role = None
+    g.session = None
 
     if request.path in EXEMPT_PATHS:
         return
@@ -110,14 +133,42 @@ async def check_api_key():
     if not api_key:
         return await _unauthorized()
 
-    rule = request.url_rule.rule if request.url_rule else None
-    is_platform_route = request.path.startswith(PLATFORM_ROUTE_PREFIX)
+    # Role, storefront and console tables are keyed by the version-less rule, so /api/v1/orders/list
+    # and /api/orders/list are the same route as far as access goes.
+    rule = RouteRegistry.normalize(request.url_rule.rule) if request.url_rule else None
+    is_platform_route = RouteRegistry.normalize(request.path).startswith(PLATFORM_ROUTE_PREFIX)
 
     if PLATFORM_API_KEY and hmac.compare_digest(api_key, PLATFORM_API_KEY):
         if not is_platform_route:
             logger.warning(f"Platform key denied for {request.method} {request.path}")
             return await _forbidden()
         g.api_scope = "platform"
+        return
+
+    method = request.method
+
+    if CONSOLE_API_KEY and hmac.compare_digest(api_key, CONSOLE_API_KEY):
+        if is_platform_route:
+            return await _forbidden()
+        if (method, rule) in CONSOLE_PUBLIC_ROUTES or (method, rule) == VERSIONS_ROUTE:
+            g.api_scope = "console_public"  # the handler resolves the tenant from tenant_slug
+            return
+        try:
+            session, user, tenant = auth_logic.validate_access_token(_bearer_token())
+        except AuthError as e:
+            if (method, rule) == LOGOUT_ROUTE:  # logging out with a dead token is still a success
+                g.api_scope = "console_public"
+                return
+            return await auth_error_response(e)
+        # A route an NhBlueprint declares names its own minimum role; every other route is in route_roles.py.
+        spec = RouteRegistry.spec_for(method, rule, RouteRegistry.version_of(request.path))
+        declared_role = spec.role if spec is not None else None
+        required = None if (method, rule) in NON_STAFF_ROUTES else (declared_role or min_role(method, rule))
+        if required is None or rank(user.role) < rank(required):
+            logger.warning(f"Role {user.role} denied for {method} {request.path}")
+            return await _forbidden(ErrorCode.ROLE_FORBIDDEN)
+        g.api_scope = "admin"
+        g.user, g.role, g.session, g.tenant = user, user.role, session, tenant
         return
 
     key_record = TenantApiKeyDAO.find_active(api_key)
@@ -132,10 +183,17 @@ async def check_api_key():
         logger.warning(f"Tenant key denied for platform route {request.method} {request.path}")
         return await _forbidden()
 
+    if (method, rule) in CONSOLE_PUBLIC_ROUTES or (method, rule) in STAFF_ONLY_ROUTES:
+        logger.warning(f"Tenant key denied for console-only route {method} {request.path}")
+        return await _forbidden()
+
     if key_record.scope == ApiKeyScope.ECOM:
         # Platform default + this tenant's ecom_allow - ecom_deny, never the
         # platform's never-allowed routes (settings.api_access, 2.12).
-        if (request.method, rule) not in tenant.settings.api_access.ecom_routes(ECOM_ALLOWED_ROUTES):
+        # The platform default is the built-in / env list plus the routes NhBlueprints declare ecom=True;
+        # a tenant's ecom_allow / ecom_deny still apply on top of it.
+        platform_default = ECOM_ALLOWED_ROUTES | RouteRegistry.ecom_routes()
+        if (request.method, rule) not in tenant.settings.api_access.ecom_routes(platform_default):
             logger.warning(f"Ecom key denied for {request.method} {request.path}")
             return await _forbidden()
     elif key_record.scope != ApiKeyScope.ADMIN:
@@ -146,27 +204,29 @@ async def check_api_key():
     set_current_tenant(tenant)
 
 
+@app.after_request
+async def tag_config_version(response):
+    """Let the console notice a settings change without polling: every response made as a tenant
+    carries that tenant's current config_version (fresh on staff calls, cached on key calls)."""
+    tenant = get_current_tenant_or_none()
+    if tenant is not None:
+        response.headers["X-Tenant-Config-Version"] = str(tenant.config_version)
+    return response
+
+
 @app.teardown_request
 async def clear_tenant(exc=None):
     clear_current_tenant()
 
 
-# Register blueprint for API endpoints
-app.register_blueprint(client_management, url_prefix="/api/clients")
-app.register_blueprint(order_management, url_prefix="/api/orders")
-app.register_blueprint(order_tracking, url_prefix="/api/tracking")
-app.register_blueprint(user_management, url_prefix="/api/users")
-app.register_blueprint(item_management, url_prefix="/api/items")
-app.register_blueprint(category_management, url_prefix="/api/categories")
-app.register_blueprint(discount_management, url_prefix="/api/discounts")
-app.register_blueprint(payment_management, url_prefix="/api/payments")
-app.register_blueprint(invoices_management, url_prefix="/api/invoices")
-app.register_blueprint(preorder_management, url_prefix="/api/preorders")
-app.register_blueprint(analytics, url_prefix="/api/stats")
-app.register_blueprint(market_management, url_prefix="/api/markets")
-app.register_blueprint(delivery_management, url_prefix="/api/delivery")
-app.register_blueprint(notification_management, url_prefix="/api/notifications")
-app.register_blueprint(pay_link_management, url_prefix="/api/pay-link")
+# Register every blueprint under /api/<version>/... (and the unversioned /api/... legacy alias)
+# as listed in src/config/route_manifest.json.
+RouteRegistry.mount(app)
+
+# One place for errors raised under a route (AppError -> the standard response), and the API version
+# lifecycle: Deprecation / Sunset headers, 410 for retired versions and routes, GET /api/versions.
+install_error_mapper(app)
+ApiLifecycle.install(app)
 
 
 @app.route("/api/health", methods=["GET", "POST", "PUT", "DELETE"])

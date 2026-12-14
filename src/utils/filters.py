@@ -1,6 +1,11 @@
 import statistics
 from datetime import datetime, timedelta, date
 
+def _median(values):
+    """The median, or 0 for an empty half (a single value has no lower or upper half)."""
+    return statistics.median(values) if values else 0
+
+
 def filter_and_stats(
     entries,
     date_attr="created_at",
@@ -106,9 +111,9 @@ def filter_and_stats(
         result["average"] = statistics.mean(filtered)
         result["median"] = statistics.median(filtered)
         result["quartiles"] = {
-            "Q1": statistics.median(filtered_sorted[:len(filtered)//2]),
+            "Q1": _median(filtered_sorted[:len(filtered)//2]),
             "Q2": statistics.median(filtered),
-            "Q3": statistics.median(filtered_sorted[(len(filtered)+1)//2:])
+            "Q3": _median(filtered_sorted[(len(filtered)+1)//2:])
         }
     else:
         result = {"total_count": 0, "average": 0, "median": 0, "quartiles": {"Q1": 0, "Q2": 0, "Q3": 0}}

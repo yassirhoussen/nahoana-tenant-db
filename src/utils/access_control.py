@@ -4,6 +4,7 @@ import secrets
 import time
 
 from src.config.config import config
+from src.utils.caller import scope_of
 from src.utils.token_keys import tenant_token_key
 
 TOKEN_HEADER = "X-Order-Token"
@@ -110,6 +111,7 @@ def order_access_allowed(order, scope, request, required_scope: str = None):
     own embedded scope is >= required_scope in the hierarchy (pay implies
     read) — see mint_order_link_token / GET /api/orders/<order_id>/link-token.
     """
+    scope = scope_of(scope)                          # a Caller, or the legacy scope string
     if scope == "admin":
         return "admin"
     provided = request.headers.get(TOKEN_HEADER)

@@ -1,0 +1,62 @@
+{
+  "tenants": [
+    {
+      "tenant_id": "alpha",
+      "users": [
+        {
+          "username": "alpha-admin",
+          "email": "alpha-admin@alpha.example.test",
+          "role": "ADMIN",
+          "first_name": "Ana",
+          "last_name": "Admin",
+          "mfa": "none"
+        },
+        {
+          "username": "alpha-manager",
+          "email": "alpha-manager@alpha.example.test",
+          "role": "MANAGER",
+          "first_name": "Max",
+          "last_name": "Manager",
+          "mfa": "none"
+        },
+        {
+          "username": "alpha-viewer",
+          "email": "alpha-viewer@alpha.example.test",
+          "role": "VIEWER",
+          "first_name": "Vera",
+          "last_name": "Viewer",
+          "mfa": "none"
+        }
+      ]
+    },
+    {
+      "tenant_id": "beta",
+      "users": [
+        {
+          "username": "beta-admin",
+          "email": "beta-admin@beta.example.test",
+          "role": "ADMIN",
+          "first_name": "Ben",
+          "last_name": "Admin",
+          "mfa": "none"
+        },
+        {
+          "username": "beta-manager",
+          "email": "beta-manager@beta.example.test",
+          "role": "MANAGER",
+          "first_name": "Mia",
+          "last_name": "Manager",
+          "mfa": "none"
+        },
+        {
+          "username": "beta-viewer",
+          "email": "beta-viewer@beta.example.test",
+          "role": "VIEWER",
+          "first_name": "Vic",
+          "last_name": "Viewer",
+          "mfa": "none"
+        }
+      ]
+    }
+  ]
+}

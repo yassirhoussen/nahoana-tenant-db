@@ -1,0 +1,337 @@
+"""
+Item rules beyond one record (docs/new/ITEM_HANDLER.md): the append-to-end `sort_order` defaults, an item's embedded
+components (options, sizes, images), associated items, status changes, and customization groups / choices. Handlers
+parse and answer; nothing here knows `request` or `g`.
+"""
+from src.dao.item_dao import ItemDAO
+from src.exceptions import NotFound, RuleViolation, ValidationFailed
+from src.models.constants import ItemStatus
+from src.models.item import CustomizationChoice, CustomizationGroup, ItemImage, ItemOption, ItemSize
+from src.utils import audit
+from src.utils.audit import AuditType
+from src.utils.schema import Bool, Enum, Int, Money, Obj, Str
+
+
+# ----- audit: every change to an item (not only the standard verbs) leaves a record_updated event -------------------------
+
+def _snap(item) -> dict:
+    return audit.snapshot(item)
+
+
+def _save(item, before):
+    """Save the item with its audit event (what changed since `before`), one transaction."""
+    return audit.save_changed(ItemDAO, item, before, "item", item.item_id)
+
+
+# ----- sort order: append to the end, scoped as the model says ---------------------------------------------------------
+
+
+def next_sort_order(category_id, scope=None) -> int:
+    """
+    max(sort_order) + 1 among the items of one category (0 when none is set): `Item.sort_order` only means something
+    inside one category. `scope` (a dict that lives for one bulk request) remembers the next value per category, so a
+    bulk create reads each category once and numbers its rows in order.
+    """
+    if scope is not None and category_id in scope:
+        scope[category_id] += 1
+        return scope[category_id] - 1
+    existing = [i.sort_order for i in ItemDAO.find_by_attribute("category_id", category_id) if i.sort_order is not None] if category_id else []
+    value = (max(existing) + 1) if existing else 0
+    if scope is not None:
+        scope[category_id] = value + 1
+    return value
+
+
+def append_option_sort_order(options, new=None) -> None:
+    """
+    Give every option in `new` (default: all of `options`) that has no sort_order the next number after the highest in
+    `options` (an option's order only matters among its own item's options).
+    """
+    base = [o.sort_order for o in options if o.sort_order is not None and (new is None or o not in new)]
+    following = (max(base) + 1) if base else 0
+    for option in (options if new is None else new):
+        if option.sort_order is None:
+            option.sort_order = following
+            following += 1
+
+
+# ----- components: options, sizes, images ------------------------------------------------------------------------------------
+
+STATUS = Enum(ItemStatus)
+COMPONENTS = {
+    "options": (ItemOption, "option_id", {
+        "option_id": Str(max_length=64), "name": Str(max_length=200), "price": Money(min=0, nullable=True), "price_range": Str(max_length=40),
+        "status": Str(), "bundle_available": Bool(), "bundle_price": Money(min=0, nullable=True), "capacity": Int(min=1, coerce=True, nullable=True),
+        "sort_order": Int(min=0, coerce=True, nullable=True)}),
+    "sizes": (ItemSize, "size_id", {
+        "size_id": Str(max_length=64), "name": Str(max_length=200), "size": Int(min=0, coerce=True, nullable=True), "price": Money(min=0, nullable=True),
+        "status": Str(), "bundle_available": Bool(), "bundle_price": Money(min=0, nullable=True)}),
+    "images": (ItemImage, "image_id", {
+        "image_id": Str(max_length=64), "url": Str(max_length=2000), "image_buffer": Str(nullable=True), "sort_order": Int(min=0, coerce=True, nullable=True),
+        "status": Str()}),
+}
+NULLISH = (None, "", "undefined", "null")
+
+
+def _status(entry: dict) -> str:
+    """Only "active" (any case) is active; anything else, or nothing, is inactive: the long-standing rule."""
+    return ItemStatus.ACTIVE if str(entry.get("status", "")).strip().lower() == "active" else ItemStatus.INACTIVE
+
+
+def _clean(kind: str, entry) -> dict:
+    """One component entry, validated against that component's fields (an unknown key or a bad value is a 400)."""
+    if not isinstance(entry, dict):
+        raise ValidationFailed(f"each {kind[:-1]} must be an object")
+    fields = COMPONENTS[kind][2]
+    try:
+        cleaned = Obj(**fields).read(entry)
+    except Exception as e:  # noqa: BLE001 - FieldValueError, reported as the request's mistake
+        raise ValidationFailed(f"{kind[:-1]}: {e}") from None
+    cleaned["status"] = _status(cleaned)
+    return cleaned
+
+
+def _existing(item, kind):
+    return list(getattr(item, kind) or [])
+
+
+def add_components(item, kind: str, entries: list):
+    """Append new components (each gets its own id; options take the next sort_order). Returns the item."""
+    before = _snap(item)
+    cls, key, _ = COMPONENTS[kind]
+    existing = _existing(item, kind)
+    added = []
+    for entry in entries:
+        clean = _clean(kind, entry)
+        if not clean.get(key):
+            clean[key] = cls.generate_object_id()
+        added.append(cls.from_dict(clean))
+    if kind == "options":
+        append_option_sort_order(existing + added, new=added)
+    setattr(item, kind, existing + added)
+    _save(item, before)
+    return item
+
+
+def upsert_components(item, kind: str, entries: list):
+    """
+    Replace the item's list of `kind` with `entries`: an entry whose id matches an existing component patches it, any
+    other is new (and gets an id); components missing from `entries` are dropped. Empty rows and null-ish values are
+    skipped, as the console sends blank form rows.
+    """
+    before = _snap(item)
+    cls, key, _ = COMPONENTS[kind]
+    existing = {getattr(o, key): o for o in _existing(item, kind) if getattr(o, key, None)}
+    base = [o.sort_order for o in existing.values() if kind == "options" and o.sort_order is not None]
+    following = (max(base) + 1) if base else 0
+    result = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        row = {k: v for k, v in entry.items() if v not in NULLISH}
+        if not row:
+            continue
+        clean = _clean(kind, row)
+        if not clean.get(key):
+            clean[key] = cls.generate_object_id()
+        current = existing.get(clean[key])
+        if current is not None:
+            for name, value in clean.items():
+                setattr(current, name, value)
+            result.append(current)
+            continue
+        fresh = cls.from_dict(clean)
+        if kind == "options" and fresh.sort_order is None:
+            fresh.sort_order, following = following, following + 1
+        result.append(fresh)
+    setattr(item, kind, result)
+    _save(item, before)
+    return item
+
+
+def deactivate_component(item, kind: str, component_id: str):
+    before = _snap(item)
+    cls, key, _ = COMPONENTS[kind]
+    components = _existing(item, kind)
+    target = next((c for c in components if getattr(c, key, None) == component_id), None)
+    if target is None:
+        raise NotFound(f"{cls.__name__} with id {component_id} not found")
+    target.status = ItemStatus.INACTIVE
+    setattr(item, kind, components)
+    _save(item, before)
+    return item
+
+
+# ----- associated items, category, status ------------------------------------------------------------------------------------
+
+def update_associated(item, ids: list, action: str):
+    before = _snap(item)
+    if action == "add":
+        for associated in ids:
+            if associated not in item.related_items:
+                item.related_items.append(associated)
+    else:
+        item.related_items = [i for i in item.related_items if i not in ids]
+    _save(item, before)
+    return item
+
+
+def set_status(item, status: str):
+    """Active / inactive / archived / deleted; a deleted, suspended or archived item can't be changed."""
+    before = _snap(item)
+    if item.status in (ItemStatus.DELETED, ItemStatus.SUSPENDED, ItemStatus.ARCHIVED):
+        raise ValidationFailed("Cannot update status of a deleted item")
+    item.status = status
+    _save(item, before)
+    return item
+
+
+def move_to_category(item_ids: list, category_id: str) -> list:
+    """Every item moves or none does: all are found first (404 naming the first missing one)."""
+    items = []
+    for item_id in item_ids:
+        item = ItemDAO.get({"item_id": item_id})
+        if not item:
+            raise NotFound(f"Item with ID {item_id} not found")
+        items.append(item)
+    for item in items:
+        before = _snap(item)
+        item.category_id = category_id
+        _save(item, before)
+    return items
+
+
+def available_associated(item) -> list:
+    """The active items this item is associated with (an association whose item is gone is skipped)."""
+    found = [ItemDAO.get({"item_id": i}) for i in item.related_items]
+    return [i for i in found if i is not None and i.status == ItemStatus.ACTIVE]
+
+
+# ----- customization groups and choices --------------------------------------------------------------------------------------
+
+def _group(item, group_id) -> CustomizationGroup:
+    group = next((g for g in item.customization_groups if g.customization_group_id == group_id), None)
+    if group is None:
+        raise NotFound("Customization group not found")
+    return group
+
+
+def _choice(group, choice_id) -> CustomizationChoice:
+    choice = next((c for c in group.choices if c.choice_id == choice_id), None)
+    if choice is None:
+        raise NotFound("Choice not found")
+    return choice
+
+
+def _item(item_id):
+    item = ItemDAO.get({"item_id": item_id})
+    if not item:
+        raise NotFound("Item not found")
+    return item
+
+
+def load_item(item_id):
+    return _item(item_id)
+
+
+def groups_sorted(item) -> list:
+    """Groups ascending by sort_order, each group's choices too (read-side ordering)."""
+    out = [g.to_dict() for g in item.customization_groups]
+    out.sort(key=lambda g: g.get("sort_order") or 0)
+    for group in out:
+        group["choices"].sort(key=lambda c: c.get("sort_order") or 0)
+    return out
+
+
+def new_choice(entry: dict) -> CustomizationChoice:
+    return CustomizationChoice(name=entry.get("name"), price_modifier=entry.get("price_modifier", "0.00"),
+                               sort_order=entry.get("sort_order", 0), status=entry.get("status") or "active")
+
+
+def create_group(item, data: dict) -> CustomizationGroup:
+    before = _snap(item)
+    group = CustomizationGroup(
+        name=data["name"], type=data.get("type", "slot_fill"), is_required=data.get("is_required", True),
+        min_quantity_per_choice=data.get("min_quantity_per_choice", 1), max_quantity_per_choice=data.get("max_quantity_per_choice"),
+        sort_order=data.get("sort_order", 0), status="active", choices=[new_choice({**c, "status": "active"}) for c in data.get("choices") or []])
+    check_group(group)
+    item.customization_groups = [*item.customization_groups, group]
+    _save(item, before)
+    return group
+
+
+def check_group(group) -> None:
+    low, high = group.min_quantity_per_choice, group.max_quantity_per_choice
+    if low is not None and high is not None and high < low:
+        raise RuleViolation("max_quantity_per_choice can't be below min_quantity_per_choice")
+
+
+def update_group(item, group_id: str, data: dict) -> CustomizationGroup:
+    before = _snap(item)
+    group = _group(item, group_id)
+    for name, value in data.items():
+        if name not in ("customization_group_id", "choices"):   # immutable here (choices have their own routes)
+            setattr(group, name, value)
+    check_group(group)
+    _save(item, before)
+    return group
+
+
+def deactivate_group(item, group_id: str) -> None:
+    before = _snap(item)
+    _group(item, group_id).status = "inactive"
+    _save(item, before)
+
+
+def add_choices(item, group_id: str, entries: list) -> list:
+    before = _snap(item)
+    group = _group(item, group_id)
+    added = [new_choice({**e, "status": "active"}) for e in entries]
+    group.choices = [*group.choices, *added]
+    _save(item, before)
+    return [c.to_dict() for c in added]
+
+
+def update_choice(item, group_id: str, choice_id: str, data: dict) -> CustomizationChoice:
+    before = _snap(item)
+    choice = _choice(_group(item, group_id), choice_id)
+    for name, value in data.items():
+        if name != "choice_id":
+            setattr(choice, name, value)
+    _save(item, before)
+    return choice
+
+
+def bulk_update_choices(item, group_id: str, entries: list, problems: list) -> dict:
+    """
+    Patch or create several choices in ONE write. An entry with a `choice_id` of an existing choice patches it; no id (or
+    "new") creates one; an unknown id or a bad entry is reported in `errors` and the others still go through.
+    """
+    before = _snap(item)
+    group = _group(item, group_id)
+    by_id = {c.choice_id: c for c in group.choices}
+    updated, created, errors = [], [], list(problems)
+    for entry in entries:
+        choice_id = entry.get("choice_id")
+        if not choice_id or choice_id == "new":
+            if not entry.get("name"):
+                errors.append({"entry": entry, "error": "name is required for new choices"})
+                continue
+            choice = new_choice(entry)
+            group.choices = [*group.choices, choice]
+            created.append(choice.to_dict())
+        elif choice_id in by_id:
+            for name, value in entry.items():
+                if name != "choice_id":
+                    setattr(by_id[choice_id], name, value)
+            updated.append(by_id[choice_id].to_dict())
+        else:
+            errors.append({"choice_id": choice_id, "error": "Choice not found"})
+    _save(item, before)
+    return {"updated": updated, "created": created, "errors": errors}
+
+
+def deactivate_choice(item, group_id: str, choice_id: str) -> None:
+    before = _snap(item)
+    _choice(_group(item, group_id), choice_id).status = "inactive"
+    _save(item, before)

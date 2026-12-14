@@ -1,75 +1,38 @@
-import math
+"""
+Delivery estimate (docs/new/DELIVERY_TRACKING_HANDLERS.md): one stateless route, `POST /api/delivery/estimate`.
 
-from quart import Blueprint, request
+Not a resource (no model, no table), so it is not a BaseHandler: an NhBlueprint declares the route's role, its
+storefront access and its operation id, a Schema validates the body, and the maths lives in
+src/business_logic/delivery_logic.py. The fee comes from the calling tenant's settings (delivery pricing and store
+location).
 
-from src.utils.address_calc import geocode_address, haversine_distance
-from src.utils.response import error_response, success_response
-from src.config.tenant_settings import delivery_pricing, store_coordinates
-import logging
-logger = logging.getLogger(__name__)
+What changes for a caller: a missing address field is `400 VALIDATION_FAILED` with `data.errors[]` (it was `422` with
+`missing: [...]`), and a field the API doesn't know is refused.
+"""
+from src.business_logic import delivery_logic
+from src.utils.nh_blueprint import NhBlueprint
+from src.utils.request_schema import parse_body
+from src.utils.response import success_response
+from src.utils.schema import Coordinate, Schema, Str
 
-delivery_management = Blueprint("delivery_management", __name__)
-
-_REQUIRED_FIELDS = ["civic_number", "street_name", "town", "province", "postal_code", "country"]
+delivery_management = NhBlueprint("delivery_management", __name__)
 
 
-@delivery_management.route("/estimate", methods=["POST"])
+class EstimateRequest(Schema):
+    civic_number = Str(required=True, allow_blank=False, max_length=20)
+    street_name = Str(required=True, allow_blank=False, max_length=120)
+    town = Str(required=True, allow_blank=False, max_length=120)
+    province = Str(required=True, allow_blank=False, max_length=60)
+    postal_code = Str(required=True, allow_blank=False, max_length=20)
+    country = Str(required=True, allow_blank=False, max_length=60)
+    latitude = Coordinate(limit=90, nullable=True)       # both given: used as-is, no geocoding call
+    longitude = Coordinate(limit=180, nullable=True)
+    # Fields the storefront's address object also carries; accepted and ignored.
+    address_id = Str(max_length=100, nullable=True)
+    geocode_source = Str(max_length=20, nullable=True)
+
+
+@delivery_management.route("/estimate", methods=["POST"], role="MANAGER", ecom=True, operation="delivery.estimate")
 async def estimate_delivery():
-    body = await request.get_json() or {}
-
-    missing = [f for f in _REQUIRED_FIELDS if not body.get(f)]
-    if missing:
-        return await error_response("Missing required address fields", 422, missing=missing)
-
-    pricing = delivery_pricing()
-    store_lat, store_lon = store_coordinates()
-
-    lat = body.get("latitude")
-    lon = body.get("longitude")
-    geocode_source = "payload" if (lat and lon) else None
-
-    if not (lat and lon):
-        try:
-            lat, lon = await geocode_address(body)
-            geocode_source = "nominatim"
-        except Exception as geo_err:
-            logger.error(f"Geocoding failed in delivery estimate (non-blocking): {geo_err}")
-
-    if not (lat and lon):
-        return await success_response(
-            "Delivery estimate (geocoding unavailable — default fee applied)",
-            {
-                "fee": pricing["default_price"],
-                "distance_km": None,
-                "in_range": True,
-                "geocode_source": "default",
-            },
-        )
-
-    distance_km = haversine_distance(store_lat, store_lon, lat, lon)
-    distance_km = round(distance_km, 1)
-    max_km = pricing["max_distance_km"]
-
-    if distance_km > max_km:
-        return await success_response(
-            "Address is outside the delivery area",
-            {
-                "fee": None,
-                "distance_km": distance_km,
-                "in_range": False,
-                "geocode_source": geocode_source,
-            },
-        )
-
-    raw_price = pricing["base_price"] + (distance_km * pricing["per_km_price"])
-    fee = round(math.ceil(raw_price / 0.25) * 0.25, 2)
-
-    return await success_response(
-        "Delivery estimate calculated",
-        {
-            "fee": fee,
-            "distance_km": distance_km,
-            "in_range": True,
-            "geocode_source": geocode_source,
-        },
-    )
+    message, data = await delivery_logic.estimate(await parse_body(EstimateRequest))
+    return await success_response(message, data)

@@ -26,7 +26,10 @@ unprefixed), nor any other SES identity (never Sweet Vanilla's sender).
 Actions are exactly what the code calls (`dynamodb_service.py`,
 `db_setup.py`, `email_service.py`): `GetItem`, `PutItem` (also covers
 `TransactWriteItems` with puts), `DeleteItem`, `Query`, `Scan`,
-`BatchGetItem`, `DescribeTable`, `CreateTable`, `UpdateTable`; `ses:SendEmail`.
+`BatchGetItem`, `DescribeTable`, `CreateTable`, `UpdateTable`; `UpdateItem` (atomic counters:
+login lockout, rate limits, OTP attempts), `UpdateTimeToLive` and `DescribeTimeToLive` (TTL on the
+`StaffSessions`, `AuthAttempts`, `PlatformAuditEvents` and `AuditEvents` tables, enabled by `setup-db`; added in Phase 4, 2026-12-09, so
+the policies already applied to the two roles must be re-applied); `ses:SendEmail`.
 A new AWS call in the code needs its action added here first.
 
 **A tenant with its own sender** (`settings.email.sender`, verified with

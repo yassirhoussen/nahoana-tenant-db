@@ -20,6 +20,8 @@ import sys
 import tempfile
 
 sys.path.insert(0, ".")
+# Handlers not yet ported are unmounted in the real manifest; these suites keep exercising them.
+os.environ.setdefault("ROUTE_MANIFEST_PATH", "tests/route_manifest_full.json")
 ENV = dict(
     ENVIRONMENT="production",
     AWS_REGION="ca-central-1",
@@ -195,6 +197,33 @@ def check_second_tenant():
     print("PASS second_tenant (own keys file; missing required settings listed)")
 
 
+def check_slugs():
+    from src.dao.tenant_slug_dao import TenantSlugDAO
+
+    assert TenantDAO.get("alpha").slug == "alpha" and TenantSlugDAO.get("alpha").tenant_id == "alpha", "default slug = tenant id"
+    assert TenantDAO.get("beta").slug == "beta"
+
+    # A slug is unique across tenants, validated, and changeable (old claim released).
+    code, out = provision("--tenant-id", "gamma", "--name", "Gamma", "--slug", "alpha")
+    assert code == 1 and "already used" in out and TenantDAO.get("gamma") is None, out
+    for bad in ("Gamma", "api", "x" * 40):
+        code, out = provision("--tenant-id", "gamma", "--name", "Gamma", "--slug", bad)
+        assert code == 1 and TenantDAO.get("gamma") is None, (bad, out)
+    code, out = provision("--tenant-id", "gamma", "--name", "Gamma", "--slug", "gamma-bakery")
+    assert code == 0 and TenantDAO.get("gamma").slug == "gamma-bakery", out
+    assert TenantSlugDAO.get("gamma") is None and TenantSlugDAO.get("gamma-bakery").tenant_id == "gamma"
+
+    code, out = provision("--tenant-id", "gamma", "--slug", "beta")
+    assert code == 1 and "another tenant" in out, out
+    version = TenantDAO.get("gamma", consistent=True).config_version
+    code, out = provision("--tenant-id", "gamma", "--slug", "gamma-shop")
+    assert code == 0, out
+    gamma = TenantDAO.get("gamma", consistent=True)
+    assert gamma.slug == "gamma-shop" and gamma.config_version == version + 1, "saving bumps config_version"
+    assert TenantSlugDAO.get("gamma-bakery") is None and TenantSlugDAO.get("gamma-shop").tenant_id == "gamma"
+    print("PASS slugs (default, unique, validated, change releases the old claim, config_version bumps)")
+
+
 def check_rotation():
     alpha_file = os.path.join(KEYS_DIR, "test", "alpha.txt")
     before = keys_in(alpha_file)
@@ -250,6 +279,95 @@ def check_rotation():
     print("PASS rotation (issue, overlap, revoke -> 401, file marked, refusals, last-key guard)")
 
 
+def check_tenants_file():
+    def write(entries):
+        path = os.path.join(TMP, f"tenants-{len(os.listdir(TMP))}.json")
+        with open(path, "w") as fh:
+            json.dump({"tenants": entries}, fh)
+        return path
+
+    store = {"store": {"name": "S", "email": "a@b.test", "phone": "+1-506-555-0100", "address": {
+        "street_name": "1 St", "city": "Moncton", "state": "NB", "postal_code": "E1C 0A1", "country": "Canada",
+        "latitude": 46.09, "longitude": -64.78}}}
+    good = [{"tenant_id": "batcha", "name": "Batch A", "settings": store},
+            {"tenant_id": "batchb", "name": "Batch B", "slug": "batch-bee", "issue_keys": "admin"}]
+    # the whole file is checked before anything is written
+    for bad, text in (([{"tenant_id": "batchc", "name": "C"}, {"tenant_id": "Bad Id", "name": "x"}], "Bad Id"),
+                      ([{"tenant_id": "batchc", "name": "C"}, {"tenant_id": "batchc", "name": "C2"}], "given twice with different values"),
+                      ([{"tenant_id": "batchc"}], "No name given"),
+                      ([{"tenant_id": "batchc", "name": "C", "issue_keys": "root"}], "scope"),
+                      ([{"tenant_id": "batchc", "name": "C", "settings": {"nonsense": 1}}], "settings"),
+                      ([{"tenant_id": "batchc", "name": "C", "colour": "red"}], "unknown key")):
+        code, out = provision("--tenants-file", write(bad))
+        assert code == 1 and text in out and "written" in out, (bad, out)
+        assert TenantDAO.get("batchc") is None, "a file with a problem creates none of its tenants"
+    assert provision("--tenants-file", write([]))[0] == 1
+    try:
+        provision("--tenants-file", write(good), "--tenant-id", "x")
+    except SystemExit as e:                      # argparse: the two ways of naming tenants don't mix
+        assert e.code == 2
+    else:
+        raise AssertionError("--tenants-file with --tenant-id was accepted")
+    code, out = provision("--tenants-file", write(good))
+    assert code == 0 and "2 of 2 tenant(s) ok" in out, out
+    assert TenantDAO.get("batcha").slug == "batcha" and TenantDAO.get("batchb").slug == "batch-bee"
+    assert TenantDAO.get("batcha").settings.store.name == "S", "inline settings applied"
+    assert [r[0] for r in keys_in(provision_tenant.keys_file(type("A", (), {"keys_dir": KEYS_DIR})(), "batcha"))] == ["admin", "ecom"]
+    assert [r[0] for r in keys_in(provision_tenant.keys_file(type("A", (), {"keys_dir": KEYS_DIR})(), "batchb"))] == ["admin"]
+    # run again: existing tenants are skipped, nothing changes, no new keys
+    code, out = provision("--tenants-file", write(good))
+    assert code == 0 and out.count("already exists, skipped") == 2, out
+    # one failure doesn't stop the rest, and the exit code says so
+    code, out = provision("--tenants-file", write([{"tenant_id": "batchd", "name": "D", "slug": "batch-bee"}, {"tenant_id": "batche", "name": "E"}]))
+    assert code == 1 and TenantDAO.get("batche") is not None and TenantDAO.get("batchd") is None, out
+    assert "1 of 2 tenant(s) ok, 1 failed" in out
+    print("PASS --tenants-file (checked whole before any write, inline settings, per-tenant keys, existing skipped, one failure doesn't stop the rest)")
+
+
+def check_several_files_and_given_keys():
+    def write(name, entries):
+        path = os.path.join(TMP, name)
+        with open(path, "w") as fh:
+            json.dump({"tenants": entries}, fh)
+        return path
+
+    def key(scope, seed):
+        return f"nk_{scope}_{seed * 43}"[: len(f"nk_{scope}_") + 43]
+
+    tenants = write("m-tenants.json", [{"tenant_id": "mfa", "name": "Multi A"}, {"tenant_id": "mfb", "name": "Multi B", "slug": "multi-bee"}])
+    keys = write("m-keys.json", [{"tenant_id": "mfa", "keys": {"admin": key("admin", "a"), "ecom": key("ecom", "b")}},
+                                 {"tenant_id": "mfb", "keys": {"admin": key("admin", "c")}}])
+    users = write("m-users.json", [{"tenant_id": "mfa", "users": [{"username": "owner", "email": "o@mfa.test", "role": "ADMIN"}]}])
+    # conflicts and bad keys are refused before anything is written
+    bad_keys = (({"tenant_id": "mfa", "keys": {"admin": "nk_admin_short"}}, "at least 32"),
+                ({"tenant_id": "mfa", "keys": {"admin": key("ecom", "d")}}, "must look like nk_admin_"),
+                ({"tenant_id": "mfa", "keys": {"root": key("admin", "d")}}, "unknown scope"),
+                ({"tenant_id": "mfd", "name": "D", "keys": {"admin": key("admin", "a")}}, "same key as one of"),
+                ({"tenant_id": "mfb", "keys": {"admin": key("admin", "z")}}, "given twice with different values"),
+                ({"tenant_id": "mfa", "name": "Another name"}, "name is given twice"))
+    for entry, text in bad_keys:
+        code, out = provision("--tenants-file", tenants, keys, write("m-bad.json", [entry]))
+        assert code == 1 and text in out and "written" in out, (entry, out)
+        assert TenantDAO.get("mfa") is None and TenantDAO.get("mfb") is None, "nothing created"
+    assert provision("--tenants-file", tenants, "/no/such/file.json")[0] == 1
+    # two files for the same tenants: merged; the given keys are the working keys
+    code, out = provision("--tenants-file", tenants, keys, users)
+    assert code == 0 and "2 of 2 tenant(s) ok" in out, out
+    rows = {r[0]: r[2] for r in keys_in(provision_tenant.keys_file(type("A", (), {"keys_dir": KEYS_DIR})(), "mfa"))}
+    assert rows == {"admin": key("admin", "a"), "ecom": key("ecom", "b")}, "the keys of the file are the keys issued"
+    assert http_status(key("admin", "a")) == 200 and http_status(key("ecom", "b")) == 200, "they authenticate"
+    assert http_status(key("admin", "c")) == 200, "mfb: the given admin key works"
+    scopes_b = [r[0] for r in keys_in(provision_tenant.keys_file(type("A", (), {"keys_dir": KEYS_DIR})(), "mfb"))]
+    assert sorted(scopes_b) == ["admin", "ecom"], "mfb's ecom key was not given: generated"
+    assert TenantDAO.get("mfb").slug == "multi-bee"
+    # a given key that already exists in the environment is refused, never overwritten
+    taken = write("m-taken.json", [{"tenant_id": "mfc", "name": "Multi C", "keys": {"admin": key("admin", "a")}}])
+    code, out = provision("--tenants-file", taken)
+    assert code == 1 and "already exists" in out, out
+    assert http_status(key("admin", "a")) == 200, "mfa's key still works and still belongs to mfa"
+    print("PASS several files merged by tenant_id, given keys stored as given (conflicts, bad formats and reuse refused)")
+
+
 if __name__ == "__main__":
     check_tables_required()
     setup_all_tables()
@@ -258,5 +376,8 @@ if __name__ == "__main__":
     check_refusals()
     check_confirmation()
     check_second_tenant()
+    check_slugs()
     check_rotation()
+    check_tenants_file()
+    check_several_files_and_given_keys()
     print("\nAll provision_tenant checks passed.")

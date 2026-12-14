@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Done** 2026-12-07 (committed `181f98e`, pushed to `main`, not deployed). Follow-ups from the admin console request still open. |
+| Status | **Done** 2026-12-07 (committed `181f98e`, pushed to `main`, not deployed). Follow-ups from the admin console request: slug, `config_version`, `tenants/current` and three feature gates built in Phase 4 (2026-12-09); the rest still open. |
 | Scope | [Roadmap, Phase 2](../MULTI_TENANCY_ROADMAP.md#phase-2-tenant-settings-and-branding) |
 | Previous / next | [Phase 1](PHASE_01_TENANT_FOUNDATION.md) / [Phase 3](PHASE_03_PROVISIONING_AND_TEST_ENV.md) |
 
@@ -98,12 +98,8 @@ None.
 ## Follow-ups
 
 - **Before the first deploy:** set `SES_SHARED_SENDER` to a verified identity in the account (never Sweet Vanilla's), and give each test tenant complete settings (`scripts/tenant_settings.py set` then `validate`). Phase 3's `provision_tenant.py` should call `TenantSettings.validate()`.
-- The password-setup link built from `ADMIN_URL` doesn't say which tenant the user belongs to; the shared admin console needs that ([Phase 4](PHASE_04_STAFF_AUTH_SHARED_CONSOLE.md)).
+- ~~The password-setup link built from `ADMIN_URL` doesn't say which tenant the user belongs to.~~ Done in Phase 4: the link carries `&tenant=<slug>`.
 - FR/EN wording: [Phase 5](PHASE_05_LOCALIZATION.md).
-- **Admin console request, still to build** ([request](../ADMIN_CONSOLE_TENANT_SETTINGS_REQUEST.md)):
-  - feature-flag enforcement in the backend (2.9): `customization` (customization-group endpoints, orders with customizations), `partial_payment` (`allow_partial_payment`, partial payments, minimum deposit and order value), `store_credit` (credit endpoints, store-credit payment), `sort_order` (sort-order writes), `order_self_service_mode` (caps the link-token scope: `staff_only` → `read`, `pay_only` → `pay`, `full_self_service` → `full`); `403` with code `feature_disabled`
-  - `TenantSlugs` table, `Tenant.slug` (default `tenant_id`) and the slug lookup (2.10)
-  - `Tenant.config_version`, bumped on every tenant write with an optimistic-lock condition
-  - `GET /api/tenants/current` (admin key now, staff session in Phase 4) and the `X-Tenant-Config-Version` header; the public slug lookup and the login `tenant` block wait for Phase 4 **In the `TODO.md` backlog (owner, 2026-12-07); required before the admin console request work counts as done.**
+- **Admin console request** ([request](../ADMIN_CONSOLE_TENANT_SETTINGS_REQUEST.md)). **Built in Phase 4 (2026-12-09):** `TenantSlugs` table, `Tenant.slug` (default `tenant_id`) and the slug lookup (2.10); `Tenant.config_version` (incremented by `TenantDAO.save`; no optimistic-lock condition yet); the `X-Tenant-Config-Version` response header on every tenant response (4.D14); `GET /api/tenants/current` and the public `GET /api/tenants/public/<slug>`; the login `tenant` block; `FEATURE_DISABLED` (`403`) on the writes of `customization` (customization-group and choice writes), `partial_payment` (`PATCH /orders/<id>/partial-payment`) and `store_credit` (`POST /clients/<id>/credit`, `POST /payments/redeem-credit`). **Still to build (TODO.md):** (the `sort_order` gate and `order_self_service_mode` are built (4.D14): it caps the minted link-token scope, `staff_only` → `read`, `pay_only` → `pay`, `full_self_service` → `full`; the response now carries the effective `scope`); an optimistic-lock condition on tenant writes; `partial_payment` / `customization` checks on order create/update payloads (only the dedicated routes are gated).
   - the request still describes a slug GSI, `SCHEMA` paths, `America/Moncton` and `HMAC(master, tenant_id)`; its author should update it to the answers above. Its ask 7 concerns `PAY_LINK_URL_SIGNING_SECRET`, a console↔storefront secret this backend never holds; the backend's `PAY_LINK_TOKEN_SECRET` must never be shared with the console
 - ~~Pre-existing: customer-supplied text inserted into email HTML unescaped.~~ Fixed (2.D20).

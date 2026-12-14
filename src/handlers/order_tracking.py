@@ -1,9 +1,32 @@
-from quart import Blueprint
-from src.utils.response import success_response
+"""
+Order tracking (docs/new/DELIVERY_TRACKING_HANDLERS.md): `GET /api/tracking/<order_id>`, the customer's view of
+where an order is. It used to be a stub that echoed the order id back, at `/api/tracking/api/orders/<id>/tracking`
+(kept as a deprecated alias).
 
-order_tracking = Blueprint('order_tracking', __name__)
+Like every order-scoped route the storefront key can reach, it needs the order capability token
+(`X-Order-Token`, read scope is enough, so a mailed order-view link works): the tenant admin key always passes.
+No staff session: tracking is a customer route. Not a BaseHandler (no CRUD resource): an NhBlueprint plus
+src/business_logic/tracking_logic.py.
+"""
+from quart import g, request
 
-@order_tracking.route('/api/orders/<order_id>/tracking', methods=['GET'])
+from src.business_logic import tracking_logic
+from src.dao.order_dao import OrderDAO
+from src.exceptions import Forbidden
+from src.utils.access_control import order_access_allowed
+from src.utils.nh_blueprint import Alias, NhBlueprint
+from src.utils.response import error_response, success_response
+from src.utils.caller import Caller
+
+order_tracking = NhBlueprint("order_tracking", __name__)
+
+
+@order_tracking.route("/<order_id>", methods=["GET"], ecom=True, operation="tracking.get",
+                      aliases=[Alias("/api/orders/<order_id>/tracking")])
 async def track_order(order_id):
-    # TODO: Add order tracking logic
-    return await success_response("Order tracking info", {"order_id": order_id})
+    order = OrderDAO.get({"order_id": order_id})
+    if order is None:
+        return await error_response("Order not found", 404)
+    if not order_access_allowed(order, Caller.current(), request, required_scope="read"):
+        raise Forbidden("Access to this order is not allowed")
+    return await success_response("Order tracking info", tracking_logic.tracking_view(order))

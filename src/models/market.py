@@ -85,22 +85,22 @@ class Market(BaseModel):
 
     def __init__(
         self,
-        market_id=None,
-        name=None,
-        status=MarketStatus.ACTIVE,
-        start_date=None,
-        end_date=None,
-        operation_days=None,  # [6] Saturday, [0] Sunday
-        hours=None,
-        cutoff_day=None,
-        cutoff_hour=None,
+        market_id: str = None,
+        name: str = None,
+        status: str = MarketStatus.ACTIVE,
+        start_date: str = None,
+        end_date: str = None,
+        operation_days: list = None,  # [6] Saturday, [0] Monday (Python weekday numbers)
+        hours: str = None,
+        cutoff_day: int = None,
+        cutoff_hour: int = None,
         location=None,
         extra_dates=None,
-        excluded_dates=None,
+        excluded_dates: list = None,
         created_at=None,
         updated_at=None,
-        market_type=MarketType.SEASONAL,
-        notes=None,
+        market_type: str = MarketType.SEASONAL,
+        notes: list = None,
         messages=None,
     ):
         # Owning tenant: always the request's tenant, never a payload value.

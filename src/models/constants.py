@@ -223,3 +223,24 @@ class UserStatus:
     SUSPENDED = "suspended"
     DELETED = "deleted"
     ALL = (ACTIVE, INACTIVE, SUSPENDED, DELETED)
+
+
+class ErrorCode:
+    """Machine-readable `error_code` carried beside `message` in error responses (Phase 4)."""
+    SESSION_REQUIRED = "SESSION_REQUIRED"    # staff route called without a session token
+    SESSION_EXPIRED = "SESSION_EXPIRED"      # token unknown, expired, or past the absolute cap
+    SESSION_REVOKED = "SESSION_REVOKED"      # token revoked (logout, disable, role change, ...)
+    TENANT_SUSPENDED = "TENANT_SUSPENDED"
+    ROLE_FORBIDDEN = "ROLE_FORBIDDEN"
+    FEATURE_DISABLED = "FEATURE_DISABLED"
+    EMAIL_TAKEN = "EMAIL_TAKEN"
+    USERNAME_TAKEN = "USERNAME_TAKEN"
+    PASSWORD_TOO_WEAK = "PASSWORD_TOO_WEAK"
+    RATE_LIMITED = "RATE_LIMITED"
+    WINDOW_TOO_LARGE = "WINDOW_TOO_LARGE"    # audit read or export over the allowed number of days
+    LAST_ADMIN = "LAST_ADMIN"                # the change would leave the tenant without an active ADMIN
+    API_VERSION_SUNSET = "API_VERSION_SUNSET"  # the API version in the URL was retired (410); data names the replacement
+    API_ROUTE_RETIRED = "API_ROUTE_RETIRED"    # this route no longer exists in the requested version (410)
+    VALIDATION_FAILED = "VALIDATION_FAILED"  # the body or query does not fit the route's schema; data.errors[] says where
+    VERSION_CONFLICT = "VERSION_CONFLICT"    # If-Match no longer matches: the record changed since it was read (412); data.current_etag
+    IF_MATCH_REQUIRED = "IF_MATCH_REQUIRED"  # this route insists on If-Match (428)

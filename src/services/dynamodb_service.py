@@ -356,6 +356,33 @@ def query_by_gsi_paginated(cls_or_name, index_name, key_name, key_value, limit=2
     return _to_models(cls_or_name, items), next_cursor
 
 
+def query_key_range(cls_or_name, sort_key, low, high, partition=None, start_key=None, limit=100,
+                    newest_first=True, filter_expression=None):
+    """
+    One query over a key range of the table itself (not an index): for a tenant table the current
+    tenant's rows whose `sort_key` is between low and high; for a platform table the rows of the
+    `partition` value (its declared HASH key). Returns (models, last_evaluated_key). Used by the
+    audit log, whose event ids sort by time.
+    """
+    table = get_table(cls_or_name)
+    if _is_tenant_scoped(cls_or_name):
+        partition_key, partition_value = TENANT_FIELD, get_current_tenant().tenant_id
+    else:
+        partition_key = cls_or_name.key_schema[0]["AttributeName"]
+        partition_value = partition
+    kwargs = {
+        "KeyConditionExpression": Key(partition_key).eq(partition_value) & Key(sort_key).between(low, high),
+        "ScanIndexForward": not newest_first,
+        "Limit": limit,
+    }
+    if filter_expression is not None:
+        kwargs["FilterExpression"] = filter_expression
+    if start_key:
+        kwargs["ExclusiveStartKey"] = start_key
+    response = table.query(**kwargs)
+    return _to_models(cls_or_name, response.get("Items", [])), response.get("LastEvaluatedKey")
+
+
 def _index_only_key_attributes(cls_or_name):
     """Attributes that key an index but not the table itself."""
     if not hasattr(cls_or_name, "table_indexes"):
@@ -400,7 +427,16 @@ def put_item(cls_or_name, item):
     table.put_item(Item=_prepare_item(cls_or_name, item))
 
 
-def put_item_if_absent(cls_or_name, item, condition_expr):
+def read_back(cls_or_name, item):
+    """
+    `item` as a read would return it: the stored form (tenant stamped, floats as Decimal, no None) run
+    through the model's from_dict, exactly like a scan or get does. Used to keep a cache in step with
+    a write without another read: the cached copy has the same types as one read from the table.
+    """
+    return _to_models(cls_or_name, [_prepare_item(cls_or_name, item)])[0]
+
+
+def put_item_if_absent(cls_or_name, item, condition_expr, values=None, names=None):
     """
     Conditional put — succeeds only if condition_expr evaluates true against
     the table (e.g. "attribute_not_exists(pk)" for an insert-if-absent /
@@ -411,13 +447,59 @@ def put_item_if_absent(cls_or_name, item, condition_expr):
     unconditional overwrite semantics.
     """
     table = get_table(cls_or_name)
+    kwargs = {"ConditionExpression": condition_expr}
+    if values:
+        kwargs["ExpressionAttributeValues"] = convert_floats_to_decimal(values)
+    if names:
+        kwargs["ExpressionAttributeNames"] = names
     try:
-        table.put_item(Item=_prepare_item(cls_or_name, item), ConditionExpression=condition_expr)
+        table.put_item(Item=_prepare_item(cls_or_name, item), **kwargs)
         return True
     except ClientError as e:
         if e.response["Error"]["Code"] == "ConditionalCheckFailedException":
             return False
         raise
+
+
+def enable_ttl(cls_or_name, attribute):
+    """Turn on DynamoDB TTL for `attribute` (no-op if already enabled)."""
+    table_name = resolve_table_name(cls_or_name)
+    client = get_dynamodb().meta.client
+    current = client.describe_time_to_live(TableName=table_name)["TimeToLiveDescription"]
+    if current.get("TimeToLiveStatus") in ("ENABLED", "ENABLING"):
+        return
+    client.update_time_to_live(
+        TableName=table_name, TimeToLiveSpecification={"Enabled": True, "AttributeName": attribute}
+    )
+
+
+def update_item(cls_or_name, key, update_expression, values=None, names=None, condition=None, return_values="NONE"):
+    """
+    Atomic UpdateItem on one item (its primary key; tenant_id is added for a
+    tenant table). Used where a read-then-write would lose concurrent changes
+    (login counters, rate-limit buckets, session attempts).
+
+    Returns the attributes asked for by `return_values` ({} for "NONE"), or
+    None when `condition` is false (nothing was written).
+    """
+    kwargs = {
+        "Key": table_key(cls_or_name, key),
+        "UpdateExpression": update_expression,
+        "ReturnValues": return_values,
+    }
+    if values:
+        kwargs["ExpressionAttributeValues"] = convert_floats_to_decimal(values)
+    if names:
+        kwargs["ExpressionAttributeNames"] = names
+    if condition:
+        kwargs["ConditionExpression"] = condition
+    try:
+        response = get_table(cls_or_name).update_item(**kwargs)
+    except ClientError as e:
+        if e.response["Error"]["Code"] == "ConditionalCheckFailedException":
+            return None
+        raise
+    return response.get("Attributes") or {}
 
 
 def transact_put(puts):
@@ -427,15 +509,34 @@ def transact_put(puts):
     Returns None on success. If DynamoDB cancels the transaction, returns one
     reason code per put, in order (e.g. ["ConditionalCheckFailed", "None"]).
     """
+    return transact_write([("put", cls_or_name, item, condition_expr) for cls_or_name, item, condition_expr in puts])
+
+
+def transact_write(ops):
+    """
+    Puts and deletes, possibly across tables, all-or-nothing.
+    ops: list of ("put", model_cls, item, condition_expr or None) or
+         ("delete", model_cls, key_dict, condition_expr or None); an op may carry a fifth element, the
+         ExpressionAttributeValues its condition uses (e.g. {":expected": "..."}).
+    Returns None on success, or one reason code per op, in order, when
+    DynamoDB cancels the transaction.
+    """
     actions = []
-    for cls_or_name, item, condition_expr in puts:
-        put = {
-            "TableName": get_table(cls_or_name).name,
-            "Item": _prepare_item(cls_or_name, item),
-        }
+    for kind, cls_or_name, item, condition_expr, *rest in ops:
+        if kind == "put":
+            action = {
+                "TableName": get_table(cls_or_name).name,
+                "Item": _prepare_item(cls_or_name, item),
+            }
+        elif kind == "delete":
+            action = {"TableName": get_table(cls_or_name).name, "Key": table_key(cls_or_name, item)}
+        else:
+            raise ValueError(f"unknown transaction op {kind!r}")
         if condition_expr:
-            put["ConditionExpression"] = condition_expr
-        actions.append({"Put": put})
+            action["ConditionExpression"] = condition_expr
+            if rest and rest[0]:
+                action["ExpressionAttributeValues"] = convert_floats_to_decimal(rest[0])
+        actions.append({"Put" if kind == "put" else "Delete": action})
 
     # The resource's client accepts plain Python values (no {"S": ...} wrapping).
     client = get_dynamodb().meta.client
@@ -470,6 +571,10 @@ def delete_item(cls_or_name, key):
  # @param provisioned_throughput: Optional provisioned throughput settings.
  # @param  billing_mode='PAY_PER_REQUEST' or 'PROVISIONED' // see dynamodb doc @https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-dynamodb-table.html?#cfn-dynamodb-table-billingmode
  # @raises ClientError: If the table creation fails.
+TABLE_WAIT_DELAY_SECONDS = 1
+TABLE_WAIT_MAX_ATTEMPTS = 120      # up to two minutes per table
+
+
 def ensure_table(cls, key_schema, attribute_definitions, global_secondary_indexes=None, provisioned_throughput=None,  billing_mode='PAY_PER_REQUEST'):
     """
     Create the table if it does not exist (boto3 version).
@@ -525,7 +630,9 @@ def ensure_table(cls, key_schema, attribute_definitions, global_secondary_indexe
     dynamodb.create_table(**params)
 
     table = dynamodb.Table(cls.get_table_name())
-    table.wait_until_exists()
+    # boto3's default waiter polls every 20 s, which made 21 tables take 7 minutes (a request longer than most
+    # clients wait). A table is usually there within a second or two.
+    table.wait_until_exists(WaiterConfig={"Delay": TABLE_WAIT_DELAY_SECONDS, "MaxAttempts": TABLE_WAIT_MAX_ATTEMPTS})
     return table
         
 def delete_table(cls):
@@ -535,7 +642,7 @@ def delete_table(cls):
     try:
         table = get_table(cls.get_table_name())
         table.delete()
-        table.wait_until_not_exists()
+        table.wait_until_not_exists(WaiterConfig={"Delay": TABLE_WAIT_DELAY_SECONDS, "MaxAttempts": TABLE_WAIT_MAX_ATTEMPTS})
     except ClientError as e:
         if e.response['Error']['Code'] != 'ResourceNotFoundException':
             raise

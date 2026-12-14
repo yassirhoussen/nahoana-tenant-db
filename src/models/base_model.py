@@ -157,6 +157,15 @@ class BaseModel:
             cls.table_indexes(),
             cls.provisioned_throughput,
         )
+        if getattr(cls, "ttl_attribute", None):
+            # Best-effort: a role without UpdateTimeToLive still gets a working table
+            # (expired rows are then only filtered or kept, not deleted).
+            try:
+                from src.services.dynamodb_service import enable_ttl
+                enable_ttl(cls, cls.ttl_attribute)
+            except Exception:  # noqa: BLE001
+                import logging
+                logging.getLogger(__name__).warning("could not enable TTL on %s", cls.base_table_name)
 
     @classmethod
     def update_table(cls):

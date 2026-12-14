@@ -21,6 +21,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, ".")
+# Handlers not yet ported are unmounted in the real manifest; these suites keep exercising them.
+os.environ.setdefault("ROUTE_MANIFEST_PATH", "tests/route_manifest_full.json")
 os.environ.update(
     ENVIRONMENT="production",
     AWS_REGION="ca-central-1",
@@ -475,17 +477,17 @@ def check_cache_ttl_per_tenant():
         cat = Category(name="Cakes")
         CategoryDAO.create(cat)
         CategoryDAO.get(cat.category_id)
-    assert _cache._stores["b"][f"nh_test_Items:{item.item_id}"][1] == float("inf"), "kept for the container"
-    assert f"nh_test_Categories:{cat.category_id}" not in _cache._stores["b"], "ttl 0: not cached"
+    assert _cache.default_cache._stores["b"][f"nh_test_Items:{item.item_id}"][1] == float("inf"), "kept for the container"
+    assert f"nh_test_Categories:{cat.category_id}" not in _cache.default_cache._stores["b"], "ttl 0: not cached"
     # Tenant A keeps the 60 s default; the Tenants table always uses the platform TTL.
     with tenant_scope(T["a"]):
         a_item = Item(name="Bun", price="2.00", sku="BUN-A", status=ItemStatus.ACTIVE)
         ItemDAO.create(a_item)
         ItemDAO.get(a_item.item_id)
-    assert _cache._stores["a"][f"nh_test_Items:{a_item.item_id}"][1] != float("inf")
+    assert _cache.default_cache._stores["a"][f"nh_test_Items:{a_item.item_id}"][1] != float("inf")
     _cache.clear()
     TenantDAO.get("b")
-    assert _cache._stores[_cache.PLATFORM_OWNER]["nh_test_Tenants:b"][1] != float("inf"), "platform table not extended"
+    assert _cache.default_cache._stores[_cache.PLATFORM_OWNER]["nh_test_Tenants:b"][1] != float("inf"), "platform table not extended"
     print("PASS check_cache_ttl_per_tenant")
 
 

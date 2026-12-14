@@ -88,7 +88,8 @@ class Store:
         self.conflicts = 0
 
     def transact_put(self, puts):
-        (_, claim, _), (_, payment, _) = puts
+        (_, claim, _), (_, payment, _), *rest = puts
+        assert len(rest) == 1 and rest[0][0].__name__ == "AuditEvent", rest  # the payment_added audit record rides along
         with self.lock:
             if self.conflicts:
                 self.conflicts -= 1
@@ -99,7 +100,8 @@ class Store:
             self.payments[payment.payment_id] = payment
             return None
 
-    def save_payment(self, payment):
+    def save_payment(self, payment, *audit_ops):
+        self.audit_ops = len(audit_ops)
         self.payments[payment.payment_id] = payment
         return payment
 
@@ -137,7 +139,7 @@ def run(store, calls, racing=False):
 
     with patch.object(pd, "transact_put", store.transact_put), \
          patch.object(pl.PaymentDAO, "get_by_secondary_key", side_effect=lookup), \
-         patch.object(pl.PaymentDAO, "save", side_effect=store.save_payment), \
+         patch.object(pl.PaymentDAO, "save_with", side_effect=store.save_payment), \
          patch.object(pl.PaymentDAO, "get", side_effect=lambda k: store.payments.get(k["payment_id"])), \
          patch.object(pl.PaymentDAO, "delete", side_effect=lambda k: store.payments.pop(k["payment_id"])), \
          patch.object(pl.PaymentClaimDAO, "get_for_transaction",

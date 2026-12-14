@@ -44,16 +44,20 @@ class TenantApiKeyDAO(BaseDAO):
         return record
 
     @staticmethod
-    def new_key(tenant_id, scope, label=None):
+    def new_key(tenant_id, scope, label=None, plaintext=None):
         """
         Generate a key without storing it. Returns (plaintext, record); store
         the record with create(). Lets a caller hand the plaintext over first
         (provision_tenant.py writes it to its keys file), so a stored hash
-        never exists without its plaintext having been kept.
+        never exists without its plaintext having been kept. `plaintext` is for a key whose value is already
+        decided (a tenant file); the caller must store it with create_if_absent so it never replaces another key.
         """
         if scope not in ApiKeyScope.ALL:
             raise ValueError(f"Unknown API key scope: {scope}")
-        plaintext = f"nk_{scope}_{secrets.token_urlsafe(32)}"
+        if plaintext is None:
+            plaintext = f"nk_{scope}_{secrets.token_urlsafe(32)}"
+        elif not plaintext.startswith(f"nk_{scope}_"):
+            raise ValueError(f"A {scope} key must start with nk_{scope}_")
         record = TenantApiKey(
             key_hash=TenantApiKey.hash_key(plaintext),
             tenant_id=tenant_id,

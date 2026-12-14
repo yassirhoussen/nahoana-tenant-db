@@ -56,14 +56,19 @@ def _ensure_tables(tables) -> dict:
 
 def setup_platform_tables() -> dict:
     """
-    Idempotent bootstrap for the platform tables (Tenants, TenantApiKeys).
+    Idempotent bootstrap for the platform tables (Tenants, TenantApiKeys, TenantSlugs,
+    StaffSessions, AuthAttempts).
     They need no tenant context and must exist before any tenant can
     authenticate.
     """
     from src.models.tenant import Tenant
     from src.models.tenant_api_key import TenantApiKey
+    from src.models.tenant_slug import TenantSlug
+    from src.models.staff_session import StaffSession
+    from src.models.auth_attempt import AuthAttempt
+    from src.models.audit_event import PlatformAuditEvent
 
-    return _ensure_tables([Tenant, TenantApiKey])
+    return _ensure_tables([Tenant, TenantApiKey, TenantSlug, StaffSession, AuthAttempt, PlatformAuditEvent])
 
 
 def tenant_tables() -> list:
@@ -82,6 +87,8 @@ def tenant_tables() -> list:
     from src.models.client_credit import ClientCreditEntry
     from src.models.pay_link_consumption import PayLinkConsumption
     from src.models.payment_claim import PaymentClaim
+    from src.models.user_claim import UserClaim
+    from src.models.audit_event import AuditEvent
 
     return [
         Category,
@@ -97,6 +104,8 @@ def tenant_tables() -> list:
         ClientCreditEntry,
         PayLinkConsumption,
         PaymentClaim,
+        UserClaim,
+        AuditEvent,
     ]
 
 

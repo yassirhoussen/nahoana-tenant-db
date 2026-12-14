@@ -42,8 +42,20 @@ class Tenant(BaseModel):
         legacy_token_secret=False,
         created_at=None,
         updated_at=None,
+        slug=None,
+        config_version=1,
+        data_versions=None,
     ):
         self.tenant_id = tenant_id
+        # The public name in the console URL (/t/<slug>/...); defaults to the
+        # tenant_id. Unique across tenants (TenantSlugs table, Phase 4 record 4.18).
+        self.slug = slug or tenant_id
+        # Bumped on every save of the tenant (settings, status, ...), so a
+        # consumer can tell when its copy of the settings is stale.
+        self.config_version = int(config_version or 1)
+        # table -> a counter bumped by every write to that cached tenant table (CACHE VERSION_STAMP): how a
+        # container tells another container wrote. Only TenantDAO.bump_data_version changes it.
+        self.data_versions = {k: int(v) for k, v in (data_versions or {}).items()}
         self.name = name
         self.status = status
         # Business settings: a TenantSettings object (src/models/tenant_settings.py).
@@ -63,6 +75,9 @@ class Tenant(BaseModel):
     def to_dict(self):
         return {
             "tenant_id": self.tenant_id,
+            "slug": self.slug,
+            "config_version": self.config_version,
+            "data_versions": dict(self.data_versions),
             "name": self.name,
             "status": self.status,
             "settings": self.settings.to_dict(),
@@ -81,4 +96,7 @@ class Tenant(BaseModel):
             legacy_token_secret=data.get("legacy_token_secret", False),
             created_at=data.get("created_at"),
             updated_at=data.get("updated_at"),
+            slug=data.get("slug"),
+            config_version=data.get("config_version", 1),
+            data_versions=data.get("data_versions"),
         )

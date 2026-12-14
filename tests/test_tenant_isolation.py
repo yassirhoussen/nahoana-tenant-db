@@ -15,6 +15,8 @@ import os
 import sys
 
 sys.path.insert(0, ".")
+# Handlers not yet ported are unmounted in the real manifest; these suites keep exercising them.
+os.environ.setdefault("ROUTE_MANIFEST_PATH", "tests/route_manifest_full.json")
 # Production mode: no local endpoint, so moto intercepts every DynamoDB call.
 os.environ.update(
     ENVIRONMENT="production",
@@ -141,12 +143,14 @@ def check_scopes():
 
 # ── exit criteria 1 and 5: cross-tenant access, body tenant_id ignored ──────
 def check_cross_tenant():
-    payload = dict(CLIENT_PAYLOAD, tenant_id="b")  # must be ignored
-    status, body = run(call("POST", "/api/clients/create", KEYS[("a", "admin")], payload))
+    # a body can't name a tenant: the field is refused (400), nothing is written
+    status, body = run(call("POST", "/api/clients/create", KEYS[("a", "admin")], dict(CLIENT_PAYLOAD, tenant_id="b")))
+    assert status == 400 and body["data"]["errors"][0]["field"] == "tenant_id", body
+    status, body = run(call("POST", "/api/clients/create", KEYS[("a", "admin")], CLIENT_PAYLOAD))
     assert status == 201, body
     created = body["data"]
     client_id = created["client_id"]
-    assert created["tenant_id"] == "a", "the model shows its owning tenant, never the body's"
+    assert "tenant_id" not in created, "records never show the tenant"
     assert client_id.startswith("clients_"), "IDs must not reveal the tenant or environment prefix"
     suffix = client_id[len("clients_"):]
     assert len(suffix) == 12 and all(c in "0123456789abcdef" for c in suffix), "12 hex characters (P1)"
@@ -164,11 +168,13 @@ def check_cross_tenant():
     assert client_id not in {c["client_id"] for c in listing["data"]}
     _, listing = run(call("GET", "/api/clients/list", KEYS[("a", "admin")]))
     assert client_id in {c["client_id"] for c in listing["data"]}
-    assert all(c["tenant_id"] == "a" for c in listing["data"])
+    assert all("tenant_id" not in c for c in listing["data"])
 
     # an update body can't re-home the record either
     status, body = run(call("PUT", f"/api/clients/update/{client_id}", KEYS[("a", "admin")],
                             {"tenant_id": "b", "first_name": "Ada2"}))
+    assert status == 400, body
+    status, body = run(call("PUT", f"/api/clients/update/{client_id}", KEYS[("a", "admin")], {"first_name": "Ada2"}))
     assert status == 200, body
     stored = raw_table("nh_test_Clients").get_item(Key={"tenant_id": "a", "client_id": client_id})["Item"]
     assert stored["tenant_id"] == "a" and stored["first_name"] == "Ada2", stored

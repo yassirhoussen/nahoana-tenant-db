@@ -187,3 +187,6 @@ DynamoDB, and the exit criteria (roadmap).
 | 2026-12-07 | Preliminary change (3.D5), offline against moto: `test_tenant_settings`, `test_tenant_isolation`, `test_payment_integrity`, `test_preorder_client_identity`, `test_typed_models_and_dao`, `test_email_escaping` | All pass |
 
 Exit criteria for the phase: see the roadmap.
+
+
+> Update 2026-12-13: provisioning from files, `scripts/provision_all.py`, and the field-by-field guide are in `docs/HOWTO/HOWTO_CREATE_TENANT.md`.

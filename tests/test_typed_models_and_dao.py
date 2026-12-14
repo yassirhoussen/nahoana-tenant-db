@@ -20,6 +20,8 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 sys.path.insert(0, ".")
+# Handlers not yet ported are unmounted in the real manifest; these suites keep exercising them.
+os.environ.setdefault("ROUTE_MANIFEST_PATH", "tests/route_manifest_full.json")
 os.environ.update(
     ENVIRONMENT="production",
     AWS_REGION="ca-central-1",
@@ -52,7 +54,7 @@ from src.dao.tenant_api_key_dao import TenantApiKeyDAO  # noqa: E402
 from src.dao.tenant_dao import TenantDAO  # noqa: E402
 from src.dao.user_dao import UserDAO  # noqa: E402
 from src.exceptions import TenantContextError, TenantMismatchError, TenantNotSetError  # noqa: E402
-from src.handlers.market_management import generate_available_dates, get_active_market_messages  # noqa: E402
+from src.business_logic.market_logic import generate_available_dates, active_messages as get_active_market_messages  # noqa: E402
 from src.models.address import Address  # noqa: E402
 from src.models.client import Client, ClientNotes  # noqa: E402
 from src.models.invoice import InvoiceItem, InvoiceItemCustomization, InvoiceLineDiscount  # noqa: E402

@@ -13,7 +13,10 @@
         "dynamodb:BatchGetItem",
         "dynamodb:DescribeTable",
         "dynamodb:CreateTable",
-        "dynamodb:UpdateTable"
+        "dynamodb:UpdateTable",
+        "dynamodb:UpdateItem",
+        "dynamodb:UpdateTimeToLive",
+        "dynamodb:DescribeTimeToLive"
       ],
       "Resource": [
         "arn:aws:dynamodb:${REGION}:${ACCOUNT_ID}:table/nh_*",

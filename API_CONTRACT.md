@@ -3,6 +3,7 @@
 **Base URL:** `https://<lambda-endpoint>/api`  
 **Auth:** All requests require `X-API-KEY: <key>` header (except `/health` and `/`). **Every key belongs to exactly one tenant, and the key alone selects the tenant** — callers never send a tenant ID, and a `tenant_id` field in any request body is ignored. Every record returned by the API carries a read-only `tenant_id` (the owning tenant, always the caller's own). Each tenant has keys of two scopes: **admin** (unrestricted within its tenant; admin console, scripts) and **ecom** (the storefront, `nahoana-core-front`), restricted to the storefront's own endpoint allowlist (order/preorder/payment/invoice create & lookup, item/category/market/discount lookups, delivery estimate, inquiry) — any other endpoint returns `403` for this key. An unknown, revoked or suspended-tenant key returns `401`. A record belonging to another tenant is never returned: looking one up by ID returns `404`. A separate **platform key** reaches only `/api/platform/*`.
 **Order capability token:** requests made with the ecom key against order/invoice/payment/notification endpoints that resolve to a specific order must also send `X-Order-Token: <token>`, matching the `access_token` returned once by `POST /api/orders/create` / `POST /api/preorders/create` at order creation. Gated endpoints: `GET /orders/full/<id>`, `GET /orders/id/<id>`, `PUT /orders/update/<id>`, `GET /invoices/id/<id>`, `POST /invoices/create`, `GET /payments/order/<id>`, `POST /payments/create`, `POST /notifications/order-confirmation`. The admin key is exempt from this check. Orders created before this was introduced have no token and are unreachable via the ecom key (admin key still works). The four **read-only** endpoints in that list (`GET /orders/full/<id>`, `GET /orders/id/<id>`, `GET /invoices/id/<id>`, `GET /payments/order/<id>`) additionally accept a second, derived, **scoped** form of `X-Order-Token` — a mailable order-view link token minted by the admin key via `GET /api/orders/<order_id>/link-token?scope=read|pay|full` (§2). Any scope satisfies the read endpoints. `POST /payments/create` and `PUT /orders/update/<order_id>/tip` additionally accept this derived form when its scope is `pay` or better (`payment_source` must also be `Helcim`/`Square` for the payments endpoint specifically — see its own section). `PUT /orders/update/<order_id>/items` additionally accepts it only when its scope is `full` specifically. The derived form is never accepted, at any scope, on the general `PUT /orders/update/<id>`, `POST /invoices/create`, or `POST /notifications/order-confirmation`.
+**Staff sessions:** the shared admin console (`nahoana-tenant-admin`) uses a separate **console key** plus a per-user `Authorization: Bearer` token; see §10. Tenant keys cannot call the console-only routes.
 **Content-Type:** `application/json`
 
 ---
@@ -11,6 +12,20 @@
 
 | Version | Date | Author | Summary |
 |---|---|---|---|
+| 7.21 | 2026-12-14 | Romy Lai (yha) | **Audit events for the business handlers (docs/AUDIT_COVERAGE_REQUEST.md).** Every create, update, soft delete and purge on categories, discounts, markets, clients, invoices, items and inquiries writes `record_created` / `record_updated` / `record_deleted` / `record_purged`; orders, invoices, clients and payments write the business events (`order_edited`, `order_status_advanced`, `order_canceled`, `partial_payment_changed`, `invoice_status_changed`, `invoice_reconciled`, `store_credit_issued`, `store_credit_redeemed`, new `client_merged`). No request or response changes. |
+| 7.20 | 2026-12-14 | Romy Lai (yha) | **Orders, preorders, items, analytics, notifications and pay-link on declared routes (docs/new/ORDER_PREORDER_HANDLERS.md, ITEM_HANDLER.md, ANALYTICS_HANDLER.md, PAY_LINK_NOTIFICATION_HANDLERS.md).** Sections 2, 3, 4, 12, 14 and 16 now have a generated route table. A body field the API does not know is `400 VALIDATION_FAILED`; real catalogue prices are always server-derived (an unknown item is `422`); `item_id` is no longer accepted on item create; the ~45 placeholder stats routes are removed and `/stats/stats/...` now works; `PUT /orders/update/<id>` and the cancel response shape changed as described in each section. |
+| 7.19 | 2026-12-14 | Romy Lai (yha) | **Clients, invoices and payments on declared routes (docs/new/CLIENT_INVOICE_PAYMENT_HANDLERS.md); all three are served again.** URLs and roles are unchanged; sections 1, 7 and 8 now have a generated route table (every method and alias). **Clients:** an unknown body field is `400 VALIDATION_FAILED`; `merged_into` is not writable and `notes` only on create; `status` is `active`, `inactive` or `deleted`; `GET /get/by/<action>/<value>` is deprecated (use `/email/<v>`, `/phone_number/<v>`, `/id/<v>`); `add-note` also answers POST and takes `{"note"}`; `primary_id` in a merge body is optional (must equal the URL); list adds `?status=`, `?client_type=`, `?sort=`. **Invoices:** `PUT /update/<id>` accepts only `charge_type` / `charge_amount`; `DELETE /delete/<id>` is soft (`Cancelled`) and `DELETE /purge/<id>` (ADMIN) is new (`409` while payments exist); `Cash` (any case) carries no charge; `/update/<id>/status/<status>` answers PUT and POST and `/update/status/<id>` is deprecated. **Payments:** `POST /create` refuses an unknown field, an amount `<= 0` and an invoice that is not the order's, and accepts `amount` or `total`; `PUT /cancel/<id>` and `/failed/<id>` work (they answered `500` always) for `Pending` payments (`409` otherwise); `redeem-credit` refuses a dead invoice (`409`) and another order's invoice (`400`) and undoes a half-done write; list adds `?invoice_id=`, `?client_id=`, `?payment_type=`, `?payment_source=`, `?payment_stage=`, `?q=`, `?sort=`; new lookups `/invoice_id/<id>` (`/invoice/<id>` kept), `/transaction_number/<n>`, `/status/<s>`; records drop `tenant_id` and the `PaymentMethod` / `Created_at` / `Updated_at` spellings; refunds are audited. |
+| 7.18 | 2026-12-13 | Romy Lai (yha) | **Delivery and order tracking on declared routes (docs/new/DELIVERY_TRACKING_HANDLERS.md); the admin handler is dropped.** Both are served again; their route tables are in sections 11A and 11B. **Delivery:** `POST /api/delivery/estimate` unchanged in URL, role (MANAGER), storefront access and answer; **changed:** a missing address field is `400 VALIDATION_FAILED` with `data.errors[]` (was `422` with `missing`), an unknown field is refused, coordinates are range-checked. **Tracking:** `GET /api/tracking/<order_id>` is new and real (status, delivery method and date, `steps[]` timeline, `canceled`); it needs the admin key or the storefront key with `X-Order-Token` (read scope); the stub URL `GET /api/tracking/api/orders/<order_id>/tracking` is a deprecated alias of it. **Admin:** `/api/admin/*` (all `410` since the user and order routes moved) is removed and answers `404`. |
+| 7.17 | 2026-12-13 | Romy Lai (yha) | **Markets on BaseHandler (docs/new/MARKET_BASE_HANDLER.md); markets are served again.** URLs are unchanged (`/create`, `/list`, `/active`, `/id/<id>`, `/available-dates/<id>`, `/update/<id>`); the full route table is in section 9. **Changed:** a body field the API does not know is `400 VALIDATION_FAILED` with `data.errors[]` (update used to ignore unknown fields silently, create stored some unchecked); typed validation of the nested `location`, `extra_dates[]`, `messages[]`, ISO `start_date`/`end_date`/`excluded_dates`, `operation_days` (0-6), `cutoff_day` (0-6) / `cutoff_hour` (0-23), `market_type` (`seasonal`, `permanent`, `pop-up`); `status` is `Active` or `Inactive` (any letter case accepted, stored canonical; a malformed value used to be stored as typed); `end_date` not before `start_date`; `cutoff_day` and `cutoff_hour` go together; `PUT /update` now accepts `messages`; `POST /create` with an array stays all-or-nothing but a bad entry now answers `400` with `[i].field` errors; list accepts `?sort=<name\|start_date\|end_date\|status>&order=asc\|desc`, `?market_type=` and refuses unknown query parameters (`400`); `PUT /update/<id>` also answers `POST` and honours `If-Match` / `ETag`; records no longer carry `tenant_id`; create answers `Market created successfully` for one object. **New:** `GET /api/markets/<field>/<value>` (`/id/<id>` is its alias; `/status/<Active\|Inactive>`). Storefront key: `GET /list` only, as before. |
+| 7.16 | 2026-12-13 | Romy Lai (yha) | **Complete route tables and legacy routes marked deprecated.** Sections 5 (Categories) and 6 (Discounts) now list every method of every URL, aliases and POST twins included, in a generated *Route table* (role, storefront access, alias of, deprecation); the section 6 text is rewritten for the new validation rules and `/lookup` as an alias of `GET /code/<value>`. The rule from here on: the contract never omits a route, method or alias a BFF could call (`scripts/route_table.py`, checked by `tests/test_api_contract_routes.py`). **Deprecated (still served, with `Deprecation` and `Link: rel="successor-version"` headers, no sunset date yet):** `GET /api/categories/list/status/<status>` (use `/api/categories/status/<status>`), `POST` and `PUT /api/discounts/activate/<id>` and `/deactivate/<id>` (use `PUT\|POST /api/discounts/update/<id>/status/active\|inactive`), `GET /api/discounts/search` (use `/api/discounts/list`). `PUT /activate|/deactivate` is new (the aliases inherit both methods of the status route; the old routes were POST only). |
+| 7.15 | 2026-12-13 | Romy Lai (yha) | **Discounts on BaseHandler (docs/new/DISCOUNT_BASE_HANDLER.md); discounts are served again (the other handlers still answer `404`).** URLs are unchanged; `POST /activate/<id>` and `POST /deactivate/<id>` are now aliases of `PUT\|POST /update/<id>/status/<status>` and `GET /search?...` an alias of `GET /list?...` (filters `status`, `type`, `scope`, `code`, `name`, `q`; it used to fail with `500`); `GET /lookup?code=` is unchanged (storefront key allowed; `404` unknown, `410` inactive or expired). **Changed:** `DELETE /delete/<id>` is a soft delete (`status` becomes `deleted`) and no longer removes the row; activate/deactivate write `active`/`inactive` (they wrote `ACTIVE`/`INACTIVE`, which `is_active` never matched); reads need MANAGER (`GET /id/<id>` was VIEWER); an unknown body field or list filter is `400 VALIDATION_FAILED` with `data.errors[]`; `description`, `start_datetime`, `end_datetime`, `discount_value` and `scope` are required on create and validated (a missing value used to be `500`): dates are local ISO 8601 (`2026-12-01T09:00`, no offset), a `percent` value is at most 100, `scope` `item`/`category`/`associated_items` needs `item_id`/`category_id`/`associated_item_ids`, the end is after the start; a `code` is unique per tenant (`409`); records no longer carry `tenant_id`. **New:** `DELETE /purge/<id>` (ADMIN, hard, audited), `PUT\|POST /bulk-upsert` (matches on `code`), `DELETE /bulk-delete` (soft), `PUT` and `POST` on `/bulk-update` (answers `{created\|updated[], errors[], etags{}}`), `GET /code/<value>` and `GET /status/<value>`, `?sort=<name\|start_datetime\|end_datetime\|status>&order=asc\|desc` on the list. |
+| 7.14 | 2026-12-12 | Romy Lai (yha) | **POST alternatives to PUT.** For callers that cannot send PUT/PATCH, these category routes also accept `POST` at the same URL, with identical roles, validation, `If-Match`/`ETag` and answers: `/api/categories/update/<id>`, `/update/<id>/status/<status>`, `/bulk-update`, `/bulk-upsert`. The PUT forms are unchanged. Not available to the storefront key. Deletes and reads keep one method. |
+| 7.13 | 2026-12-12 | Romy Lai (yha) | **Category bulk verbs and optimistic concurrency.** `POST /api/categories/bulk-create`, `PUT /bulk-update` now answer `{created\|updated[], errors[], etags{id: etag}}` (`errors` is always present, `[]` when none; entries still fail independently); new `PUT /api/categories/bulk-upsert` (matches on `name`: updates the existing one, else creates; answers `created[]`, `updated[]`, `errors[]`, `etags`) and `DELETE /api/categories/bulk-delete` (`{"ids": [...]}` or an array of ids; soft; answers `deleted[]`, `errors[]`). At most 200 entries per request (`400 VALIDATION_FAILED` above). Single-record category answers (get/by-name, create, update, delete) carry an `ETag` header (the record's `updated_at`); `PUT /update/<id>` with `If-Match: <etag>` saves only if the record is unchanged, else `412 VERSION_CONFLICT` with `data.current_etag` and `data.current`; a bulk entry may send `if_match`. `428 IF_MATCH_REQUIRED` where a handler insists (not categories). Without `If-Match` nothing changes (last write wins). New error codes `VERSION_CONFLICT`, `IF_MATCH_REQUIRED`. |
+| 7.12 | 2026-12-12 | Romy Lai (yha) | **Categories on BaseHandler; only categories (plus users, tenants, audit) are served for now (docs/new/CATEGORY_BASE_HANDLER.md).** The other handlers (clients, orders, items, discounts, payments, invoices, preorders, stats, markets, delivery, notifications, pay-link) answer `404` until they are ported. Category routes and roles are unchanged; changes: a body field the API does not know is `400 VALIDATION_FAILED` with `data.errors[] = {field, code, message}`; `POST /api/categories/create` answers `201` (was `200`); `name` required and not blank on create, `status` must be a category status, `sort_order` a whole number >= 0; category records no longer carry `tenant_id`; list endpoints accept `?sort=<sort_order\|name\|status>&order=asc\|desc` and refuse unknown query parameters (`400`); `GET /list/status/<status>` pages with the same offset cursor as `/list`. New: `DELETE /api/categories/purge/<id>` (ADMIN; hard delete, audited; `409` while the category still has items) next to the soft `DELETE /delete/<id>`; `GET /api/categories/<field>/<value>` for declared fields (`name`, and the key, so `GET /id/<id>` is its alias and unchanged; replaces `/name/<name>` at the same URL; `?exact=true`, list options for non-unique fields); `X-Cache: hit\|miss\|bypass` on cacheable reads; `GET /api/versions` also lists `cacheable` reads and `deletes` (soft/hard). Category reads may be served from a per-tenant cache while the tenant has an active staff session; writes keep that cache current. |
+| 7.11 | 2026-12-12 | Romy Lai (yha) | **API versions, deprecation and `GET /api/versions` (docs/new/API_VERSIONING.md).** Every route is now also served under `/api/v1/...` (the unversioned `/api/...` URLs keep working as an alias of v1 and can be retired later). New `GET /api/versions` (any valid key, including the storefront and console keys) lists the versions, their status, deprecation and sunset dates, successors and per-route entries. Deprecated versions or routes are served with `Deprecation`, `Sunset` and `Link: rel="successor-version"` headers; after the sunset date, or for a route removed in a version, the API answers `410` with `error_code` `API_VERSION_SUNSET` / `API_ROUTE_RETIRED` and `data.replaced_by`; a route that only begins in a later version answers `404` before it. New `error_code` `VALIDATION_FAILED` for the standard CRUD handlers (`data.errors[] = {field, code, message}`). No existing route changes. |
+| 7.10 | 2026-12-09 | Romy Lai (yha) | **Audit log (Phase 4B).** New read-only API, SUPER_ADMIN staff session only: `GET /api/audit/events` and `GET /api/audit/events/export` (CSV); platform key: `GET /api/platform/audit/events` (events with no tenant). `from` and `to` required, at most 30 days apart (`400 WINDOW_TOO_LARGE`). Reading and exporting are themselves recorded. The backend writes the records (authentication, passwords, users, payments, audit access today; orders, refunds, credit and tenant changes follow). New tables `AuditEvents`, `PlatformAuditEvents`. |
+| 7.9 | 2026-12-09 | Romy Lai (yha) | **Password reset keyed by workspace + username (Phase 4, answered by nahoana-tenant-admin).** `POST /users/forgot-password` and `/reset-password` take `{tenant_slug, username, ...}` instead of `email` (still the same generic answers; the code goes to the account's email); forgot/reset limit is per workspace + username, counted for unknown usernames too; forgot-password code lasts 30 minutes, 5 wrong codes kill it, answers no faster than 1 s. Set-password link is `ADMIN_URL/t/<slug>/auth/reset-password?username=<u>&reset_code=<c>`. **New:** `GET /users/password-rules` (console key, pre-login). `POST /users/update-password` refuses a new password equal to the current one (`PASSWORD_TOO_WEAK`, reason `same_as_current`). Usernames must be 3-64 characters of letters, digits, `.`, `_`, `-` (`400` otherwise). `PUT /orders/<id>/override-items` and `override-address` need ADMIN for staff sessions. **New response header** `X-Tenant-Config-Version` on every response made as a tenant (the tenant's current `config_version`). `GET /orders/<id>/link-token` caps the requested `scope` at the tenant's `order_self_service_mode` (`staff_only` read, `pay_only` pay, `full_self_service` full) and returns the effective `scope` beside the token. With `features.sort_order` off, `PUT /categories/bulk-update` and `PUT /items/bulk-update` refuse a body that carries `sort_order` (`403 FEATURE_DISABLED`) and create routes ignore a supplied `sort_order`. |
+| 7.8 | 2026-12-09 | Romy Lai (yha) | **Staff authentication, sessions, roles and uniqueness (Phase 4 steps 4.2-4.7, nahoana-tenant-db).** New **console key** (`X_API_KEY_CONSOLE`, the shared admin console only) that alone reaches the public auth routes; every other console call also sends `Authorization: Bearer <access_token>`, re-checked in full on every call (tenant and role from our own records). **Changed:** `POST /users/login` takes `{tenant_slug, username, password}` and answers `{mfa_required, access_token, expires_at, user, tenant}` or a `challenge_token`; `POST /users/verify-otp` takes `{challenge_token, otp}` and returns the access token; `POST /users/forgot-password` and `/reset-password` take `tenant_slug` (+ `email`); `POST /users/update-password` uses the token's user (no `user_id`). **Removed:** `GET /users/resend-otp/<user_id>` (now `POST /users/resend-otp {challenge_token}`) and `GET /users/logout` (now `POST /users/logout`). **New:** `POST /users/token/refresh`, `POST /users/logout`, `POST /users/<id>/unlock`, `POST /users/<id>/revoke-sessions`, `GET /api/tenants/public/<slug>`, `GET /api/tenants/current`. Roles `VIEWER < MANAGER < ADMIN < SUPER_ADMIN` are enforced per route (`403 ROLE_FORBIDDEN`) from a route table kept in nahoana-tenant-db, with rank guards, a last-admin rule and session ending on disable / role / MFA / password change. Email and username are unique per tenant (`EMAIL_TAKEN` / `USERNAME_TAKEN`, case ignored, email lowercased); password rules (`PASSWORD_TOO_WEAK`); lockout after 5 failures in 15 minutes, per-IP and per-email limits (`429 RATE_LIMITED`, `Retry-After`); user objects gain `last_login_at`, `last_failed_login_at`, `failed_login_count`, `locked_until`, `locked`. Writes to a feature a tenant has switched off return `403 FEATURE_DISABLED`. A `VIEWER` sees no money fields on `GET /stats/dashboard`. Tenants gain `slug` and `config_version`. New tables `TenantSlugs`, `StaffSessions`, `AuthAttempts`, `UserClaims`. |
 | 7.7 | 2026-12-09 | Romy Lai (yha) | **One response structure, and user-route hardening (Phase 4 step 4.1, nahoana-tenant-db).** **Every JSON response**, success or error, is now `{"message", "data"}` (`data` is `null` on errors; `pagination`, `error_code`, `path`, `missing` and similar sit beside them); `GET /api/health` alone stays `{"status": "ok"}`. Changed shapes: the auth errors (`401`/`403`), `404`, `500` and `418` were `{"error": ...}`; `POST /api/items/create` answered `{"type", "message", "result"}`, now `{"message", "data": <item>}` (`201`); `POST /api/delivery/estimate` `422` and the deprecated `/api/admin/*` `410` keep their message in `message`; `POST /api/platform/setup-db` is `{"message", "data": {"tables", "errors"}}` (`500` when `errors` is not empty, `data` still present). **Users:** `POST /users/create` answers `{"message", "data": <user>}` (`201`; `200` when a deleted account is reactivated), not the bare user object, and reads only `username`, `email`, `first_name`/`firstname`, `last_name`/`lastname`, `phone`, `role`, `status`, `mfa`, `client_id` (the user ID is always generated; a password, one-time code, password hash or `tenant_id` in the payload is ignored); `role` defaults to `VIEWER` (was `USER`, which does not exist and failed). `PUT /users/update/<id>` accepts only the profile fields; `PUT /users/<id>/role`, `/status` and `/mfa` accept only their own field. Any other field returns `400` naming it (it used to be written onto the user, including role and password hash). `PUT /users/bulk-update` applies the same field list per entry. Names sent as `first_name`/`last_name` are now stored. `POST /users/verify-otp` answers `{"message", "data": {"redirect", "user"}}`. `POST /users/forgot-password` answers the same `200` (no `user_id`) whether or not the email is registered; `POST /users/reset-password` answers one generic `400` for a wrong code, an unknown email or an expired code. One-time codes and reset codes are stored hashed and are single use. `PUT /users/<id>/revoke-admin` demotes to `VIEWER` (it failed before). |
 | 7.6 | 2026-12-08 | Romy Lai (yha) | **Fixes found by the Phase 3 live checks (nahoana-tenant-db).** `POST /api/invoices/create`: `invoice_number` is now the documented per-tenant `<PREFIX>-<YYMMDD>-<5 digits>` (was `INV-<unix seconds>`, which could repeat within one second). `GET /api/invoices/generate/<order_id>` (preview): `invoice_number` is now `null` (the number is assigned when the invoice is saved; the old preview value never matched it). `GET /api/clients/get/by/email|phone/<value>`: returned `500` on every match; now `200` with one client (an active record before a merged one, then the oldest). `POST /api/items/create` without a `sku` no longer fails (`400`). Noted, unchanged: `POST /api/items/create` answers under `result`, not `data`. |
 | 7.5 | 2026-12-07 | Romy Lai (yha) | **Shared tables (Phase 3, nahoana-tenant-db).** All tenants' records now live in the same tables, keyed by `tenant_id` (taken from the API key, never from the request). **New IDs are longer:** `<table>_<12 hex characters>` (e.g. `orders_3f9a1c07b2de`) instead of 6; existing IDs are unchanged. Consumers must not assume an ID length. Two tenants may now use the same discount code, SKU, client email or gateway transaction number. **`POST /api/setup-db` removed** (and `SETUP_COMPLETED` with it): `POST /api/platform/setup-db` (platform key) creates every table of the environment, once. No other request/response shape changes. |
@@ -142,17 +157,45 @@ GET /api/orders/list?limit=20&cursor=def456
 8. [Invoices](#8-invoices)
 9. [Markets](#9-markets)
 10. [Users](#10-users)
-11. [Admin](#11-admin)
+    - [10A. Audit log](#10a-audit-log)
+11. [Admin (removed)](#11-admin-removed)
+    - [11A. Delivery](#11a-delivery)
+    - [11B. Order tracking](#11b-order-tracking)
 12. [Analytics](#12-analytics)
 13. [Shared Schemas](#13-shared-schemas)
 14. [Notifications / Inquiries](#14-notifications--inquiries)
 15. [DB Setup](#15-db-setup)
+16. [Pay-Link Payments](#16-pay-link-payments)
 
 ---
 
 ## 1. Clients
 
 **Prefix:** `/api/clients`
+
+**Since 7.19** (docs/new/CLIENT_INVOICE_PAYMENT_HANDLERS.md): a body field the API does not know is `400 VALIDATION_FAILED` with `data.errors[]`; `merged_into` is not writable and `notes` only on create (afterwards `add-note`; the merge sets `merged_into`); `status` is `active`, `inactive` or `deleted` (`merged` is set by the merge, and is a lookup value); `GET /get/by/<action>/<value>` is deprecated; `add-note` also answers POST and takes `{"note": "..."}`; records show `merged_into` (null unless merged); a list also takes `?status=`, `?client_type=`, `?sort=<first_name|last_name|email|created_at|status>&order=asc|desc`, and refuses unknown query parameters. Single-record answers: `Client retrieved`, list `Clients retrieved`, create `Client created successfully`, update `Client updated successfully`.
+
+**Route table: every method and every URL, aliases included.** A BFF may call any of these, so none is ever left out (`scripts/route_table.py` prints this table; `tests/test_api_contract_routes.py` fails when it is out of date). A row with an *Alias of* is another URL for the same view; a PUT and its POST twin behave identically; *Deprecated* routes still work and answer `Deprecation` / `Link` headers (`GET /api/versions` lists them).
+
+<!-- route-table:clients -->
+| Method | URL | Min. role | Storefront key | Alias of | Deprecated |
+|---|---|---|---|---|---|
+| POST | `/api/clients/<client_id>/add-note` | MANAGER | no |  |  |
+| PUT | `/api/clients/<client_id>/add-note` | MANAGER | no |  |  |
+| POST | `/api/clients/<client_id>/credit` | MANAGER | no |  |  |
+| POST | `/api/clients/<client_id>/merge` | MANAGER | no |  |  |
+| GET | `/api/clients/<client_id>/merge-preview` | VIEWER | no |  |  |
+| GET | `/api/clients/<field>/<value>` | VIEWER | no |  |  |
+| POST | `/api/clients/create` | MANAGER | no |  |  |
+| GET | `/api/clients/get/by/<action>/<action_value>` | VIEWER | no |  | since 2026-12-14, use `/api/clients/email/<value>` |
+| POST | `/api/clients/update/<client_id>` | MANAGER | no |  |  |
+| PUT | `/api/clients/update/<client_id>` | MANAGER | no |  |  |
+| GET | `/api/clients/email/<value>` | VIEWER | no | `/api/clients/<field>/<value>` |  |
+| GET | `/api/clients/id/<value>` | VIEWER | no | `/api/clients/<field>/<value>` |  |
+| GET | `/api/clients/list` | VIEWER | no | `/api/clients/<field>/<value>` |  |
+| GET | `/api/clients/phone_number/<value>` | VIEWER | no | `/api/clients/<field>/<value>` |  |
+| GET | `/api/clients/status/<value>` | VIEWER | no | `/api/clients/<field>/<value>` |  |
+<!-- /route-table -->
 
 ---
 
@@ -184,7 +227,7 @@ Create a new client.
 **Response `201`**
 ```json
 {
-  "message": "client record successfully created",
+  "message": "Client created successfully",
   "data": { /* Client object */ }
 }
 ```
@@ -210,8 +253,8 @@ If another active client shares the same **email** OR **phone_number**, a `dupli
 
 ---
 
-### GET `/get/by/<action>/<action_value>`
-Get a client by a dynamic field.
+### GET `/get/by/<action>/<action_value>` *(deprecated)*
+Get a client by a dynamic field. **Deprecated since 2026-12-14:** use `GET /email/<value>`, `GET /phone_number/<value>` or `GET /id/<value>`.
 
 | `action` | `action_value` |
 |---|---|
@@ -240,6 +283,9 @@ List clients. Supports pagination, fuzzy search, and merged-record filtering.
 | `limit` | Items per page (default `20`, max `100`) |
 | `cursor` | Pagination cursor from previous response |
 | `q` | Case-insensitive contains match across `first_name`, `last_name`, `email`, `phone_number` |
+| `status` | Exact match (`active`, `inactive`, `deleted`, `merged`); `status=merged` lists merged records |
+| `client_type` | Exact match |
+| `sort`, `order` | `first_name`, `last_name`, `email`, `created_at`, `status`; `asc` (default) or `desc` |
 | `include_merged` | `true` to include records with `status = "merged"` (default: excluded) |
 
 Merged client records are hidden by default — the secondary account no longer owns any orders or invoices after a merge. Pass `?include_merged=true` for audit views.
@@ -247,7 +293,7 @@ Merged client records are hidden by default — the secondary account no longer 
 **Response `200`**
 ```json
 {
-  "message": "Client list retrieved successfully",
+  "message": "Clients retrieved",
   "data": [ /* Client objects */ ],
   "pagination": { /* see Pagination section */ }
 }
@@ -324,7 +370,7 @@ All secondaries are validated before any write. If a write fails mid-merge, ever
 
 | Field | Required | Notes |
 |---|---|---|
-| `primary_id` | ✅ | The client record that will be kept |
+| `primary_id` | optional | The client record that will be kept. Optional since 7.19: it is the client in the URL, and a different value is `400` |
 | `secondary_ids` | ✅ | Array of duplicate client IDs to absorb. Must contain at least one entry. |
 | `confirm` | ✅ | Must be `true` — acts as a safeguard against accidental merges |
 
@@ -354,7 +400,7 @@ All secondaries are validated before any write. If a write fails mid-merge, ever
 ---
 
 ### PUT `/update/<client_id>`
-Update client fields (first_name, last_name, email, phone_number, billing_address).
+Update client fields (first_name, last_name, email, phone_number, billing_address, client_type, status). `POST /update/<client_id>` is the same route. A field the API does not know, `notes` and `merged_into` are `400`.
 
 **Request** — send only fields to change:
 ```json
@@ -366,17 +412,17 @@ Update client fields (first_name, last_name, email, phone_number, billing_addres
 
 **Response `200`**
 ```json
-{ "message": "User updated", "data": { /* Client object */ } }
+{ "message": "Client updated successfully", "data": { /* Client object */ } }
 ```
 
 ---
 
-### PUT `/<client_id>/add-note`
+### PUT `/<client_id>/add-note` (and `POST`)
 Append a note to the client record.
 
-**Request**
+**Request** (the legacy `{ "notes": { "note": "..." } }` is still accepted)
 ```json
-{ "notes": { "note": "Prefers email contact" } }
+{ "note": "Prefers email contact" }
 ```
 
 **Response `200`**
@@ -428,6 +474,56 @@ Issue store credit to a client. Creates an append-only ledger entry (positive am
 ## 2. Orders
 
 **Prefix:** `/api/orders`
+
+**Since 7.20** (docs/new/ORDER_PREORDER_HANDLERS.md): orders are served by a declared handler on a business-logic module. A body field a route does not know is `400 VALIDATION_FAILED` with `data.errors[]`; `DELETE /cancel/<id>` is the standard soft delete and answers the order (it answered `{"order_id"}`); `GET /list` takes `?client_id=`, `?source=`, `?status=`, `?from=`/`?to=` (created), `?delivery_date_from=`/`?delivery_date_to=`, `?delivery_method=pickup|delivery`, `?q=` (id, number or client name), `?sort=<created_at|delivery_date|order_number|status>&order=asc|desc`, and refuses unknown parameters; `/list/client/<id>` and `/list/<status>` are aliases of it; `/order_number/<n>` is a lookup; `PATCH /status/<id>` also answers PUT and POST and `PATCH /<id>/override-status` refuses a status that does not exist; `PUT /update/<id>/address`, `/<id>/override-address`, `/<id>/override-items`, `GET /overview`, `/count/<client_id>/<status>` and `/list/items/<item_id>` work (they always answered an error); only staff can create an order past `Draft`; the read routes drop `access_token_hash` and `active_order_link_exp`.
+
+**Route table: every method and every URL, aliases included.** A BFF may call any of these, so none is ever left out (`scripts/route_table.py` prints this table; `tests/test_api_contract_routes.py` fails when it is out of date). A row with an *Alias of* is another URL for the same view; a PUT and its POST twin behave identically; *Deprecated* routes still work and answer `Deprecation` / `Link` headers.
+
+<!-- route-table:orders -->
+| Method | URL | Min. role | Storefront key | Alias of | Deprecated |
+|---|---|---|---|---|---|
+| GET | `/api/orders/<field>/<value>` | VIEWER | no |  |  |
+| GET | `/api/orders/<order_id>/link-token` | MANAGER | no |  |  |
+| POST | `/api/orders/<order_id>/override-address` | ADMIN | no |  |  |
+| PUT | `/api/orders/<order_id>/override-address` | ADMIN | no |  |  |
+| POST | `/api/orders/<order_id>/override-items` | ADMIN | no |  |  |
+| PUT | `/api/orders/<order_id>/override-items` | ADMIN | no |  |  |
+| PATCH | `/api/orders/<order_id>/override-status` | ADMIN | no |  |  |
+| POST | `/api/orders/<order_id>/override-status` | ADMIN | no |  |  |
+| PUT | `/api/orders/<order_id>/override-status` | ADMIN | no |  |  |
+| PATCH | `/api/orders/<order_id>/partial-payment` | MANAGER | no |  |  |
+| POST | `/api/orders/<order_id>/partial-payment` | MANAGER | no |  |  |
+| PUT | `/api/orders/<order_id>/partial-payment` | MANAGER | no |  |  |
+| GET | `/api/orders/address/<order_id>` | VIEWER | no |  |  |
+| GET | `/api/orders/can_cancel/<order_id>` | VIEWER | no |  |  |
+| GET | `/api/orders/can_update_items/<order_id>` | VIEWER | no |  |  |
+| DELETE | `/api/orders/cancel/<order_id>` | MANAGER | no |  |  |
+| GET | `/api/orders/count/<client_id>/<status>` | VIEWER | no |  |  |
+| POST | `/api/orders/create` | MANAGER | yes |  |  |
+| GET | `/api/orders/full/<order_id>` | VIEWER | yes |  |  |
+| GET | `/api/orders/items/<order_id>` | VIEWER | no |  |  |
+| GET | `/api/orders/list/items/<item_id>` | VIEWER | no |  |  |
+| GET | `/api/orders/next_statuses/<order_id>` | VIEWER | no |  |  |
+| GET | `/api/orders/overview` | VIEWER | no |  |  |
+| PATCH | `/api/orders/status/<order_id>` | VIEWER | no |  |  |
+| POST | `/api/orders/status/<order_id>` | VIEWER | no |  |  |
+| PUT | `/api/orders/status/<order_id>` | VIEWER | no |  |  |
+| POST | `/api/orders/update/<order_id>` | MANAGER | yes |  |  |
+| PUT | `/api/orders/update/<order_id>` | MANAGER | yes |  |  |
+| POST | `/api/orders/update/<order_id>/address` | MANAGER | no |  |  |
+| PUT | `/api/orders/update/<order_id>/address` | MANAGER | no |  |  |
+| POST | `/api/orders/update/<order_id>/items` | MANAGER | yes |  |  |
+| PUT | `/api/orders/update/<order_id>/items` | MANAGER | yes |  |  |
+| POST | `/api/orders/update/<order_id>/tip` | MANAGER | yes |  |  |
+| PUT | `/api/orders/update/<order_id>/tip` | MANAGER | yes |  |  |
+| GET | `/api/orders/client_id/<value>` | VIEWER | no | `/api/orders/<field>/<value>` |  |
+| GET | `/api/orders/id/<value>` | VIEWER | yes | `/api/orders/<field>/<value>` |  |
+| GET | `/api/orders/list` | VIEWER | no | `/api/orders/<field>/<value>` |  |
+| GET | `/api/orders/list/<value>` | VIEWER | no | `/api/orders/<field>/<value>` |  |
+| GET | `/api/orders/list/client/<value>` | VIEWER | no | `/api/orders/<field>/<value>` |  |
+| GET | `/api/orders/order_number/<value>` | VIEWER | no | `/api/orders/<field>/<value>` |  |
+| GET | `/api/orders/status/<value>` | VIEWER | no | `/api/orders/<field>/<value>` |  |
+<!-- /route-table -->
 
 ---
 
@@ -1024,102 +1120,494 @@ Replace the delivery address on any order regardless of status. Blocked once `Pa
 
 **Prefix:** `/api/preorders`
 
-Creates a client and an order in a single atomic call. If `client.client_id` is provided, the existing client is used and **no new client record is created**.
+**Since 7.20** (docs/new/ORDER_PREORDER_HANDLERS.md): the order part is validated like `POST /orders/create` (a catalogue item that does not exist is `422`; before, the payload's price was trusted), fields it does not know (the storefront also sends `order_total`) are ignored, a storefront order is always `Draft`, a new client takes only `first_name`, `last_name`, `email`, `phone_number`, `billing_address`, `billing_same_as_delivery`, `client_type`, and a `client_id` that does not match the caller's contact details creates a new client without touching the existing one (it used to save the new client over it).
+
+**Route table: every method and every URL, aliases included.** A BFF may call any of these, so none is ever left out (`scripts/route_table.py` prints this table; `tests/test_api_contract_routes.py` fails when it is out of date). A row with an *Alias of* is another URL for the same view; a PUT and its POST twin behave identically; *Deprecated* routes still work and answer `Deprecation` / `Link` headers (`GET /api/versions` lists them).
+
+<!-- route-table:preorders -->
+| Method | URL | Min. role | Storefront key | Alias of | Deprecated |
+|---|---|---|---|---|---|
+| POST | `/api/preorders/create` | MANAGER | yes |  |  |
+<!-- /route-table -->
 
 ---
 
 ### POST `/create`
-Create a client + order together.
+Create one or more items. Accepts a single object or an array.
 
-**Option A — new client (no `client_id`)**
+**Request**
 ```json
 {
-  "client": {
-    "first_name": "Yassir",
-    "last_name": "Abdullah",
-    "email": "y@example.com",
-    "phone_number": "5068983012",
-    "billing_same_as_delivery": "on",
-    "client_type": "individual",
-    "status": "active",
-    "notes": "",
-    "billing_address": {
-      "civic_number": "85",
-      "street_name": "Water St",
-      "town": "Saint John",
-      "province": "NB",
-      "postal_code": "E2L 5G1",
-      "country": "Canada"
+  "name": "Vanilla Cake",
+  "description": "Classic vanilla",
+  "price": 45.00,
+  "category_id": "categories_abc",
+  "is_taxable": true,
+  "is_front_visible": true,
+  "status": "active",
+  "options": [
+    { "name": "6 inch", "price": 45.00, "price_range": "45-65", "status": "active", "capacity": 6 }
+  ],
+  "customization_groups": [
+    {
+      "name": "Flavor Selection",
+      "type": "slot_fill",
+      "is_required": true,
+      "min_quantity_per_choice": 1,
+      "max_quantity_per_choice": null,
+      "sort_order": 0,
+      "choices": [
+        { "name": "Madagascar Vanilla", "price_modifier": "0.00", "sort_order": 0 },
+        { "name": "Strawberry & Cream", "price_modifier": "0.00", "sort_order": 1 }
+      ]
     }
-  },
-  "order": {
-    "delivery_method": "Pickup - Area 506 — Saint John",
-    "delivery_date": "2026-05-21",
-    "delivery_address": {
-      "civic_number": "85",
-      "street_name": "Water St",
-      "town": "Saint John",
-      "province": "NB",
-      "postal_code": "E2L 5G1",
-      "country": "Canada",
-      "latitude": "45.2697",
-      "longitude": "-66.0623",
-      "geocode_source": "payload"
-    },
-    "delivery_note": "No nuts please",
-    "order_status": "Draft",
-    "orderItems": [
-      { "item_id": "items_f9ab98", "option_id": "itemoptions_0e3a1b", "quantity": 2, "price": 150 }
-    ],
-    "order_total": 300
-  }
+  ]
 }
 ```
 
-**Option B — existing client (pass `client_id`)**
+`customization_groups` is optional. When included, groups and their choices are persisted as part of the item in the same write — no separate call to `POST /<item_id>/customization-groups` is needed.
+
+| Field | Default | Notes |
+|---|---|---|
+| `is_front_visible` | `true` | When `false`, the item is excluded from front-end listing endpoints when `?front_visible=true` is used |
+| `customization_groups` | `[]` | Inline customization groups with nested choices; each group and choice follows the same schema as the standalone customization endpoints |
+| `sort_order` | append-to-end | Nullable integer controlling display order within `category_id`. If omitted, defaults to `max(sort_order among items in the same category_id) + 1` (`0` if the category has none yet) — never `0` outright, so a new item never jumps to the front of its category. |
+
+**Response `201`**
+```json
+{ "message": "Item created successfully", "data": { /* Item object */ } }
+```
+`sku` is optional: an item without one is simply not in the SKU index. (Until 7.7 this endpoint answered `{"type", "message", "result"}`.)
+
+---
+
+### GET `/id/<item_id>`
+Get item by ID.
+
+**Response `200`**
+```json
+{ "message": "...", "data": { /* Item object */ } }
+```
+
+---
+
+### GET `/sku/<sku>`
+Get item by SKU.
+
+---
+
+### GET `/list`
+List all items. Supports pagination, search, and optional front-visibility filter. Always sorted ascending by `sort_order`, with name-alpha as the tiebreak when `sort_order` is `null`/equal (`null` rows sort after any row with an explicit value).
+
+**Query params:**
+
+| Param | Description |
+|---|---|
+| `limit` | Items per page (default `20`, max `100`) |
+| `cursor` | Pagination cursor from previous response |
+| `front_visible` | `true` — only items visible on front end · `false` — only hidden items · omit — no filter (all items) |
+| `q` | Case-insensitive substring search across `name` and `sku` |
+| `status` | Exact match on `status` (e.g. `active`, `inactive`) |
+
+**Response `200`**
 ```json
 {
-  "client": { "client_id": "clients_abc" },
-  "order": { /* same order object as above */ }
+  "message": "Items retrieved successfully",
+  "data": [ /* Item objects */ ],
+  "pagination": { /* see Pagination section */ }
 }
 ```
-When `client_id` is present in the `client` block, all other client fields are ignored and no new record is created. Returns `404` if the client ID does not exist.
 
-**Notes:**
-- `delivery_method` for pickup locations typically includes the market name (e.g. `"Pickup - Area 506 — Saint John"`). Pass the exact string from the market's `name` field.
-- `latitude`, `longitude`, `geocode_source` are optional — same geocoding rules as `/api/orders/create` apply.
-- `is_taxable` must **not** be sent on `orderItems` — it is resolved automatically from the item master record.
-- **Tip sentinel:** same as orders — include `{ "item_id": "tip", "quantity": 1, "price": <amount> }` in `orderItems` to add a tip.
-- `suppress_confirmation` (optional bool, top-level of the request body, default `false`) — when `true`, skips sending the order-confirmation email at creation time. Use this for flows that pre-create a scratch/draft order before the customer has actually confirmed it (e.g. a clone/reorder flow) — call `POST /api/notifications/order-confirmation` explicitly once the customer confirms.
+---
+
+### GET `/list/available`
+List active/available items only. Supports pagination and optional front-visibility filter.
+
+**Query params:**
+
+| Param | Description |
+|---|---|
+| `limit` | Items per page (default `20`, max `100`) |
+| `cursor` | Pagination cursor from previous response |
+| `front_visible` | `true` / `false` / omit — same as `GET /list` |
+
+**Response `200`**
+```json
+{
+  "message": "Available items retrieved successfully",
+  "data": [ /* Item objects with status=active */ ],
+  "pagination": { /* see Pagination section */ }
+}
+```
+
+---
+
+### GET `/list/category/<category_id>`
+List items by category ID (or category name as fallback). Supports pagination and optional front-visibility filter. Always sorted ascending by `sort_order`, with name-alpha as the tiebreak when `sort_order` is `null`/equal — `sort_order` is only meaningful within one category, so this is the primary endpoint for reading a category's staff-defined item order.
+
+**Query params:**
+
+| Param | Description |
+|---|---|
+| `limit` | Items per page (default `20`, max `100`) |
+| `cursor` | Pagination cursor from previous response |
+| `front_visible` | `true` / `false` / omit — same as `GET /list` |
+
+**Response `200`**
+```json
+{
+  "message": "Items retrieved successfully",
+  "data": [ /* Item objects */ ],
+  "pagination": { /* see Pagination section */ }
+}
+```
+
+---
+
+### GET `/search?q=<query>`
+Full-text search on item name/description.
+
+---
+
+### PUT `/update/<item_id>`
+Update item fields.
+
+**Request** — send only fields to change:
+```json
+{ "price": 50.00, "description": "Updated description", "is_front_visible": false }
+```
+
+`is_taxable` and `is_front_visible` are automatically normalized — `"true"`, `true`, `"false"`, `false` are all accepted.
+
+---
+
+### PUT `/update/<item_id>/<status>`
+Update item status directly via URL.
+
+**Valid statuses:** `active` · `inactive` · `deleted`
+
+---
+
+### PUT `/update/category`
+Batch-assign items to a category.
+
+**Request**
+```json
+{ "item_ids": ["items_abc", "items_def"], "category_id": "categories_xyz" }
+```
+
+---
+
+### POST `/create-item-option`
+Add options to an existing item. An omitted `sort_order` on a new option defaults to append-to-end (`max(sort_order among this item's other options) + 1`, `0` if none set yet) — scoped within this one `item_id`, same convention as `Item.sort_order`.
+
+**Request**
+```json
+{
+  "item_id": "items_abc",
+  "options": [
+    { "name": "8 inch", "price": 65.00, "price_range": "65-85", "status": "active", "sort_order": 0 }
+  ]
+}
+```
+
+---
+
+### PUT `/update-item-option/<item_id>`
+Replace or update options on an item. Include `option_id` to update an existing option (all other fields on that entry are applied; `sort_order` is untouched if omitted); omit it to create a new option, which gets the same append-to-end `sort_order` default as `POST /create-item-option` if not provided.
+
+**Request**
+```json
+{
+  "options": [
+    { "option_id": "itemoptions_xyz", "name": "8 inch", "price": 70.00, "price_range": "70-90", "status": "active", "sort_order": 0 }
+  ]
+}
+```
+
+---
+
+### PUT `/deactivate/<item_id>/option/<option_id>`
+Deactivate a single option.
+
+---
+
+### POST `/create-item-size` / PUT `/update-item-size/<item_id>` / PUT `/deactivate/<item_id>/size/<size_id>`
+Same pattern as options, applied to sizes.
+
+**Size object:**
+```json
+{ "size_id": "...", "name": "Large", "size": "10 inch", "price": 85.00 }
+```
+
+---
+
+### POST `/create-item-image` / PUT `/update-item-image/<item_id>` / PUT `/deactivate/<item_id>/image/<image_id>`
+Same pattern, applied to images.
+
+**Image object:**
+```json
+{ "image_id": "...", "url": "https://...", "sort_order": 1 }
+```
+
+---
+
+### PUT `/update-associated-item/<item_id>`
+Add or remove associated/related items.
+
+**Request**
+```json
+{ "associated_item_ids": ["items_abc"], "action": "add" }
+```
+`action`: `"add"` or `"remove"`
+
+---
+
+### DELETE `/delete/<item_id>`
+Soft-delete an item.
+
+---
+
+### POST `/bulk-create`
+Create multiple items in one request. Accepts a single object `{}` or an array `[{}, {}]`. Each entry follows the same schema as `POST /create`. `item_id` is auto-generated if omitted; `is_taxable` defaults to `true` if omitted.
+
+**Request**
+```json
+[
+  { "name": "Croissant", "price": "3.50", "category_id": "categories_abc", "is_taxable": true },
+  { "name": "Éclair", "price": "4.00", "category_id": "categories_abc" }
+]
+```
 
 **Response `201`**
 ```json
 {
-  "message": "client and order record successfully created",
+  "message": "2 item(s) created successfully",
   "data": {
-    "order": { /* Order object */ },
-    "client": { /* Client object */ },
-    "items": [ /* Enriched item lines */ ],
-    "invoice": null,
-    "notification": { "success": true, "email": "y@example.com" },
-    "access_token": "xyz789..."
+    "created": [ /* Item objects */ ],
+    "errors": []
   }
 }
 ```
-`access_token` is shown **once**, same as `POST /api/orders/create` — the caller must
-persist it and send it back as `X-Order-Token` on subsequent calls for this order. See
-top-of-document Auth section.
 
-`notification` reports the outcome of the fire-and-forget confirmation email — it never
-affects the `201` status. Shapes: `{"success": true, "email": "..."}`,
-`{"success": false, "error": "..."}`, or, when `suppress_confirmation: true` was passed,
-`{"success": false, "skipped": true, "reason": "suppressed"}`.
+---
+
+### PUT `/bulk-update`
+Update multiple items in one request. Accepts a single object `{}` or an array `[{}, {}]`. Each entry must include `item_id`. Only provided fields are applied — this is the intended drag-and-drop reorder mechanism: send just `{item_id, sort_order}` pairs to reorder without touching any other field. Failed entries are collected in `errors[]` — the rest still succeed.
+
+**Request**
+```json
+[
+  { "item_id": "items_abc", "price": "4.00" },
+  { "item_id": "items_def", "is_front_visible": false },
+  { "item_id": "items_ghi", "sort_order": 0 },
+  { "item_id": "items_jkl", "sort_order": 1 }
+]
+```
+
+**Response `200`**
+```json
+{
+  "message": "2 item(s) updated successfully",
+  "data": {
+    "updated": [ /* Item objects */ ],
+    "errors": []
+  }
+}
+```
+
+---
+
+### POST `/<item_id>/customization-groups`
+Create a customization group (with optional initial choices) on an item.
+
+**Request**
+```json
+{
+  "name": "Flavor Selection",
+  "type": "multi_select",
+  "is_required": true,
+  "min_quantity_per_choice": 1,
+  "max_quantity_per_choice": null,
+  "sort_order": 0,
+  "choices": [
+    { "name": "Madagascar Vanilla", "price_modifier": "0.00", "sort_order": 0 }
+  ]
+}
+```
+
+| Field | Default | Notes |
+|---|---|---|
+| `type` | `"slot_fill"` | `"slot_fill"` or `"multi_select"` |
+| `is_required` | `true` | Customer must submit this group |
+| `min_quantity_per_choice` | `1` | Min qty of the **same** choice (almost always `1`) |
+| `max_quantity_per_choice` | `null` | Max qty of the **same** choice; `null` = no limit. Do **not** store box size ranges here — use `ItemOption.capacity` instead |
+
+**Response `201`** — the created group object.
+
+---
+
+### GET `/<item_id>/customization-groups`
+List all customization groups for an item. Groups are sorted ascending by `sort_order`, and each group's nested `choices` array is likewise sorted ascending by `sort_order`.
+
+**Response `200`** — array of group objects.
+
+---
+
+### PUT `/<item_id>/customization-groups/<group_id>`
+Update group metadata. `choices` cannot be updated via this endpoint — use the choices endpoints below.
+
+---
+
+### DELETE `/<item_id>/customization-groups/<group_id>`
+Deactivate a group (`status → "inactive"`).
+
+---
+
+### POST `/<item_id>/customization-groups/<group_id>/choices`
+Add one or more choices. Accepts a single object `{}` or an array `[{}, {}]`.
+
+**Request**
+```json
+{ "name": "Strawberry & Cream", "price_modifier": "0.00", "sort_order": 1 }
+```
+
+**Response `201`** — the created choice object (or array if multiple).
+
+---
+
+### PUT `/<item_id>/customization-groups/<group_id>/choices/<choice_id>`
+Update a choice. All fields except `choice_id` are mutable.
+
+---
+
+### DELETE `/<item_id>/customization-groups/<group_id>/choices/<choice_id>`
+Deactivate a choice (`status → "inactive"`).
+
+---
+
+### PUT `/<item_id>/customization-groups/<group_id>/choices/bulk-update`
+Upsert multiple choices in a single write. Accepts a single object `{}` or an array `[{}, {}]`.
+
+- Entry with a matching `choice_id` → patched in-place.
+- Entry with no `choice_id` or `choice_id = "new"` → new choice created (`name` required).
+- Entry with an unrecognised `choice_id` → collected in `errors[]`; others still succeed.
+
+One DynamoDB write at the end regardless of how many choices are touched.
+
+**Request**
+```json
+[
+  { "choice_id": "custchoices_abc", "name": "Madagascar Vanilla", "sort_order": 0 },
+  { "name": "Hazelnut Praline", "price_modifier": "0.00", "sort_order": 1 }
+]
+```
+
+**Response `200`**
+```json
+{
+  "updated": [ { "choice_id": "custchoices_abc", "name": "Madagascar Vanilla", ... } ],
+  "created": [ { "choice_id": "custchoices_xyz", "name": "Hazelnut Praline", ... } ],
+  "errors":  []
+}
+```
+
+---
+
+### Customization validation rules (order create / update / preorder)
+
+When an `orderItem` includes `customizations`, the server validates against the item master:
+
+1. All required groups must be present.
+2. Unknown or inactive groups/choices are rejected.
+3. If `ItemOption.capacity` is set on the selected option, `sum(selection.quantity)` across all selections for that group must equal `capacity` exactly.
+4. Each individual `selection.quantity` must be `>= 1`.
+5. `min/max_quantity_per_choice` on the group constrains how many times the **same** choice can appear — it is **not** a group total.
+
+**`orderItems` customizations payload shape:**
+```json
+{
+  "item_id": "items_abc",
+  "option_id": "itemoptions_xyz",
+  "quantity": 1,
+  "price": 18,
+  "customizations": [
+    {
+      "customization_group_id": "custgroups_abc",
+      "selections": [
+        { "choice_id": "custchoices_xxx", "quantity": 2 },
+        { "choice_id": "custchoices_yyy", "quantity": 4 }
+      ]
+    }
+  ]
+}
+```
+
+Customizations are **snapshotted** at order time — `choice_name` and `group_name` are frozen in the stored `OrderItem`. Price is resolved as `option.price + sum(choice.price_modifier × qty)`.
 
 ---
 
 ## 4. Items
 
 **Prefix:** `/api/items`
+
+**Since 7.20** (docs/new/ITEM_HANDLER.md): items are a declared handler; a body field the API does not know is `400 VALIDATION_FAILED`; `item_id` is no longer accepted on create; `sku` is a unique lookup; `GET /list/category/<value>` is an alias of the `category_id` lookup (the category may also be given by name); customization routes need the `customization` feature.
+
+**Route table: every method and every URL, aliases included.** A BFF may call any of these, so none is ever left out (`scripts/route_table.py` prints this table; `tests/test_api_contract_routes.py` fails when it is out of date). A row with an *Alias of* is another URL for the same view; a PUT and its POST twin behave identically; *Deprecated* routes still work and answer `Deprecation` / `Link` headers (`GET /api/versions` lists them).
+
+<!-- route-table:items -->
+| Method | URL | Min. role | Storefront key | Alias of | Deprecated |
+|---|---|---|---|---|---|
+| GET | `/api/items/<field>/<value>` | VIEWER | no |  |  |
+| GET | `/api/items/<item_id>/customization-groups` | VIEWER | no |  |  |
+| POST | `/api/items/<item_id>/customization-groups` | MANAGER | no |  |  |
+| DELETE | `/api/items/<item_id>/customization-groups/<group_id>` | MANAGER | no |  |  |
+| POST | `/api/items/<item_id>/customization-groups/<group_id>` | MANAGER | no |  |  |
+| PUT | `/api/items/<item_id>/customization-groups/<group_id>` | MANAGER | no |  |  |
+| POST | `/api/items/<item_id>/customization-groups/<group_id>/choices` | MANAGER | no |  |  |
+| DELETE | `/api/items/<item_id>/customization-groups/<group_id>/choices/<choice_id>` | MANAGER | no |  |  |
+| POST | `/api/items/<item_id>/customization-groups/<group_id>/choices/<choice_id>` | MANAGER | no |  |  |
+| PUT | `/api/items/<item_id>/customization-groups/<group_id>/choices/<choice_id>` | MANAGER | no |  |  |
+| POST | `/api/items/<item_id>/customization-groups/<group_id>/choices/bulk-update` | MANAGER | no |  |  |
+| PUT | `/api/items/<item_id>/customization-groups/<group_id>/choices/bulk-update` | MANAGER | no |  |  |
+| POST | `/api/items/bulk-create` | MANAGER | no |  |  |
+| POST | `/api/items/bulk-update` | MANAGER | no |  |  |
+| PUT | `/api/items/bulk-update` | MANAGER | no |  |  |
+| POST | `/api/items/create` | MANAGER | no |  |  |
+| POST | `/api/items/create-item-image` | MANAGER | no |  |  |
+| POST | `/api/items/create-item-option` | MANAGER | no |  |  |
+| POST | `/api/items/create-item-size` | MANAGER | no |  |  |
+| POST | `/api/items/deactivate/<item_id>/image/<image_id>` | MANAGER | no |  |  |
+| PUT | `/api/items/deactivate/<item_id>/image/<image_id>` | MANAGER | no |  |  |
+| POST | `/api/items/deactivate/<item_id>/option/<option_id>` | MANAGER | no |  |  |
+| PUT | `/api/items/deactivate/<item_id>/option/<option_id>` | MANAGER | no |  |  |
+| POST | `/api/items/deactivate/<item_id>/size/<size_id>` | MANAGER | no |  |  |
+| PUT | `/api/items/deactivate/<item_id>/size/<size_id>` | MANAGER | no |  |  |
+| DELETE | `/api/items/delete/<item_id>` | MANAGER | no |  |  |
+| GET | `/api/items/list/<item_id>/associate/available` | VIEWER | no |  |  |
+| GET | `/api/items/list/available` | VIEWER | no |  |  |
+| GET | `/api/items/search` | VIEWER | no |  |  |
+| POST | `/api/items/update-associated-item/<item_id>` | MANAGER | no |  |  |
+| PUT | `/api/items/update-associated-item/<item_id>` | MANAGER | no |  |  |
+| POST | `/api/items/update-item-image/<item_id>` | MANAGER | no |  |  |
+| PUT | `/api/items/update-item-image/<item_id>` | MANAGER | no |  |  |
+| POST | `/api/items/update-item-option/<item_id>` | MANAGER | no |  |  |
+| PUT | `/api/items/update-item-option/<item_id>` | MANAGER | no |  |  |
+| POST | `/api/items/update-item-size/<item_id>` | MANAGER | no |  |  |
+| PUT | `/api/items/update-item-size/<item_id>` | MANAGER | no |  |  |
+| POST | `/api/items/update/<item_id>` | MANAGER | no |  |  |
+| PUT | `/api/items/update/<item_id>` | MANAGER | no |  |  |
+| POST | `/api/items/update/<item_id>/<status>` | MANAGER | no |  |  |
+| PUT | `/api/items/update/<item_id>/<status>` | MANAGER | no |  |  |
+| POST | `/api/items/update/category` | MANAGER | no |  |  |
+| PUT | `/api/items/update/category` | MANAGER | no |  |  |
+| GET | `/api/items/category_id/<value>` | VIEWER | no | `/api/items/<field>/<value>` |  |
+| GET | `/api/items/id/<value>` | VIEWER | yes | `/api/items/<field>/<value>` |  |
+| GET | `/api/items/list` | VIEWER | yes | `/api/items/<field>/<value>` |  |
+| GET | `/api/items/list/category/<value>` | VIEWER | yes | `/api/items/<field>/<value>` |  |
+| GET | `/api/items/sku/<value>` | VIEWER | no | `/api/items/<field>/<value>` |  |
+| GET | `/api/items/status/<value>` | VIEWER | no | `/api/items/<field>/<value>` |  |
+<!-- /route-table -->
 
 ---
 
@@ -1542,128 +2030,169 @@ Customizations are **snapshotted** at order time — `choice_name` and `group_na
 
 **Prefix:** `/api/categories`
 
+**Route table: every method and every URL, aliases included.** A BFF may call any of these, so none is ever left out (`scripts/route_table.py` prints this table; `tests/test_api_contract_routes.py` fails when it is out of date). A row with an *Alias of* is another URL for the same view; a PUT and its POST twin behave identically; *Deprecated* routes still work and answer `Deprecation` / `Link` headers (`GET /api/versions` lists them).
+
+<!-- route-table:categories -->
+| Method | URL | Min. role | Storefront key | Alias of | Deprecated |
+|---|---|---|---|---|---|
+| GET | `/api/categories/<field>/<value>` | VIEWER | no |  |  |
+| POST | `/api/categories/bulk-create` | MANAGER | no |  |  |
+| DELETE | `/api/categories/bulk-delete` | MANAGER | no |  |  |
+| POST | `/api/categories/bulk-update` | MANAGER | no |  |  |
+| PUT | `/api/categories/bulk-update` | MANAGER | no |  |  |
+| POST | `/api/categories/bulk-upsert` | MANAGER | no |  |  |
+| PUT | `/api/categories/bulk-upsert` | MANAGER | no |  |  |
+| POST | `/api/categories/create` | MANAGER | no |  |  |
+| DELETE | `/api/categories/delete/<category_id>` | MANAGER | no |  |  |
+| GET | `/api/categories/list/category/<category_id>` | VIEWER | no |  |  |
+| DELETE | `/api/categories/purge/<category_id>` | ADMIN | no |  |  |
+| POST | `/api/categories/update/<category_id>` | MANAGER | no |  |  |
+| PUT | `/api/categories/update/<category_id>` | MANAGER | no |  |  |
+| POST | `/api/categories/update/<category_id>/status/<status>` | MANAGER | no |  |  |
+| PUT | `/api/categories/update/<category_id>/status/<status>` | MANAGER | no |  |  |
+| GET | `/api/categories/id/<value>` | VIEWER | no | `/api/categories/<field>/<value>` |  |
+| GET | `/api/categories/list` | VIEWER | yes | `/api/categories/<field>/<value>` |  |
+| GET | `/api/categories/list/status/<value>` | VIEWER | no | `/api/categories/<field>/<value>` | since 2026-12-13, use `/api/categories/status/<value>` |
+| GET | `/api/categories/name/<value>` | VIEWER | no | `/api/categories/<field>/<value>` |  |
+| GET | `/api/categories/status/<value>` | VIEWER | no | `/api/categories/<field>/<value>` |  |
+<!-- /route-table -->
+
+Standard list options (`GET /list`, and every read that returns several records, `/search`, `/status/<value>`): `?limit`, `?cursor`, `?q` (substring of `code`, `name`), `?status`, `?type`, `?scope`, `?code`, `?name`, `?sort=<name|start_datetime|end_datetime|status>`, `?order=asc|desc`. An unknown query parameter is `400 VALIDATION_FAILED`. Every PUT in the table also answers to `POST` at the same URL.
+
 ---
 
 ### POST `/create`
+A body field the API doesn't know is `400 VALIDATION_FAILED` with `data.errors[] = {field, code, message}`. Answers `201` with the discount.
+
 **Request**
 ```json
-{ "name": "Cakes", "description": "All cake types", "status": "active", "sort_order": 0 }
+{
+  "name": "Summer Sale",
+  "description": "10% off cakes",
+  "scope": "item",
+  "item_id": "items_abc",
+  "type": "percent",
+  "discount_value": 10,
+  "start_datetime": "2026-06-01T00:00",
+  "end_datetime": "2026-08-31T23:59",
+  "code": "SUMMER10",
+  "status": "active",
+  "min_quantity": 0,
+  "discountApplyType": "pre_tax"
+}
 ```
 
-| Field | Default | Description |
+| Field | Required | Rule |
 |---|---|---|
-| `sort_order` | append-to-end | Nullable integer controlling display order. If omitted, defaults to `max(sort_order across all categories) + 1` (`0` if none set yet) — never `0` outright, so a new category never jumps to the front of the list. |
+| `name` | yes | Non-blank, up to 120 characters |
+| `description` | yes | Non-blank, up to 2000 characters |
+| `scope` | yes | `order`, `item`, `category` or `associated_items` |
+| `discount_value` | yes | Number >= 0. For `percent` a percentage (at most 100, `15` = 15%); for `price` / `fixed` a flat amount |
+| `start_datetime`, `end_datetime` | yes | Local ISO 8601 date-time (`2026-06-01T00:00`, seconds optional); **no time-zone offset** (`Z`, `+02:00` are refused); the end is after the start |
+| `type` | no (`percent`) | `percent`, `price` or `fixed` |
+| `item_id` / `category_id` / `associated_item_ids[]` | per scope | `item` needs `item_id`, `category` needs `category_id`, `associated_items` needs a non-empty `associated_item_ids` (duplicates dropped) |
+| `code` | no | Unique per tenant (`409` when another discount has it); generated when omitted. Matching is case-sensitive |
+| `status` | no (`inactive`) | `active`, `inactive`, `suspended`, `canceled`, `expired`, `deleted` |
+| `min_quantity` | no (`0`) | Whole number >= 0 |
+| `discountApplyType` | no (`pre_tax`) | `pre_tax`, `post_tax` or `none` |
+
+**`scope` values and how they apply:**
+
+| `scope` | Applies to | Matching field |
+|---|---|---|
+| `order` | Every catalogue line (prorated by line subtotal / order subtotal) | — |
+| `item` | Lines where `item_id` matches `discount.item_id` | `item_id` |
+| `category` | Lines where `category_id` matches | `category_id` |
+| `associated_items` | Lines whose `item_id` is in `discount.associated_item_ids` | `associated_item_ids[]` |
+
+Tip and delivery lines are never discounted regardless of scope. A discount applies only while `is_active` (status `active` and now within the date range).
+
+**Response object:** `discount_id`, `name`, `description`, `code`, `scope`, `type`, `discount_value`, `min_quantity`, `item_id`, `category_id`, `associated_item_ids`, `start_datetime`, `end_datetime`, `status`, `is_active`, `discountApplyType`, `created_at`, `updated_at` (no `tenant_id`).
 
 ---
 
-### GET `/id/<category_id>` / GET `/name/<category_name>`
-Get category by ID or name. Response includes `sort_order`.
+### GET `/id/<discount_id>`, `/code/<value>`, `/status/<value>`
+`GET /<field>/<value>` is the one read route; `/id/<value>` is the key, `/code/<value>` the unique code (`404` when none; any status is returned), `/status/<value>` a page of discounts with that status. `/list` is the same read with no field.
 
 ---
 
-### GET `/list`
-List all categories. Supports pagination, search, and status filter. Always sorted ascending by `sort_order`, with name-alpha as the tiebreak when `sort_order` is `null`/equal (`null` rows sort after any row with an explicit value).
+### GET `/lookup?code=<str>`
+An alias of `GET /code/<value>` with the value read from `?code=`. The storefront's way to check a code a customer typed; unlike `/code/<value>` it answers `410` for a discount that can't be applied.
 
-**Query params:**
+| Param | Required | Description |
+|---|---|---|
+| `code` | yes | Discount code, case-sensitive, exact |
 
-| Param | Description |
-|---|---|
-| `limit` | Items per page (default `20`, max `100`) |
-| `cursor` | Pagination cursor from previous response |
-| `q` | Case-insensitive substring search across `name` and `description` |
-| `status` | Exact match on status (e.g. `active`, `inactive`) |
+**Response `200`:** `{"message": "Discount found", "data": { /* Discount object */ }}`
 
-**Response `200`**
-```json
-{
-  "message": "Categories retrieved",
-  "data": [ /* Category objects */ ],
-  "pagination": { /* see Pagination section */ }
-}
-```
+**Errors:** `400` `code` missing · `404` no discount with that code · `410` found but inactive or outside its date range.
 
 ---
 
-### GET `/list/status/<status>`
-List categories by status. Supports pagination.
-
-**Query params:** `?limit=20&cursor=<str>`
+### GET `/list`, `GET /search`
+`/search?...` is an alias of `/list?...` (deprecated since 2026-12-13, use `/list`; it used to answer `500`). Response `200`: `{"message": "Discounts retrieved", "data": [ /* Discount objects */ ], "pagination": { /* see Pagination */ }}`.
 
 ---
 
-### GET `/list/category/<category_id>`
-List items belonging to a category. Supports pagination (delegates to `/api/items/list/category/<category_id>`).
+### PUT `/update/<discount_id>` (and `POST`)
+Partial update: send only what changes; the result as a whole must still be valid (scope target, dates, percent, unique code), else `400` / `409` and nothing is saved. Optional `If-Match: <ETag>` as for categories (`412 VERSION_CONFLICT`).
 
 ---
 
-### PUT `/update/<category_id>`
-Update category fields.
+### PUT `/update/<discount_id>/status/<status>` (and `POST`), `/activate/<id>`, `/deactivate/<id>`
+Sets the status: `active`, `inactive`, `suspended` or `canceled` (`400` otherwise; `400` for a deleted discount). `/activate/<id>` and `/deactivate/<id>` are aliases fixing the status to `active` / `inactive` (deprecated since 2026-12-13); they now write `active` / `inactive` (they used to write `ACTIVE` / `INACTIVE`, which never matched `is_active`) and answer to `PUT` as well as `POST`.
 
 ---
 
-### PUT `/update/<category_id>/status/<status>`
-Update category status via URL parameter.
+### DELETE `/delete/<discount_id>`, DELETE `/purge/<discount_id>`
+`/delete` is a **soft** delete (`status` becomes `deleted`; the record stays, `200` with it). **Changed:** it used to remove the row. `/purge` removes it for good (ADMIN only, audited).
 
 ---
 
-### DELETE `/delete/<category_id>`
-Soft-delete a category.
+### POST `/bulk-create`, PUT `/bulk-update` (and `POST`), PUT `/bulk-upsert` (and `POST`), DELETE `/bulk-delete`
+One object or an array, at most 200 entries; every entry is checked as for the single call; entries that fail are collected in `errors[]`, the others are saved (partial success). Answers include `etags{id: etag}`.
 
----
-
-### POST `/bulk-create`
-Create multiple categories in one request. Accepts a single object `{}` or an array `[{}, {}]`.
-
-**Request**
-```json
-[
-  { "name": "Pastries", "description": "Baked goods" },
-  { "name": "Drinks", "description": "Hot and cold beverages" }
-]
-```
-
-**Response `201`**
-```json
-{
-  "message": "2 category/categories created successfully",
-  "data": {
-    "created": [ /* Category objects */ ],
-    "errors": []
-  }
-}
-```
-
----
-
-### PUT `/bulk-update`
-Update multiple categories. Each entry must include `category_id`. Only provided fields are applied — this is the intended drag-and-drop reorder mechanism: send just `{category_id, sort_order}` pairs to reorder without touching any other field. Failed entries appear in `errors[]`.
-
-**Request**
-```json
-[
-  { "category_id": "categories_abc", "name": "Viennoiserie" },
-  { "category_id": "categories_def", "status": "inactive" },
-  { "category_id": "categories_ghi", "sort_order": 0 },
-  { "category_id": "categories_jkl", "sort_order": 1 }
-]
-```
-
-**Response `200`**
-```json
-{
-  "message": "2 category/categories updated successfully",
-  "data": {
-    "updated": [ /* Category objects */ ],
-    "errors": []
-  }
-}
-```
+- `bulk-create` `201`: `{"created": [..], "errors": [..]}`; entries as for `POST /create`.
+- `bulk-update` `200`: `{"updated": [..], "errors": [..]}`; each entry carries `discount_id` (and optionally `if_match`).
+- `bulk-upsert` `200`: `{"created": [..], "updated": [..], "errors": [..]}`; an entry whose `code` matches an existing discount updates it, any other is created.
+- `bulk-delete` `200`: body `{"ids": ["discounts_abc", ...]}` (or an array of ids); soft; `{"deleted": [..], "errors": [..]}`.
 
 ---
 
 ## 6. Discounts
 
 **Prefix:** `/api/discounts`
+
+**Route table: every method and every URL, aliases included.** A BFF may call any of these, so none is ever left out (`scripts/route_table.py` prints this table; `tests/test_api_contract_routes.py` fails when it is out of date). A row with an *Alias of* is another URL for the same view; a PUT and its POST twin behave identically; *Deprecated* routes still work and answer `Deprecation` / `Link` headers (`GET /api/versions` lists them).
+
+<!-- route-table:discounts -->
+| Method | URL | Min. role | Storefront key | Alias of | Deprecated |
+|---|---|---|---|---|---|
+| GET | `/api/discounts/<field>/<value>` | MANAGER | no |  |  |
+| POST | `/api/discounts/bulk-create` | MANAGER | no |  |  |
+| DELETE | `/api/discounts/bulk-delete` | MANAGER | no |  |  |
+| POST | `/api/discounts/bulk-update` | MANAGER | no |  |  |
+| PUT | `/api/discounts/bulk-update` | MANAGER | no |  |  |
+| POST | `/api/discounts/bulk-upsert` | MANAGER | no |  |  |
+| PUT | `/api/discounts/bulk-upsert` | MANAGER | no |  |  |
+| POST | `/api/discounts/create` | MANAGER | no |  |  |
+| DELETE | `/api/discounts/delete/<discount_id>` | MANAGER | no |  |  |
+| DELETE | `/api/discounts/purge/<discount_id>` | ADMIN | no |  |  |
+| POST | `/api/discounts/update/<discount_id>` | MANAGER | no |  |  |
+| PUT | `/api/discounts/update/<discount_id>` | MANAGER | no |  |  |
+| POST | `/api/discounts/update/<discount_id>/status/<status>` | MANAGER | no |  |  |
+| PUT | `/api/discounts/update/<discount_id>/status/<status>` | MANAGER | no |  |  |
+| POST | `/api/discounts/activate/<discount_id>` | MANAGER | no | `/api/discounts/update/<discount_id>/status/<status>` | since 2026-12-13, use `/api/discounts/update/<discount_id>/status/active` |
+| PUT | `/api/discounts/activate/<discount_id>` | MANAGER | no | `/api/discounts/update/<discount_id>/status/<status>` | since 2026-12-13, use `/api/discounts/update/<discount_id>/status/active` |
+| GET | `/api/discounts/code/<value>` | MANAGER | no | `/api/discounts/<field>/<value>` |  |
+| POST | `/api/discounts/deactivate/<discount_id>` | MANAGER | no | `/api/discounts/update/<discount_id>/status/<status>` | since 2026-12-13, use `/api/discounts/update/<discount_id>/status/inactive` |
+| PUT | `/api/discounts/deactivate/<discount_id>` | MANAGER | no | `/api/discounts/update/<discount_id>/status/<status>` | since 2026-12-13, use `/api/discounts/update/<discount_id>/status/inactive` |
+| GET | `/api/discounts/id/<value>` | MANAGER | no | `/api/discounts/<field>/<value>` |  |
+| GET | `/api/discounts/list` | MANAGER | no | `/api/discounts/<field>/<value>` |  |
+| GET | `/api/discounts/lookup` | MANAGER | yes | `/api/discounts/<field>/<value>` |  |
+| GET | `/api/discounts/search` | MANAGER | no | `/api/discounts/<field>/<value>` | since 2026-12-13, use `/api/discounts/list` |
+| GET | `/api/discounts/status/<value>` | MANAGER | no | `/api/discounts/<field>/<value>` |  |
+<!-- /route-table -->
 
 ---
 
@@ -1844,6 +2373,29 @@ Update multiple discounts. Each entry must include `discount_id`. Failed entries
 ## 7. Payments
 
 **Prefix:** `/api/payments`
+
+**Since 7.19** (docs/new/CLIENT_INVOICE_PAYMENT_HANDLERS.md): only `GET /list`, `/id/<id>` and the lookups are standard verbs; every write is an endpoint. A list also takes `?invoice_id=`, `?client_id=`, `?payment_type=`, `?payment_source=`, `?payment_stage=`, `?q=` (transaction number or ids), `?sort=<created_at|payment_datetime|status|total>&order=asc|desc`, and refuses unknown query parameters; lookups `GET /invoice_id/<id>` (alias `/invoice/<id>`), `/transaction_number/<n>`, `/status/<s>`. Roles: every route MANAGER, as before. `POST /create` now refuses an unknown field, an amount `<= 0`, and an invoice that is not the order's (`400`); the amount is `amount` or `total`. `PUT /cancel/<id>` and `PUT /failed/<id>` work (they answered `500` always) and only apply to a `Pending` payment (`409` otherwise). `redeem-credit` also answers `409` for a dead invoice and `400` for an invoice of another order. Records no longer carry `tenant_id` or the constructor spellings `PaymentMethod`, `Created_at`, `Updated_at`.
+
+**Route table: every method and every URL, aliases included.** A BFF may call any of these, so none is ever left out (`scripts/route_table.py` prints this table; `tests/test_api_contract_routes.py` fails when it is out of date). A row with an *Alias of* is another URL for the same view; a PUT and its POST twin behave identically; *Deprecated* routes still work and answer `Deprecation` / `Link` headers (`GET /api/versions` lists them).
+
+<!-- route-table:payments -->
+| Method | URL | Min. role | Storefront key | Alias of | Deprecated |
+|---|---|---|---|---|---|
+| GET | `/api/payments/<field>/<value>` | MANAGER | no |  |  |
+| PUT | `/api/payments/cancel/<payment_id>` | MANAGER | no |  |  |
+| POST | `/api/payments/create` | MANAGER | yes |  |  |
+| PUT | `/api/payments/failed/<payment_id>` | MANAGER | no |  |  |
+| GET | `/api/payments/order/<order_id>` | MANAGER | yes |  |  |
+| POST | `/api/payments/redeem-credit` | MANAGER | no |  |  |
+| DELETE | `/api/payments/refund/<payment_id>` | MANAGER | no |  |  |
+| POST | `/api/payments/refund/manual/<payment_id>` | MANAGER | no |  |  |
+| GET | `/api/payments/id/<value>` | MANAGER | no | `/api/payments/<field>/<value>` |  |
+| GET | `/api/payments/invoice/<value>` | MANAGER | no | `/api/payments/<field>/<value>` |  |
+| GET | `/api/payments/invoice_id/<value>` | MANAGER | no | `/api/payments/<field>/<value>` |  |
+| GET | `/api/payments/list` | MANAGER | no | `/api/payments/<field>/<value>` |  |
+| GET | `/api/payments/status/<value>` | MANAGER | no | `/api/payments/<field>/<value>` |  |
+| GET | `/api/payments/transaction_number/<value>` | MANAGER | no | `/api/payments/<field>/<value>` |  |
+<!-- /route-table -->
 
 ---
 
@@ -2159,12 +2711,12 @@ A new refund `Payment` record is also created with negative `total`, `payment_st
 ---
 
 ### PUT `/cancel/<payment_id>`
-Cancel a pending payment.
+Cancel a `Pending` payment (`status` becomes `Canceled`). `409` when the payment is not `Pending` (it already moved its invoice and order), `404` when unknown. Until 7.19 this route answered `500` for every call.
 
 ---
 
 ### PUT `/failed/<payment_id>`
-Mark a payment as failed.
+Mark a `Pending` payment `Failed`. Same `409` / `404` rules as `/cancel`. Until 7.19 this route answered `500` for every call.
 
 ---
 
@@ -2218,6 +2770,33 @@ Redeem store credit toward an invoice. **Atomic:** creates both a Payment record
 ## 8. Invoices
 
 **Prefix:** `/api/invoices`
+
+**Since 7.19** (docs/new/CLIENT_INVOICE_PAYMENT_HANDLERS.md): `PUT /update/<id>` accepts only `charge_type` and `charge_amount` (`400` for any other field; totals come from `/resync`, status from the status route); `DELETE /delete/<id>` is soft (status `Cancelled`, pay link revoked); `DELETE /purge/<id>` (ADMIN) removes the row and answers `409` while payments exist; `POST /create` with `payment_type` `Cash` (any letter case) carries no charge; `PUT /update/status/<id>` (status in the body) is deprecated for `PUT|POST /update/<id>/status/<status>`; an unknown query parameter or body field is `400`; lookups `/invoice_number/<n>` and `/status/<s>`; reads are MANAGER except `GET /order/<id>` (VIEWER); the storefront key reads one invoice with the order's `X-Order-Token`.
+
+**Route table: every method and every URL, aliases included.** A BFF may call any of these, so none is ever left out (`scripts/route_table.py` prints this table; `tests/test_api_contract_routes.py` fails when it is out of date). A row with an *Alias of* is another URL for the same view; a PUT and its POST twin behave identically; *Deprecated* routes still work and answer `Deprecation` / `Link` headers (`GET /api/versions` lists them).
+
+<!-- route-table:invoices -->
+| Method | URL | Min. role | Storefront key | Alias of | Deprecated |
+|---|---|---|---|---|---|
+| GET | `/api/invoices/<field>/<value>` | MANAGER | no |  |  |
+| POST | `/api/invoices/<invoice_id>/reconcile-status` | SUPER_ADMIN | no |  |  |
+| POST | `/api/invoices/<invoice_id>/resync` | MANAGER | no |  |  |
+| POST | `/api/invoices/create` | MANAGER | yes |  |  |
+| DELETE | `/api/invoices/delete/<invoice_id>` | MANAGER | no |  |  |
+| GET | `/api/invoices/generate/<order_id>` | MANAGER | no |  |  |
+| GET | `/api/invoices/order/<order_id>` | VIEWER | no |  |  |
+| DELETE | `/api/invoices/purge/<invoice_id>` | ADMIN | no |  |  |
+| POST | `/api/invoices/update/<invoice_id>` | MANAGER | no |  |  |
+| PUT | `/api/invoices/update/<invoice_id>` | MANAGER | no |  |  |
+| POST | `/api/invoices/update/<invoice_id>/status/<status>` | MANAGER | no |  |  |
+| PUT | `/api/invoices/update/<invoice_id>/status/<status>` | MANAGER | no |  |  |
+| POST | `/api/invoices/update/status/<invoice_id>` | MANAGER | no |  | since 2026-12-14, use `/api/invoices/update/<invoice_id>/status/<status>` |
+| PUT | `/api/invoices/update/status/<invoice_id>` | MANAGER | no |  | since 2026-12-14, use `/api/invoices/update/<invoice_id>/status/<status>` |
+| GET | `/api/invoices/id/<value>` | MANAGER | yes | `/api/invoices/<field>/<value>` |  |
+| GET | `/api/invoices/invoice_number/<value>` | MANAGER | no | `/api/invoices/<field>/<value>` |  |
+| GET | `/api/invoices/list` | MANAGER | no | `/api/invoices/<field>/<value>` |  |
+| GET | `/api/invoices/status/<value>` | MANAGER | no | `/api/invoices/<field>/<value>` |  |
+<!-- /route-table -->
 
 ---
 
@@ -2296,13 +2875,13 @@ Each invoice in the response includes an additional `client_name` field (resolve
 
 ---
 
-### PUT `/update/<invoice_id>`
-Update invoice fields.
+### PUT `/update/<invoice_id>` (and `POST`)
+Update the invoice's card charge: only `charge_type` and `charge_amount` (`>= 0`) are accepted; any other field is `400 VALIDATION_FAILED` (totals come from `POST /<id>/resync`, status from the status routes). Until 7.19 any attribute could be set.
 
 ---
 
-### PUT `/update/status/<invoice_id>`
-Update invoice status.
+### PUT `/update/<invoice_id>/status/<status>` (and `POST`)
+Update invoice status, the status in the URL. `PUT|POST /update/status/<invoice_id>` with `{"status": ...}` in the body is the same operation, **deprecated since 2026-12-14**.
 
 **Request**
 ```json
@@ -2319,8 +2898,8 @@ All values are **Title case**. Requests with an unrecognized status string retur
 
 ---
 
-### DELETE `/delete/<invoice_id>`
-Delete an invoice.
+### DELETE `/delete/<invoice_id>`, DELETE `/purge/<invoice_id>`
+`delete` is soft since 7.19: the invoice becomes `Cancelled` and its pay link is revoked (it stays readable). `purge` (ADMIN) removes the row for good and answers `409` while payments exist for the invoice.
 
 ---
 
@@ -2443,24 +3022,42 @@ scoped as its own follow-up.
 
 ## 9. Markets
 
-**Prefix:** `/api/markets`
+**Prefix:** `/api/markets` (also `/api/v1/markets`). Handler: `docs/new/MARKET_BASE_HANDLER.md`. Reads need VIEWER, writes MANAGER; the storefront key reaches only `GET /list`.
 
-Markets represent pickup locations (farmers markets, pop-ups, etc.) with scheduled operating dates.
+Markets represent pickup locations (farmers markets, pop-ups, etc.) with scheduled operating dates. There is no delete route: switch a market off with `status: "Inactive"`.
+
+**Route table: every method and every URL, aliases included.** A BFF may call any of these, so none is ever left out (`scripts/route_table.py` prints this table; `tests/test_api_contract_routes.py` fails when it is out of date). A row with an *Alias of* is another URL for the same view; a PUT and its POST twin behave identically; *Deprecated* routes still work and answer `Deprecation` / `Link` headers (`GET /api/versions` lists them).
+
+<!-- route-table:markets -->
+| Method | URL | Min. role | Storefront key | Alias of | Deprecated |
+|---|---|---|---|---|---|
+| GET | `/api/markets/<field>/<value>` | VIEWER | no |  |  |
+| GET | `/api/markets/active` | VIEWER | no |  |  |
+| GET | `/api/markets/available-dates/<market_id>` | VIEWER | no |  |  |
+| POST | `/api/markets/create` | MANAGER | no |  |  |
+| POST | `/api/markets/update/<market_id>` | MANAGER | no |  |  |
+| PUT | `/api/markets/update/<market_id>` | MANAGER | no |  |  |
+| GET | `/api/markets/id/<value>` | VIEWER | no | `/api/markets/<field>/<value>` |  |
+| GET | `/api/markets/list` | VIEWER | yes | `/api/markets/<field>/<value>` |  |
+| GET | `/api/markets/status/<value>` | VIEWER | no | `/api/markets/<field>/<value>` |  |
+<!-- /route-table -->
+
+List options (`GET /list`, `GET /status/<value>`): `?limit`, `?cursor`, `?q` (substring of `name`), `?status`, `?market_type`, `?sort=<name|start_date|end_date|status>`, `?order=asc|desc`. An unknown query parameter is `400 VALIDATION_FAILED`. Every PUT in the table also answers to `POST` at the same URL. Single-record answers carry an `ETag`; `PUT /update/<id>` accepts `If-Match` (`412 VERSION_CONFLICT`), as for categories.
 
 ---
 
 ### POST `/create`
-Accepts a single object or array.
+Accepts **one object or an array**. An array is all-or-nothing (every entry is checked and built before any is saved; one bad entry refuses the whole request with its position in the error field, e.g. `[1].name`) and answers `data: [markets]`. A body field the API doesn't know is `400 VALIDATION_FAILED` with `data.errors[] = {field, code, message}`.
 
 **Request**
 ```json
 {
   "name": "Boyce Farmers Market — Fredericton",
-  "status": "active",
+  "status": "Active",
   "market_type": "seasonal",
   "start_date": "2026-05-01",
   "end_date": "2026-10-31",
-  "operation_days": [6],
+  "operation_days": [5],
   "hours": "7:30am – 1:00pm",
   "cutoff_day": 4,
   "cutoff_hour": 18,
@@ -2474,51 +3071,50 @@ Accepts a single object or array.
     "latitude": null,
     "longitude": null
   },
-  "extra_dates": [],
-  "excluded_dates": [],
+  "extra_dates": [{ "date": "2026-07-01", "label": "Canada Day", "hours": "9am – 2pm" }],
+  "excluded_dates": ["2026-08-01"],
   "notes": [],
-  "messages": []
+  "messages": [{ "title": "Closed Aug 1", "body": "…", "type": "info", "start_date": "2026-07-15", "end_date": "2026-08-01", "is_active": true }]
 }
 ```
 
-**Notes:**
-- `operation_days`: Python weekday integers — Mon=0, Tue=1, Wed=2, Thu=3, Fri=4, Sat=5, Sun=6.
-- `cutoff_day`: weekday integer of the order cutoff day (e.g. `4` = Friday cutoff for a Saturday market).
-- `cutoff_hour`: 24h integer (e.g. `18` = 6pm).
-- `location.latitude`/`longitude`: if provided they are used as-is; otherwise geocoded automatically on save.
+| Field | Required | Rule |
+|---|---|---|
+| `name` | yes | Non-blank, up to 120 characters |
+| `start_date`, `end_date` | yes | ISO dates (`2026-05-30`); `end_date` is not before `start_date` |
+| `operation_days` | yes | List of weekday integers 0-6 (Mon=0 … Sun=6), at most 7 |
+| `location` | yes | Object; keys `civic_number`, `street_name`, `town`, `province`, `postal_code`, `country`, `latitude`, `longitude`, `address_id`, `geocode_source` (all optional text; coordinates are numbers within range, or empty). Another key is refused. |
+| `status` | no (`Active`) | `Active` or `Inactive`; any letter case is accepted and stored as `Active` / `Inactive` |
+| `market_type` | no (`seasonal`) | `seasonal`, `permanent` or `pop-up` |
+| `hours` | no | Display text, up to 100 characters |
+| `cutoff_day`, `cutoff_hour` | no, together | Weekday 0-6 and hour 0-23 of the order cutoff (e.g. `4` / `18` = Friday 6pm for a Saturday market); send both or neither |
+| `extra_dates[]` | no | `{date (required), label, hours}`: one-off market days outside `operation_days` |
+| `excluded_dates[]` | no | ISO dates with no market |
+| `notes[]` | no | Strings |
+| `messages[]` | no | `{message_id, title, body, type (info\|warning\|alert), start_date, end_date, target_dates[], is_active}`; `message_id` is generated when missing |
+
+JSON `null` is accepted for the optional text, number and date fields above (a console can send a record back as it got it). Geocoding: if `location.latitude` and `longitude` are provided they are used as-is (`geocode_source: "payload"`); otherwise the address is geocoded on save (`"nominatim"`); a geocoding failure never blocks the save (coordinates stay empty).
 
 **Response `201`**
 ```json
-{ "message": "Market record(s) created successfully", "data": { /* Market object or [markets] */ } }
+{ "message": "Market created successfully", "data": { /* Market object */ } }
 ```
+(An array request answers `"Market record(s) created successfully"` with `data: [Market objects]`.) The Market object carries `market_id`, the fields above, `created_at`, `updated_at`; no `tenant_id`.
 
 ---
 
-### GET `/list`
-List all markets. Supports pagination, search, and status filter.
+### GET `/list`, `/id/<market_id>`, `/status/<value>`
+`GET /<field>/<value>` is the one read route; `/id/<value>` is the key, `/status/<value>` a page of markets with that status (`Active` or `Inactive`, exact case; `400` for another value), `/list` the same read with no field.
 
-**Query params:**
-
-| Param | Description |
-|---|---|
-| `limit` | Items per page (default `20`, max `100`) |
-| `cursor` | Pagination cursor from previous response |
-| `q` | Case-insensitive substring search across `name` |
-| `status` | Exact match on status (e.g. `active`, `inactive`) |
-
-**Response `200`**
+**Response `200` (`/list`)**
 ```json
-{
-  "message": "Markets retrieved successfully",
-  "data": [ /* Market objects */ ],
-  "pagination": { /* see Pagination section */ }
-}
+{ "message": "Markets retrieved successfully", "data": [ /* Market objects */ ], "pagination": { /* see Pagination section */ } }
 ```
 
 ---
 
 ### GET `/active`
-List active markets with pre-computed `available_dates` and active `messages`. Not paginated (active markets are typically few).
+List active markets with pre-computed `available_dates` and active `messages` (switched on and inside their start/end dates today). Not paginated (active markets are typically few).
 
 **Response `200`**
 ```json
@@ -2526,6 +3122,7 @@ List active markets with pre-computed `available_dates` and active `messages`. N
   "message": "Active markets retrieved successfully",
   "data": [
     {
+      "market_id": "markets_abc", "name": "Boyce Farmers Market",
       "available_dates": [
         { "date": "2026-05-30", "label": "Boyce Farmers Market", "hours": "7:30am – 1:00pm", "type": "regular" }
       ],
@@ -2537,13 +3134,8 @@ List active markets with pre-computed `available_dates` and active `messages`. N
 
 ---
 
-### GET `/id/<market_id>`
-Get market by ID.
-
----
-
 ### GET `/available-dates/<market_id>`
-Get the computed list of available pickup dates for a market.
+Get the computed list of available pickup dates for a market (operation days and extra dates inside the start/end dates, minus `excluded_dates` and dates whose order cutoff has passed). For an inactive market: `200` with `message: "Market is not active"` and `data: []`.
 
 **Response `200`**
 ```json
@@ -2562,10 +3154,10 @@ Get the computed list of available pickup dates for a market.
 
 ---
 
-### PUT `/update/<market_id>`
-Update market fields. If `location` is updated, geocoding runs only when address fields changed.
+### PUT `/update/<market_id>` (and `POST`)
+Partial update: send only the fields to change (same rules as create; `messages` can now be updated, they used to be ignored). The result as a whole must still be valid (`end_date` not before `start_date`, cutoff pair), else `400` and nothing is saved. If `location` is sent, geocoding runs only when an address field changed; otherwise the stored coordinates are carried forward.
 
-**Request** — send only fields to change:
+**Request**
 ```json
 {
   "end_date": "2026-11-30",
@@ -2586,107 +3178,118 @@ Update market fields. If `location` is updated, geocoding runs only when address
 
 **Prefix:** `/api/users`
 
+**Who calls what (Phase 4).** The shared admin console (`nahoana-tenant-admin`) holds one **console key** (`X-API-KEY`). On its own it reaches only the *public* routes below (login, verify-otp, resend-otp, forgot-password, reset-password, and `GET /api/tenants/public/<slug>`). Every other call also sends `Authorization: Bearer <access_token>`, which is checked in full on every call (the session, the user and the tenant are read fresh): the tenant and the role always come from the token's own records, never from the request. A tenant **admin key** (scripts) keeps working on the management routes (it has no role, so the rank guards don't apply) but is refused (`403`) on the console-only routes (login, OTP, forgot/reset, logout, token/refresh, update-password, `tenants/public`). Forward `X-Client-IP` (trusted; feeds the per-IP limit) and `X-Request-Id` on every call.
+
+**Roles:** `VIEWER < MANAGER < ADMIN < SUPER_ADMIN` (SUPER_ADMIN is Nahoana staff). Each route has a minimum role (`src/config/route_roles.py`); a route with no entry is refused. Below the minimum: `403` with `error_code: "ROLE_FORBIDDEN"`. User-management rules (all `403 ROLE_FORBIDDEN` unless noted): you can't grant a role above your own, can't act on a user ranked above you, can't change your own role or status; a tenant always keeps one active ADMIN (`409`, `error_code: "LAST_ADMIN"`); below ADMIN you reach only your own account (`GET /id/<own id>`, `PUT /update/<own id>`). Bulk create/update apply the rules per entry (`errors[]` carries each entry's `error_code`).
+
+**Error codes** (beside `message`/`data`): `SESSION_REQUIRED` (401, no token), `SESSION_EXPIRED` (401, unknown, expired or past the 4-hour cap), `SESSION_REVOKED` (401), `TENANT_SUSPENDED` (401), `ROLE_FORBIDDEN` (403), `FEATURE_DISABLED` (403), `EMAIL_TAKEN` / `USERNAME_TAKEN` / `PASSWORD_TOO_WEAK` (400), `LAST_ADMIN` (409), `RATE_LIMITED` (429, with `retry_after` seconds and a `Retry-After` header).
+
+**Password rules** (reset-password, update-password): 12 to 128 characters, no composition rules, not equal to the username or the email, not a very common password. A refused password is `400`, `error_code: "PASSWORD_TOO_WEAK"`, `data: {"reasons": ["too_short" | "too_long" | "common" | "same_as_username" | "same_as_email" | "same_as_current"]}` (`same_as_current` only on update-password; no password history is kept). The rules and numbers are also served pre-login by `GET /users/password-rules` (console key): `{min_length, max_length, reasons[]}`.
+
+**Uniqueness.** Inside one tenant no two users share an email and no two share a username (enforced atomically). Email is trimmed and lowercased on write and lookup; username matching ignores case (stored as typed). A deleted account keeps its email and username reserved; the same email creates again by reactivating that record. Another tenant may use the same values.
+
+**Lockout and limits.** 5 wrong passwords within 15 minutes lock that account's login for 15 minutes (the answer stays the generic `401`; unknown usernames never lock anything). Per IP: 50 attempts per 15 minutes across the public routes (`429`). Forgot/reset-password: 5 per workspace + username per 15 minutes (`429`), counting every request by what was typed, whether or not the account exists; the counter key is hashed. A forgot-password code lasts 30 minutes and 5 wrong codes kill it. OTP: 5 wrong codes and 3 resends per challenge.
+
 ---
 
-### POST `/login`
+### POST `/login` *(console key)*
 **Request**
 ```json
-{ "username": "admin", "password": "secret" }
+{ "tenant_slug": "acme", "username": "admin", "password": "secret" }
 ```
 
-**Response `200` — no MFA**
-```json
-{ "message": "Login successful", "data": { /* User object */ } }
-```
-
-**Response `200` — MFA required**
+**Response `200` — no OTP**
 ```json
 {
-  "message": null,
+  "message": "Login successful",
   "data": {
-    "mfa_required": true,
-    "mfa_type": "email",
-    "user_id": "users_abc",
-    "role": "ADMIN"
+    "mfa_required": false,
+    "access_token": "<opaque>",
+    "expires_at": "2026-12-09T14:30:00",
+    "user": { /* User object */ },
+    "tenant": { "tenant_id": "acme", "slug": "acme", "config_version": 3 }
   }
 }
 ```
-An OTP is sent to the user's email. Call `/verify-otp` to complete login.
 
----
-
-### POST `/verify-otp`
-**Request**
-```json
-{ "user_id": "users_abc", "otp": "847291" }
-```
-
-**Response `200`**
-```json
-{ "message": "OTP challenge passed", "data": { "redirect": "/dashboard", "user": { /* User object */ } } }
-```
-
----
-
-### GET `/resend-otp/<user_id>`
-Resend a new OTP to the user's email.
-
-**Response `200`**
-```json
-{ "message": "New OTP sent as been sent to email on file", "data": { "user_id": "users_abc" } }
-```
-
----
-
-### POST `/forgot-password`
-**Request**
-```json
-{ "email": "user@example.com" }
-```
-
-**Response `200`** (identical whether or not the email is registered; no `user_id`)
-```json
-{ "message": "If that email is registered, a reset code has been sent", "data": null }
-```
-
----
-
-### POST `/reset-password`
-**Request**
+**Response `200` — OTP required** (the user's `mfa` is not `none`, or the role is `SUPER_ADMIN`, which always needs a code; email is used when `mfa` is `none`)
 ```json
 {
-  "email": "user@example.com",
-  "reset_code": "abc123",
-  "new_password": "newSecret!"
+  "message": "OTP required",
+  "data": { "mfa_required": true, "mfa_type": "email", "challenge_token": "<opaque>", "expires_at": "..." }
 }
 ```
-`confirm_password` (or `confirmPassword`) is optional — when present it must match `new_password`. `password` is accepted as an alias for `new_password`.
+The challenge token lives 5 minutes and works only on `/verify-otp` and `/resend-otp`; it is **not** a bearer token.
+
+Every failure (unknown workspace, suspended workspace, unknown user, wrong password, locked or disabled account) is the same `401 "Invalid username or password"`. Per-IP limit: `429`.
+
+---
+
+### POST `/verify-otp` *(console key)*
+**Request**
+```json
+{ "challenge_token": "<opaque>", "otp": "847291" }
+```
+**Response `200`**: as the no-OTP login response, plus `"redirect": "/dashboard"`. A wrong code is `400`; after 5 wrong codes the challenge is dead (`401`). A code works once.
+
+---
+
+### POST `/resend-otp` *(console key)*
+**Request** `{ "challenge_token": "<opaque>" }`. Sends a new code (at most 3 per challenge, then `429`). **Response `200`** `{ "message": "A new OTP has been sent to the email on file", "data": null }`. *(Replaces `GET /resend-otp/<user_id>`, removed.)*
+
+---
+
+### POST `/forgot-password` *(console key)*
+**Request**
+```json
+{ "tenant_slug": "acme", "username": "jsmith" }
+```
+**Response `200`** (identical whether or not the workspace or the username exist, or the account is disabled, deleted or has no email; no `user_id`; never faster than about 1 second, so a real send can't be told from a fake one). The code goes to the email stored on the account and replaces any earlier code.
+```json
+{ "message": "If that account exists, a reset code has been sent to its email", "data": null }
+```
+
+---
+
+### POST `/reset-password` *(console key)*
+**Request**
+```json
+{ "tenant_slug": "acme", "username": "jsmith", "reset_code": "abc123", "new_password": "a long new passphrase" }
+```
+`confirm_password` (or `confirmPassword`) is optional; when present it must match. `password` is accepted as an alias for `new_password`.
 
 **Response `200`**
 ```json
 { "message": "Password reset successful, please log in again with new password", "data": { "redirect": "/login" } }
 ```
-A wrong code, an unknown email or an expired code all return the same `400` (`"Invalid or expired reset code"`). A reset code works once.
+A wrong code, an unknown username or workspace, a disabled or deleted account, or an expired code all return the same `400` (`"Invalid or expired reset code"`). A weak password is `400 PASSWORD_TOO_WEAK` and does not spend the code. A reset code works once. A successful reset ends every session of the user and clears any lockout; a locked account can request and use a reset, a disabled or deleted one never can (a reset never re-enables). The set-password link in a new user's welcome email carries the same kind of code (valid 24 hours): `<console host>/t/<slug>/auth/reset-password?username=<username>&reset_code=<code>`.
 
 ---
 
-### POST `/update-password`
-**Request**
-```json
-{ "user_id": "users_abc", "current_password": "old", "new_password": "new" }
-```
+### GET `/password-rules` *(console key)*
+Pre-login. **Response `200`** `{ "message": "Password rules", "data": { "min_length": 12, "max_length": 128, "reasons": ["too_short", "too_long", "common", "same_as_username", "same_as_email", "same_as_current"] } }`.
 
 ---
 
-### GET `/logout`
-Clears session.
+### POST `/token/refresh` *(console key + token)*
+Extends the same token by 30 minutes when it is within 10 minutes of expiry, never beyond 4 hours from login; otherwise returns it unchanged. **Response `200`** `{ "message": "Session active", "data": { "expires_at": "..." } }`.
 
 ---
 
-### POST `/create`
-Create a new user account. No password in the payload: a random temporary hash is generated and a "Set your password" email is sent with a link to `ADMIN_URL?email=...&reset_code=...`.
+### POST `/logout` *(console key + token)*
+Ends this session. Idempotent: a missing, expired or already-ended token still answers `200`. **Response `200`** `{ "message": "Logged out successfully", "data": null }`. *(Was `GET /logout`, removed.)*
 
-Only these fields are read; anything else is ignored: `username`, `email` (both required), `first_name`/`firstname`, `last_name`/`lastname`, `phone`, `role`, `status`, `mfa`, `client_id`. The user ID is always generated (a `user_id` in the payload is ignored, so a request can never replace an existing user), and a password, password hash, one-time code, reset code or `tenant_id` is ignored.
+---
+
+### POST `/update-password` *(console key + token)*
+The signed-in user's own password. **Request** `{ "current_password": "old", "new_password": "a long new passphrase" }` (no `user_id`: it is the token's user). A wrong current password is `400` (not `401`). The user's other sessions end; this one stays. Rules: see Password rules.
+
+---
+
+### POST `/create` *(ADMIN)*
+Create a new user account. No password in the payload: a random temporary hash is generated and a "Set your password" email is sent with a link to `ADMIN_URL/t/<slug>/auth/reset-password?username=...&reset_code=...`. `username` must be 3 to 64 characters of letters, digits, `.`, `_` or `-` (no spaces or `@`), otherwise `400`; it cannot be changed later.
+
+Only these fields are read; anything else is ignored: `username`, `email` (both required), `first_name`/`firstname`, `last_name`/`lastname`, `phone`, `role`, `status`, `mfa`, `client_id`. The user ID is always generated, and a password, password hash, one-time code, reset code or `tenant_id` is ignored.
 
 **Request**
 ```json
@@ -2699,9 +3302,9 @@ Only these fields are read; anything else is ignored: `username`, `email` (both 
   "last_name": "Doe"
 }
 ```
-`role` defaults to `VIEWER`, `status` to `active`, `mfa` to `email`. A `role`, `status` or `mfa` outside the allowed values returns `400`. Username and email must be unused in the tenant (`400`).
+`role` defaults to `VIEWER`, `status` to `active`, `mfa` to `email`. A `role`, `status` or `mfa` outside the allowed values returns `400`. A taken email or username returns `400` with `error_code` `EMAIL_TAKEN` / `USERNAME_TAKEN`.
 
-If the email belongs to a previously deleted account, that record is reactivated (same `user_id`, old password discarded) instead of a new one being created; a set-password link is sent in both cases.
+If the email belongs to a previously deleted account, that record is reactivated (same `user_id`, old password and sessions discarded, username may change) instead of a new one being created; a set-password link is sent in both cases.
 
 **Response `201`** (new user) / **`200`** (deleted account reactivated)
 ```json
@@ -2710,7 +3313,7 @@ If the email belongs to a previously deleted account, that record is reactivated
 
 ---
 
-### GET `/list`
+### GET `/list` *(ADMIN)*
 List all users. Supports pagination, search, status, and role filters.
 
 **Query params:**
@@ -2734,13 +3337,13 @@ List all users. Supports pagination, search, status, and role filters.
 
 ---
 
-### GET `/id/<user_id>`
-Get user by ID.
+### GET `/id/<user_id>` *(VIEWER, own account only below ADMIN)*
+Get user by ID. The User object includes `last_login_at`, `last_failed_login_at`, `failed_login_count`, `locked_until` and `locked` (true while the login is locked).
 
 ---
 
-### PUT `/update/<user_id>`
-Update user profile fields: `first_name`/`firstname`, `last_name`/`lastname`, `email`, `phone`. Any other field (role, status, mfa, password hash, ...) returns `400` naming it: those have their own routes. An email already used by another active user returns `400`.
+### PUT `/update/<user_id>` *(VIEWER, own account only below ADMIN)*
+Update user profile fields: `first_name`/`firstname`, `last_name`/`lastname`, `email`, `phone`. Any other field (role, status, mfa, password hash, ...) returns `400` naming it: those have their own routes. A taken email returns `400 EMAIL_TAKEN`; changing the email moves the user's email claim in one transaction (the old address becomes free). The username can't be changed here.
 
 **Request**
 ```json
@@ -2749,65 +3352,34 @@ Update user profile fields: `first_name`/`firstname`, `last_name`/`lastname`, `e
 
 ---
 
-### PUT `/<user_id>/role`
-**Request**
-```json
-{ "role": "ADMIN" }
-```
-**Valid roles:** `SUPER_ADMIN` · `ADMIN` · `MANAGER` · `VIEWER`. Only `role` is accepted; any other field returns `400`.
+### PUT `/<user_id>/role`, `/mfa`, `/status` *(ADMIN)*
+**Request** `{ "role": "ADMIN" }` / `{ "mfa": "email" }` / `{ "status": "active" }`. Only the route's own field is accepted. **Valid roles:** `SUPER_ADMIN` · `ADMIN` · `MANAGER` · `VIEWER`. **MFA:** `none` · `email` · `sms` · `push` · `otp`. **Status:** `active` · `inactive` · `suspended` · `deleted`. A change of role, status or MFA ends all of the user's sessions. See the rank and last-admin rules above.
 
 ---
 
-### PUT `/<user_id>/mfa`
-**Request**
-```json
-{ "mfa": "email" }
-```
-**Valid values:** `none` · `email` · `sms` · `push` · `otp`. Only `mfa` is accepted.
+### PUT `/<user_id>/grant-admin`, PUT `/<user_id>/revoke-admin` *(ADMIN)*
+Grant `ADMIN`, or demote an admin to `VIEWER` (`400` if the user is not an admin). **Response `200`** `{ "message": "User granted admin role" | "User admin role revoked", "data": { /* User object */ } }`.
 
 ---
 
-### PUT `/<user_id>/status`
-**Request**
-```json
-{ "status": "active" }
-```
-**Valid values:** `active` · `inactive` · `suspended` · `deleted`. Only `status` is accepted.
+### DELETE `/<user_id>` *(ADMIN)*
+Soft-delete a user account (sets `status = deleted`; email and username stay reserved; sessions end).
+**Response `200`** `{ "message": "User deleted successfully", "data": { "user_id": "users_abc" } }`
 
 ---
 
-### PUT `/<user_id>/grant-admin`
-Grant the `ADMIN` role to a user.
-
-**Response `200`**
-```json
-{ "message": "User granted admin role", "data": { /* User object */ } }
-```
+### POST `/<user_id>/unlock` *(ADMIN)*
+Clears the user's login lock and failed-login counters. Target rank must not exceed the caller's. **Response `200`** `{ "message": "User unlocked", "data": { /* User object */ } }`.
 
 ---
 
-### PUT `/<user_id>/revoke-admin`
-Revoke the `ADMIN` role from a user (demotes to `VIEWER`). Returns `400` if the user is not currently an admin.
-
-**Response `200`**
-```json
-{ "message": "User admin role revoked", "data": { /* User object */ } }
-```
+### POST `/<user_id>/revoke-sessions` *(ADMIN)*
+Ends every live session of the user. **Response `200`** `{ "message": "Sessions ended", "data": { "user_id": "users_abc", "revoked": 2 } }`.
 
 ---
 
-### DELETE `/<user_id>`
-Soft-delete a user account (sets `status = deleted`).
-
-**Response `200`**
-```json
-{ "message": "User deleted successfully", "data": { "user_id": "users_abc" } }
-```
-
----
-
-### POST `/bulk-create`
-Create multiple user accounts in one request. Accepts a single object `{}` or an array `[{}, {}]`. Each entry follows the same rules as `POST /create` (same readable fields, generated user IDs): `email` and `username` are required, uniqueness is enforced per entry (including between entries of the same request), and a password-reset link email is sent to each successfully created user. Failed entries are collected in `errors[]`.
+### POST `/bulk-create` *(ADMIN)*
+Create multiple user accounts in one request. Accepts a single object `{}` or an array `[{}, {}]`. Each entry follows the same rules as `POST /create`; a set-password email is sent to each created user. Failed entries are collected in `errors[]` (`{username, email, error, error_code}`).
 
 **Request**
 ```json
@@ -2821,17 +3393,14 @@ Create multiple user accounts in one request. Accepts a single object `{}` or an
 ```json
 {
   "message": "2 user(s) created successfully",
-  "data": {
-    "created": [ /* User objects */ ],
-    "errors": []
-  }
+  "data": { "created": [ /* User objects */ ], "errors": [] }
 }
 ```
 
 ---
 
-### PUT `/bulk-update`
-Update multiple user accounts. Each entry must include `user_id`. Only provided fields are applied, and only these: `first_name`/`firstname`, `last_name`/`lastname`, `email`, `phone`, `role`, `status`, `mfa` (values validated). An entry with any other field fails with that field named in `errors[]`.
+### PUT `/bulk-update` *(ADMIN)*
+Update multiple user accounts. Each entry must include `user_id`. Only these fields are applied: `first_name`/`firstname`, `last_name`/`lastname`, `email`, `phone`, `role`, `status`, `mfa` (values validated, rules applied per entry). An entry with any other field, or that breaks a rule, fails with its reason in `errors[]`.
 
 **Request**
 ```json
@@ -2845,39 +3414,176 @@ Update multiple user accounts. Each entry must include `user_id`. Only provided 
 ```json
 {
   "message": "2 user(s) updated successfully",
-  "data": {
-    "updated": [ /* User objects */ ],
-    "errors": []
-  }
+  "data": { "updated": [ /* User objects */ ], "errors": [] }
 }
 ```
 
 ---
 
-## 11. Admin *(deprecated)*
+### GET `/api/tenants/public/<slug>` *(console key only)*
+The login page's data for `/t/<slug>`. **Response `200`** `{ "data": { "tenant_id", "slug", "name", "config_version", "branding": {...}, "locale": {...} } }`. An unknown and a suspended slug answer the same `404`.
 
-**Prefix:** `/api/admin`
+### GET `/api/tenants/current` *(staff token or tenant admin key)*
+The signed-in tenant's settings subset: the public block above plus `status`, `features` (`customization`, `partial_payment`, `store_credit`, ...) and `store` (`name`, `email`, `phone`, `website`). `config_version` increases whenever the tenant's settings or status change; compare it to refresh a cached copy. The storefront (ecom) key never reaches `/api/tenants/`.
 
-> All endpoints in this section return `410 Gone`. Use the canonical replacements listed below.
+### Route access by role
+The full route -> minimum-role table is `src/config/route_roles.py` (kept in `nahoana-tenant-db`; `nahoana-tenant-admin` reviews it). Summary: **VIEWER** reads orders, clients, items, categories, markets, the dashboard (money fields withheld: `total_revenue`, `revenue_recognition`, `top_items`, `revenue_by_period`, `total_clients`), and may only advance an order along `GET /orders/next_statuses/<id>` (never `Canceled`) via `PATCH /orders/status/<id>`, plus own-account actions. **MANAGER** also writes orders, clients, items, categories, discounts, markets, invoices and payments, mints link tokens, reads the other stats. **ADMIN** also manages users, and `PATCH /orders/<id>/override-status`. **SUPER_ADMIN** also `POST /invoices/<id>/reconcile-status`. Storefront-only routes (`/api/pay-link/<id>` read and payments, `POST /notifications/inquiry`, `/api/tracking/...`) are never available to a staff session.
 
-| Deprecated endpoint | Canonical replacement |
-|---|---|
-| `GET /users/list` | `GET /api/users/list` |
-| `GET /users/get/<user_id>` | `GET /api/users/id/<user_id>` |
-| `POST /users/create` | `POST /api/users/create` |
-| `PUT /users/<user_id>/update` | `PUT /api/users/update/<user_id>` |
-| `PUT /users/grant/<user_id>/admin` | `PUT /api/users/<user_id>/grant-admin` |
-| `PUT /users/revoke/<user_id>/admin` | `PUT /api/users/<user_id>/revoke-admin` |
-| `DELETE /users/<user_id>/delete` | `DELETE /api/users/<user_id>` |
-| `PATCH /override/<order_id>` | `PATCH /api/orders/<order_id>/override-status` |
-| `PUT /override/<order_id>/items` | `PUT /api/orders/<order_id>/override-items` |
-| `PUT /override/<order_id>/delivery/address` | `PUT /api/orders/<order_id>/override-address` |
+**Feature gates.** A write through a feature the tenant has switched off in `settings.features` is refused, whoever calls, with `403` `error_code: "FEATURE_DISABLED"`: `PATCH /orders/<id>/partial-payment` (`partial_payment`), `POST /clients/<id>/credit` and `POST /payments/redeem-credit` (`store_credit`), and the customization-group and choice writes (`customization`).
+
+---
+
+## 10A. Audit log
+
+Written by the backend in the same transaction as the action it records (a refused login or an event with no state change is written on its own). Append-only: there is no route that edits or deletes a record. Records are kept 400 days. No password, OTP, reset code, token or gateway secret is ever stored; an unknown username is stored only if it looks like a username, otherwise as a short hash.
+
+**Who reads.** Only a signed-in **SUPER_ADMIN** staff session (console key + `Authorization: Bearer`). A tenant admin key, an ecom key, or any lower role gets `403`. The tenant is the session's, never a URL or body field. A tenant receives its own log on request (outside the API); a SUPER_ADMIN exports it.
+
+### GET `/api/audit/events` *(SUPER_ADMIN)*
+Query: `from`, `to` (required, ISO 8601, UTC when no offset; `to - from` at most 30 days, else `400`, `error_code: WINDOW_TOO_LARGE`); optional `event_type`, `actor_user_id`, `target_id`, `outcome` (`success` | `failure`), `platform_staff` (`true` | `false`); `limit` and `cursor` as every list route. Newest first. Reading is itself recorded (`audit_read`).
+
+**Response `200`** `data` is an array of events:
+```json
+{ "event_id": "20261209T193000123456Z-1a2b3c4d", "tenant_id": "alpha", "occurred_at": "2026-12-09T19:30:00.123456+00:00",
+  "event_type": "user_role_changed", "outcome": "success", "failure_reason": null,
+  "actor_user_id": "users_...", "actor_username": "boss", "actor_role": "ADMIN", "platform_staff": false,
+  "target_type": "user", "target_id": "users_...", "attempted_username": null, "attempted_workspace": null,
+  "changes": [ { "field": "role", "old": "VIEWER", "new": "MANAGER" } ],
+  "client_ip": "203.0.113.9", "user_agent": "...", "request_id": "..." }
+```
+`platform_staff` is `true` for any action by a SUPER_ADMIN (Nahoana staff). `client_ip`, `user_agent`, `request_id` come from `X-Client-IP`, `User-Agent` and `X-Request-Id` and are hints only.
+
+**Event types:** `login_success`, `login_failure` (`failure_reason`: `wrong_password`, `unknown_user`, `locked`, `inactive_user`, `unknown_or_unavailable_workspace`), `otp_sent`, `otp_failed`, `otp_passed`, `account_locked`, `account_unlocked`, `logout`, `password_forgot_requested`, `password_reset`, `password_changed`, `user_created`, `user_updated`, `user_role_changed`, `user_status_changed`, `user_mfa_changed`, `user_sessions_revoked`, `user_deleted`, `payment_added`, `refund`, `record_created`, `record_updated`, `record_deleted`, `record_purged` (every create, update, soft delete and purge on a business record; `target_type` names it, `changes` lists the fields: the first event has every field, an update only what changed, and a customer's personal data is stored as `[hidden]`), `store_credit_issued`, `store_credit_redeemed`, `client_merged`, `invoice_status_changed`, `invoice_reconciled`, `order_canceled`, `order_status_advanced`, `order_edited`, `partial_payment_changed`, `audit_read`, `audit_export` (the business events are written since 7.21, see `docs/AUDIT_COVERAGE_REQUEST.md`). Defined but not written yet: `tenant_settings_changed`, `tenant_suspended`, `tenant_reactivated`, `session_expired_cap`.
+
+### GET `/api/audit/events/export` *(SUPER_ADMIN)*
+Same query and 30-day limit. Returns the whole window as `text/csv` (`Content-Disposition: attachment`), columns as the event fields with `changes` flattened to `field: old -> new; ...`. More than 50,000 rows is `413` (narrow the window). Cells that start with `=`, `+`, `-` or `@` are prefixed with `'`. Recorded as `audit_export`.
+
+### GET `/api/platform/audit/events` *(platform key)*
+Events that have no tenant: login and forgot / reset attempts against an unknown or suspended workspace. Same query, filters and 30-day limit. The cursor is the last `event_id` returned.
+
+---
+
+## 11. Admin *(removed)*
+
+`/api/admin/*` is gone (it answered `410 Gone` for every route since the user and order routes moved). It is no longer mounted: the URLs answer `404`. Use the canonical routes: `/api/users/*` for users, `PATCH /api/orders/<order_id>/override-status` for order overrides.
+
+---
+
+## 11A. Delivery
+
+**Prefix:** `/api/delivery` (also `/api/v1/delivery`). Handler note: `docs/new/DELIVERY_TRACKING_HANDLERS.md`. One stateless route (no table); the fee comes from the calling tenant's settings (`delivery`: `base_price`, `per_km_price`, `free_threshold`, `max_distance_km`, `default_price`; `store.address` latitude/longitude).
+
+**Route table: every method and every URL, aliases included** (none is ever left out; `scripts/route_table.py` prints it and `tests/test_api_contract_routes.py` fails when it is out of date).
+
+<!-- route-table:delivery -->
+| Method | URL | Min. role | Storefront key | Alias of | Deprecated |
+|---|---|---|---|---|---|
+| POST | `/api/delivery/estimate` | MANAGER | yes |  |  |
+<!-- /route-table -->
+
+### POST `/estimate`
+Estimate the delivery fee for an address. Staff: MANAGER and up. Storefront key allowed.
+
+**Request**
+```json
+{
+  "civic_number": "5", "street_name": "Elm St", "town": "Dieppe", "province": "NB",
+  "postal_code": "E1A 1A1", "country": "Canada",
+  "latitude": 46.0984, "longitude": -64.7131
+}
+```
+
+| Field | Required | Rule |
+|---|---|---|
+| `civic_number`, `street_name`, `town`, `province`, `postal_code`, `country` | yes | Non-blank text |
+| `latitude`, `longitude` | no, together | Numbers (-90..90, -180..180) or `null`. When both are given they are used as-is (`geocode_source: "payload"`); otherwise the address is geocoded (`"nominatim"`). |
+| `address_id`, `geocode_source` | no | Accepted and ignored (the storefront's address object carries them) |
+
+Any other field is refused (`400`).
+
+**Response `200`**
+```json
+{ "message": "Delivery estimate calculated",
+  "data": { "fee": 12.25, "distance_km": 11.1, "in_range": true, "geocode_source": "nominatim" } }
+```
+`fee = base_price + distance_km x per_km_price`, rounded **up** to the next $0.25. Other answers (all `200`):
+
+| Case | `message` | `data` |
+|---|---|---|
+| Farther than `max_distance_km` | `Address is outside the delivery area` | `fee: null`, `in_range: false`, the distance |
+| Geocoding failed | `Delivery estimate (geocoding unavailable: default fee applied)` | `fee: default_price`, `distance_km: null`, `in_range: true`, `geocode_source: "default"` |
+
+**Errors:** `400 VALIDATION_FAILED` with `data.errors[] = {field, code, message}` (a missing field used to be `422` with `missing: [...]`).
+
+---
+
+## 11B. Order tracking
+
+**Prefix:** `/api/tracking` (also `/api/v1/tracking`). Handler note: `docs/new/DELIVERY_TRACKING_HANDLERS.md`. The customer's view of where an order is. It used to be a stub that echoed the order id back; it now answers for real.
+
+**Route table: every method and every URL, aliases included** (none is ever left out; `scripts/route_table.py` prints it and `tests/test_api_contract_routes.py` fails when it is out of date).
+
+<!-- route-table:tracking -->
+| Method | URL | Min. role | Storefront key | Alias of | Deprecated |
+|---|---|---|---|---|---|
+| GET | `/api/tracking/<order_id>` | none (not for staff) | yes |  |  |
+| GET | `/api/tracking/api/orders/<order_id>/tracking` | none (not for staff) | yes | `/api/tracking/<order_id>` | since 2026-12-13, use `/api/tracking/<order_id>` |
+<!-- /route-table -->
+
+### GET `/<order_id>`
+Access: the tenant admin key, or the storefront key with the order's `X-Order-Token` (the real token, or a derived order-view link token of `read` scope or higher). Never a staff session. `403` when the token is missing or wrong, `404` for an unknown order (another tenant's order is unknown). The legacy URL `GET /api/tracking/api/orders/<order_id>/tracking` is the same route, deprecated.
+
+**Response `200`**
+```json
+{
+  "message": "Order tracking info",
+  "data": {
+    "order_id": "orders_ab12cd", "order_number": "SV-261213-48213",
+    "status": "In Transit", "canceled": false,
+    "delivery_method": "Delivery", "delivery_date": "2027-01-15",
+    "steps": [
+      { "status": "Placed", "state": "done" },
+      { "status": "Confirmed", "state": "done" },
+      { "status": "Payment Received", "state": "done" },
+      { "status": "In Preparation", "state": "done" },
+      { "status": "Ready for delivery", "state": "done" },
+      { "status": "In Transit", "state": "current" },
+      { "status": "Delivered", "state": "upcoming" }
+    ],
+    "updated_at": "2026-12-13T10:15:00"
+  }
+}
+```
+`steps` is the order's own flow: Delivery ends `Ready for delivery` > `In Transit` > `Delivered`, Pickup ends `Ready for pick-up` > `Completed`; each step is `done`, `current` or `upcoming` (`Deposit Received` counts as between `Confirmed` and `Payment Received`). A `Draft` order has every step `upcoming`; a `Canceled` one has `canceled: true` and `steps: []`. The view is narrow on purpose: no items, prices, client or token data.
 
 ---
 
 ## 12. Analytics
 
 **Prefix:** `/api/stats`
+
+**Since 7.20** (docs/new/ANALYTICS_HANDLER.md): the four reports in this section are unchanged. The order statistics under `/stats/stats/...` now work (they read a field that does not exist, so each answered `400`): `GET /stats/orders/advanced`, `/stats/revenue/by/<period>`, `/stats/top-items/by/<period>`, `/stats/status-distribution`, `/stats/average-order-value`, `/stats/orders-per-client`, `/stats/revenue-per-client`, `/stats/orders-per-item`, `/stats/order-value-distribution`, `/stats/repeat-customers`; the filtered ones take `?filter_type=` (`month`, `last_30_days`, `day`, `hour`, `weekday_last_week`, `trimester`, `semester`, `month_range`, `season`, `range`), `?filter_value=`, `?year=` (required for `trimester`, `semester`, `month_range`, `season`), `?start=`/`?end=` (`YYYY-MM-DD`, for `range`) and `?status=`; a bad value is `400`. The ~45 placeholder routes that answered `{}` (`/orders/...`, `/invoices/...`, `/discounts/...`, `/clients/...`, `/payments/...`, `/categories/...`, `/items/...`) were removed: they carried no data.
+
+**Route table: every method and every URL, aliases included.** A BFF may call any of these, so none is ever left out (`scripts/route_table.py` prints this table; `tests/test_api_contract_routes.py` fails when it is out of date). A row with an *Alias of* is another URL for the same view; a PUT and its POST twin behave identically; *Deprecated* routes still work and answer `Deprecation` / `Link` headers (`GET /api/versions` lists them).
+
+<!-- route-table:stats -->
+| Method | URL | Min. role | Storefront key | Alias of | Deprecated |
+|---|---|---|---|---|---|
+| GET | `/api/stats/by-market` | MANAGER | no |  |  |
+| GET | `/api/stats/dashboard` | VIEWER | no |  |  |
+| GET | `/api/stats/revenue` | MANAGER | no |  |  |
+| GET | `/api/stats/revenue-by-source` | MANAGER | no |  |  |
+| GET | `/api/stats/stats/average-order-value` | MANAGER | no |  |  |
+| GET | `/api/stats/stats/order-value-distribution` | MANAGER | no |  |  |
+| GET | `/api/stats/stats/orders-per-client` | MANAGER | no |  |  |
+| GET | `/api/stats/stats/orders-per-item` | MANAGER | no |  |  |
+| GET | `/api/stats/stats/orders/advanced` | MANAGER | no |  |  |
+| GET | `/api/stats/stats/repeat-customers` | MANAGER | no |  |  |
+| GET | `/api/stats/stats/revenue-per-client` | MANAGER | no |  |  |
+| GET | `/api/stats/stats/revenue/by/<period>` | MANAGER | no |  |  |
+| GET | `/api/stats/stats/status-distribution` | MANAGER | no |  |  |
+| GET | `/api/stats/stats/top-items/by/<period>` | MANAGER | no |  |  |
+<!-- /route-table -->
 
 All analytics endpoints are `GET`, return aggregated data, and take no request body unless specified.
 
@@ -3462,6 +4168,27 @@ Tip lines are never discounted. `is_taxable` reflects the tenant's `tax.tip_taxa
 
 **Prefix:** `/api/notifications`
 
+**Since 7.20** (docs/new/PAY_LINK_NOTIFICATION_HANDLERS.md): inquiries are a declared handler; a body field the API does not know is `400 VALIDATION_FAILED`; `GET /inquiries` and `/inquiries/<id>` are aliases of `/inquiries/list` and `/inquiries/id/<id>`; `/inquiries/status/<s>` and `/inquiries/email/<e>` are lookups; the status route answers PATCH, PUT and POST and an invalid transition stays `400`.
+
+**Route table: every method and every URL, aliases included.** A BFF may call any of these, so none is ever left out (`scripts/route_table.py` prints this table; `tests/test_api_contract_routes.py` fails when it is out of date). A row with an *Alias of* is another URL for the same view; a PUT and its POST twin behave identically; *Deprecated* routes still work and answer `Deprecation` / `Link` headers (`GET /api/versions` lists them).
+
+<!-- route-table:notifications -->
+| Method | URL | Min. role | Storefront key | Alias of | Deprecated |
+|---|---|---|---|---|---|
+| GET | `/api/notifications/inquiries/<field>/<value>` | MANAGER | no |  |  |
+| PATCH | `/api/notifications/inquiries/<inquiry_id>/status` | MANAGER | no |  |  |
+| POST | `/api/notifications/inquiries/<inquiry_id>/status` | MANAGER | no |  |  |
+| PUT | `/api/notifications/inquiries/<inquiry_id>/status` | MANAGER | no |  |  |
+| POST | `/api/notifications/inquiry` | none (not for staff) | yes |  |  |
+| POST | `/api/notifications/order-confirmation` | MANAGER | yes |  |  |
+| GET | `/api/notifications/email/<value>` | MANAGER | no | `/api/notifications/inquiries/<field>/<value>` |  |
+| GET | `/api/notifications/inquiries` | MANAGER | no | `/api/notifications/inquiries/<field>/<value>` |  |
+| GET | `/api/notifications/inquiries/<value>` | MANAGER | no | `/api/notifications/inquiries/<field>/<value>` |  |
+| GET | `/api/notifications/inquiries/id/<value>` | MANAGER | no | `/api/notifications/inquiries/<field>/<value>` |  |
+| GET | `/api/notifications/inquiries/list` | MANAGER | no | `/api/notifications/inquiries/<field>/<value>` |  |
+| GET | `/api/notifications/status/<value>` | MANAGER | no | `/api/notifications/inquiries/<field>/<value>` |  |
+<!-- /route-table -->
+
 Handles custom-product / contact-us inquiries submitted via the shop front. Each inquiry is persisted to DynamoDB and triggers two fire-and-forget transactional emails.
 
 ---
@@ -3715,33 +4442,29 @@ Each table runs independently — a failure on one is collected in `errors[]` wi
 **200 OK — all tables processed successfully**
 ```json
 {
-  "message": "Tables are ready",
-  "data": {
-    "tables": [
-      { "table": "nh_test_Tenants", "status": "created" },
-      { "table": "nh_test_Items", "status": "skipped", "reason": "table exists and has data" },
-      { "table": "nh_test_Discounts", "status": "skipped", "reason": "table exists (empty)" }
-    ],
-    "errors": []
-  }
+  "status": "success",
+  "tables": [
+    { "table": "nh_test_Tenants", "status": "created" },
+    { "table": "nh_test_Items", "status": "skipped", "reason": "table exists and has data" },
+    { "table": "nh_test_Discounts", "status": "skipped", "reason": "table exists (empty)" }
+  ],
+  "errors": []
 }
 ```
 
 **500 Internal Server Error — one or more tables failed**
 
-HTTP status is `500` only when `data.errors[]` is non-empty. Successfully processed tables are still included in `data.tables[]`.
+HTTP status is `500` only when `errors[]` is non-empty. Successfully processed tables are still included in `tables[]`.
 
 ```json
 {
-  "message": "Some tables could not be created",
-  "data": {
-    "tables": [
-      { "table": "nh_test_Categories", "status": "created" }
-    ],
-    "errors": [
-      { "table": "nh_test_Orders", "error": "..." }
-    ]
-  }
+  "status": "error",
+  "tables": [
+    { "table": "nh_test_Categories", "status": "created" }
+  ],
+  "errors": [
+    { "table": "nh_test_Orders", "error": "..." }
+  ]
 }
 ```
 
@@ -3750,6 +4473,18 @@ HTTP status is `500` only when `data.errors[]` is non-empty. Successfully proces
 ## 16. Pay-Link Payments
 
 **Prefix:** `/api/pay-link`
+
+**Since 7.20** (docs/new/PAY_LINK_NOTIFICATION_HANDLERS.md): the pay-link routes are declared service routes; a body field the API does not know is `400 VALIDATION_FAILED` (`payment_method`, `order_id` and `invoice_id` are tolerated and ignored: the link decides them); `payment_source` must be `Helcim` or `Square`; the mint route needs at least a MANAGER staff session (or the tenant admin key).
+
+**Route table: every method and every URL, aliases included.** A BFF may call any of these, so none is ever left out (`scripts/route_table.py` prints this table; `tests/test_api_contract_routes.py` fails when it is out of date). A row with an *Alias of* is another URL for the same view; a PUT and its POST twin behave identically; *Deprecated* routes still work and answer `Deprecation` / `Link` headers (`GET /api/versions` lists them).
+
+<!-- route-table:pay-link -->
+| Method | URL | Min. role | Storefront key | Alias of | Deprecated |
+|---|---|---|---|---|---|
+| GET | `/api/pay-link/<invoice_id>` | none (not for staff) | yes |  |  |
+| POST | `/api/pay-link/<invoice_id>/payments` | none (not for staff) | yes |  |  |
+| GET | `/api/pay-link/<invoice_id>/token` | MANAGER | no |  |  |
+<!-- /route-table -->
 
 A separate, self-serve payment namespace for `sw-ecom-lambda`'s
 customer-facing "pay balance" page. Deliberately isolated from the

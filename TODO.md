@@ -14,13 +14,8 @@ history was dropped (it stays in `sw-db-lambda`).
 
 Phases come from `docs/MULTI_TENANCY_ROADMAP.md`, which holds the scope and exit criteria; only status is tracked here.
 
-- `[missing]` Phase 2 follow-ups (admin console request): feature-flag enforcement, `TenantSlugs` + `Tenant.slug`, `Tenant.config_version`. Details: Phase 2 record, Follow-ups.
-- `[missing]` **`GET /api/tenants/current`**: returns the current tenant's `tenant` block (the same one login will return) so the shared admin console can load its tenant's settings, branding and feature flags. __BACKLOG__ (owner, 2026-12-07): must be built before the admin console request work is considered done.
-  - Auth: admin key until Phase 4, then console key plus `Authorization: Bearer` staff token; the tenant comes from the key or session, never from the request.
-  - Never returns secrets, `legacy_token_secret`, or API keys or their hashes.
-  - Needs `Tenant.config_version` first. Optional: an `X-Tenant-Config-Version` response header on every console call, so the console notices changes without polling.
-  - Spec: `docs/ADMIN_CONSOLE_TENANT_SETTINGS_REQUEST.md` §4.3 and §4.4. Add to `API_CONTRACT.md` when built.
-- `[missing]` Phase 4: staff auth for the shared admin console (console key, stored bearer token revalidated per call, lockout, server-side roles from the console's route table). Phase 4B: audit log.
+- `[missing]` Phase 2 follow-ups (admin console request) still open: an optimistic-lock condition on tenant writes, and `partial_payment` / `customization` checks on order create/update payloads. Details: Phase 2 record, Follow-ups.
+- `[missing]` Phase 4 follow-ups (steps 4.1–4.8 and Phase 4B (audit log) built 2026-12-09 (4.8 = reset keyed by workspace + username, password-rules route, username rule, override routes ADMIN), tested offline, **not deployed**): (1) **before deploying to any environment with existing users**: run `scripts/backfill_user_claims.py --apply`, re-apply the IAM policies (`UpdateItem`, `UpdateTimeToLive`, `DescribeTimeToLive`), run `POST /api/platform/setup-db` (creates `TenantSlugs`, `StaffSessions`, `AuthAttempts`, `UserClaims`, `AuditEvents`, `PlatformAuditEvents`) and set `X_API_KEY_CONSOLE`; give each existing tenant a slug claim (`provision_tenant.py --slug <slug>` claims the default `slug = tenant_id` for tenants created before Phase 4); (2) `nahoana-tenant-admin`'s confirmation of the route -> role table (entries marked "to confirm": `override-status`, `override-items`, `override-address`), the case rules (4.21) and the password rules (4.Q10); (3) record-level permissions (4.Q6, drafted later); (4) live checks of the staff flow against the test function (Phase 3 style: `tests/live_*`); (5) hide SUPER_ADMIN accounts from a tenant ADMIN's `GET /users/list`? (not decided). Phase 4B: audit log.
 - `[missing]` Phase 5: localization (locales, currency, time zone, multi-component tax)
 - `[missing]` Phase 6: observability and noisy-neighbour limits (tenant-tagged logs and metrics, rate limits, email caps)
 - `[missing]` Phase 7: tenant lifecycle (platform API, suspend/rotate, offboarding export, PITR, migration runner)

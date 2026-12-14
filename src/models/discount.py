@@ -1,6 +1,7 @@
 from datetime import datetime
 from decimal import Decimal
 from src.utils import utils
+from src.utils.model_fields import parse_datetime
 from src.models.base_model import BaseModel
 from src.models.constants import DiscountType, DiscountScope, DiscountStatus, DiscountApplyType
 
@@ -41,32 +42,32 @@ class Discount(BaseModel):
     ]        
     provisioned_throughput = None
 
-    def __init__ (
+    def __init__(
         self,
-        name,
-        start_datetime,
-        end_datetime,
-        min_quantity=0,
-        discount_id=None,
-        discount_value=None,  # This can be either price or percent
-        type=DiscountType.PERCENT,  # 'percent' or 'price'
-        scope=DiscountScope.ITEM,  # 'order', 'item', or 'associated_items', "category'"
-        item_id=None,               # For item-specific discount
-        associated_item_ids=None,    # For associated items discount
-        category_id=None,            # For category-specific discount
-        description=None,
-        code=None,                       # Optional discount code
-        status=DiscountStatus.INACTIVE,
+        name: str,
+        start_datetime: datetime,
+        end_datetime: datetime,
+        min_quantity: int = 0,
+        discount_id: str = None,
+        discount_value: Decimal = None,  # This can be either price or percent
+        type: str = DiscountType.PERCENT,  # 'percent', 'price' or 'fixed'
+        scope: str = DiscountScope.ITEM,  # 'order', 'item', 'associated_items' or 'category'
+        item_id: str = None,               # For item-specific discount
+        associated_item_ids: list = None,    # For associated items discount
+        category_id: str = None,            # For category-specific discount
+        description: str = None,
+        code: str = None,                       # Optional discount code
+        status: str = DiscountStatus.INACTIVE,
         created_at=None,
         updated_at=None,
-        discountApplyType=DiscountApplyType.PRE_TAX  # Default to pre-tax discount
+        discountApplyType: str = DiscountApplyType.PRE_TAX  # Default to pre-tax discount
     ):
         # Owning tenant: always the request's tenant, never a payload value.
         # Set once; see BaseModel.current_tenant_id() / __setattr__.
         self.tenant_id = self.current_tenant_id()
         self.name = name
         self.discount_id = discount_id or self.generate_object_id()
-        self.discount_value = Decimal(discount_value)
+        self.discount_value = Decimal(discount_value if discount_value is not None else 0)
         self.type = type
         # Always parse to datetime using utils.parse_datetime
         self.start_datetime = utils.parse_datetime(start_datetime)
@@ -116,9 +117,9 @@ class Discount(BaseModel):
         return cls(
             name=data.get("name"),
             discount_id=data.get("discount_id", cls.generate_object_id()),
-            start_datetime=datetime.fromisoformat(data.get("start_datetime")) if data.get("start_datetime") else None,
-            end_datetime=datetime.fromisoformat(data.get("end_datetime")) if data.get("end_datetime") else None,
-            min_quantity=data.get("min_quantity", 0),
+            start_datetime=parse_datetime(data.get("start_datetime")),
+            end_datetime=parse_datetime(data.get("end_datetime")),
+            min_quantity=int(data.get("min_quantity") or 0),   # DynamoDB hands numbers back as Decimal
             scope=data.get("scope", DiscountScope.ITEM),
             item_id=data.get("item_id"),
             associated_item_ids=data.get("associated_item_ids", []),
@@ -126,8 +127,8 @@ class Discount(BaseModel):
             description=data.get("description"),
             code=data.get("code"),
             status=data.get("status", DiscountStatus.INACTIVE),
-            created_at=datetime.fromisoformat(data["created_at"]) if data.get("created_at") else None,
-            updated_at=datetime.fromisoformat(data["updated_at"]) if data.get("updated_at") else None,
+            created_at=parse_datetime(data.get("created_at")),
+            updated_at=parse_datetime(data.get("updated_at")),
             discountApplyType=data.get("discountApplyType", DiscountApplyType.PRE_TAX),
             discount_value=data.get("discount_value", Decimal(0.00)),  # Handle both price and percent
             type=data.get("type", DiscountType.PERCENT)

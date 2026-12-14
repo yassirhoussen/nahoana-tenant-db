@@ -43,19 +43,19 @@ class Client(BaseModel):
 
     def __init__(
         self,
-        first_name,
-        last_name,
-        email,
-        phone_number,
-        billing_address,  # Address object
-        client_id=None,
-        billing_same_as_delivery=False,
-        client_type=ClientType.INDIVIDUAL,
-        status=ClientStatus.ACTIVE,
-        notes=None,  # List of notes (strings
+        first_name: str,
+        last_name: str,
+        email: str,
+        phone_number: str,
+        billing_address,  # Address (or a dict, converted by the setter below)
+        client_id: str = None,
+        billing_same_as_delivery: bool = False,
+        client_type: str = ClientType.INDIVIDUAL,
+        status: str = ClientStatus.ACTIVE,
+        notes=None,  # list of ClientNotes
         created_at=None,
         updated_at=None,
-        merged_into=None,  # client_id of the primary when this record is merged
+        merged_into: str = None,  # client_id of the primary when this record is merged
     ):
         # Owning tenant: always the request's tenant, never a payload value.
         # Set once; see BaseModel.current_tenant_id() / __setattr__.
@@ -70,9 +70,18 @@ class Client(BaseModel):
         self.client_type = client_type
         self.status = status
         self.notes = notes or []  # List of ClientNotes objects
-        self.created_at = None or datetime.now()
-        self.updated_at = None or datetime.now()
+        self.created_at = created_at or datetime.now()
+        self.updated_at = updated_at or datetime.now()
         self.merged_into = merged_into  # primary client_id when this record is merged
+
+    # The update handler assigns request values with setattr(), so the address converts on every assignment.
+    @property
+    def billing_address(self):
+        return self._billing_address
+
+    @billing_address.setter
+    def billing_address(self, value):
+        self._billing_address = Address.from_dict(value) if isinstance(value, dict) and value else (value or None)
 
     def to_dict(self):
         from src.dao.client_credit_dao import ClientCreditDAO
@@ -169,15 +178,7 @@ class Client(BaseModel):
             client_type=data.get("client_type", ClientType.INDIVIDUAL),
             status=data.get("status", ClientStatus.ACTIVE),
             notes=notes,
-            created_at=(
-                datetime.fromisoformat(data["created_at"])
-                if data.get("created_at")
-                else None
-            ),
-            updated_at=(
-                datetime.fromisoformat(data["updated_at"])
-                if data.get("updated_at")
-                else None
-            ),
+            created_at=parse_datetime(data.get("created_at")),
+            updated_at=parse_datetime(data.get("updated_at")),
             merged_into=data.get("merged_into"),
         )

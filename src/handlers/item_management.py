@@ -1,1307 +1,386 @@
-import json
-import traceback
-from quart import Blueprint, request
+"""
+Items on BaseHandler (docs/new/ITEM_HANDLER.md). The standard routes (list, find by id / sku / category / status, create,
+update, soft delete, bulk create / update) come from BaseHandler and the Item model; what is specific to items lives in
+src/business_logic/item_logic.py: the append-to-end `sort_order` defaults, the embedded options / sizes / images,
+associated items, status changes and the customization groups and choices.
+
+What changes for a caller:
+  - a body field the API doesn't know, or a value of the wrong type, is a 400 VALIDATION_FAILED with per-field `errors[]`
+    (every item write used to `setattr` whatever it was sent); `name` is required on create;
+  - `DELETE /delete/<id>` really deletes now: it is the standard soft delete (status "deleted"); it used to save the item
+    unchanged and answer success;
+  - `GET /sku/<sku>` works (it asked for an index that doesn't exist); `GET /search?q=` replaces `/search?q=<query>`, a
+    route whose `?` made it unreachable; `?sku`, `?name` style filters are 400s except the documented ones;
+  - `GET /list/<id>/associate/available` skips an association whose item no longer exists (it crashed);
+  - `PUT /update/category` moves every item or none (it moved the ones before a missing id);
+  - the PUT routes also answer POST; booleans accept the strings the console posts ("true", "false").
+Storefront key: `GET /list`, `GET /id/<id>`, `GET /list/category/<category_id>`, as before.
+"""
+from quart import g, request
+
+from src.business_logic import item_logic
 from src.dao.category_dao import CategoryDAO
-from src.utils.response import success_response, error_response
-from src.models.item import Item, ItemImage, ItemSize, ItemOption, CustomizationGroup, CustomizationChoice
-from src.models.constants import ItemBundleType, ItemStatus
 from src.dao.item_dao import ItemDAO
-from src.utils.utils import normalize_bool, parse_pagination_params, build_pagination
-import logging
-logger = logging.getLogger(__name__)
+from src.exceptions import FieldValueError, NotFound, ValidationFailed
+from src.handlers.base_handler import DEFAULT_PATHS, BaseHandler, endpoint
+from src.models.constants import ItemStatus
+from src.models.item import Item
+from src.utils.features import require_feature
+from src.utils.list_query import ListQuery
+from src.utils.lookup import Lookup
+from src.utils.nh_blueprint import Alias
+from src.utils.request_schema import parse_body
+from src.utils.response import created, ok
+from src.utils.schema import Enum, Field, FieldCode, Int, ListOf, Money, Obj, Raw, Schema, Str, StrList
+from src.utils.utils import build_pagination, normalize_bool
 
-# Define the blueprint for item management
-# This will handle all item-related endpoints
-# The blueprint will be registered in the main app file
-# with the prefix '/api/items'
-item_management = Blueprint("item_management", __name__)
-
-# @item_management.before_request
-# @require_auth
-# @role_required(['user', 'admin'])
-# async def before_request():
-#     pass  # The decorators will enforce auth/role; no body needed
-
-
-def _item_sort_key(item):
-    sort_order = getattr(item, "sort_order", None)
-    return (sort_order is None, sort_order or 0, (getattr(item, "name", "") or "").lower())
+STATUS = Enum(ItemStatus)
 
 
-def _sort_items(items):
-    return sorted(items, key=_item_sort_key)
+class FlexBool(Field):
+    """A boolean the console may post as a form value: true / false, "true" / "false", 1 / 0, "yes" / "no", "on" / "off"."""
+    TRUE, FALSE = ("true", "1", "yes", "on"), ("false", "0", "no", "off")
+
+    def clean(self, value):
+        if isinstance(value, bool):
+            return value
+        text = str(value).strip().lower() if isinstance(value, (str, int)) else None
+        if text in self.TRUE:
+            return True
+        if text in self.FALSE:
+            return False
+        raise FieldValueError(FieldCode.INVALID_TYPE, "must be true or false")
 
 
-def _next_item_sort_order(category_id):
-    """Append-to-end default: max(sort_order) + 1 among items in the same
-    category, 0 if none set. Item.sort_order is only meaningful within one
-    category_id, per docs/CATEGORY_ITEM_SORT_ORDER_REQUEST.md."""
-    existing = [
-        i.sort_order for i in ItemDAO.find_by_attribute("category_id", category_id)
-        if getattr(i, "sort_order", None) is not None
-    ]
-    return (max(existing) + 1) if existing else 0
+class MoveItems(Schema):
+    item_ids = StrList(required=True, max_items=500)
+    category_id = Str(required=True, allow_blank=False, max_length=64)
 
 
-def _assign_option_append_sort_order(options):
-    """Assign append-to-end sort_order to every option in the list whose
-    sort_order is None, scoped within this one item's own options (Gap 4,
-    docs/CATEGORY_ITEM_SORT_ORDER_REQUEST.md). Options that already carry an
-    explicit sort_order are left untouched."""
-    existing = [o.sort_order for o in options if getattr(o, "sort_order", None) is not None]
-    next_order = (max(existing) + 1) if existing else 0
-    for opt in options:
-        if getattr(opt, "sort_order", None) is None:
-            opt.sort_order = next_order
-            next_order += 1
+class Associated(Schema):
+    associated_item_ids = StrList(required=True)
+    action = Enum(("add", "remove"))
 
 
-def _assign_new_option_sort_order(existing_options, new_options):
-    """Same as _assign_option_append_sort_order, but scoped to a set of
-    newly-created options being merged into an item's existing option list —
-    the append base is computed from the existing list, not the new one."""
-    existing_vals = [o.sort_order for o in existing_options if getattr(o, "sort_order", None) is not None]
-    next_order = (max(existing_vals) + 1) if existing_vals else 0
-    for opt in new_options:
-        if getattr(opt, "sort_order", None) is None:
-            opt.sort_order = next_order
-            next_order += 1
+class Components(Schema):
+    """Body of the create / update routes of options, sizes and images; the entries are validated per component."""
+    item_id = Str(max_length=64)                              # create-* carry the item in the body; update-* in the URL
+    options = ListOf(Raw())
+    sizes = ListOf(Raw())
+    images = ListOf(Raw())
 
 
-# --- Create Item Endpoints ---
-@item_management.route("/create", methods=["POST"])
-async def create_item():
+class Choice(Schema):
+    name = Str(required=True, allow_blank=False, max_length=200)
+    price_modifier = Money(nullable=True)
+    sort_order = Int(min=0, coerce=True)
+    status = Enum(("active", "inactive"))
+
+
+class ChoicePatch(Schema):
+    partial = True
+    choice_id = Str(max_length=64)
+    name = Str(allow_blank=False, max_length=200)
+    price_modifier = Money(nullable=True)
+    sort_order = Int(min=0, coerce=True)
+    status = Enum(("active", "inactive"))
+
+
+class Group(Schema):
+    name = Str(required=True, allow_blank=False, max_length=200)
+    type = Enum(("slot_fill", "multi_select"))
+    is_required = FlexBool()
+    min_quantity_per_choice = Int(min=1, coerce=True)
+    max_quantity_per_choice = Int(min=1, coerce=True, nullable=True)
+    sort_order = Int(min=0, coerce=True)
+    choices = ListOf(Obj(name=Str(required=True, allow_blank=False, max_length=200), price_modifier=Money(nullable=True),
+                         sort_order=Int(min=0, coerce=True)))
+
+
+class GroupPatch(Schema):
+    partial = True
+    customization_group_id = Str(max_length=64)               # echoed by the console, ignored
+    choices = Raw()                                           # ignored: choices have their own routes
+    name = Str(allow_blank=False, max_length=200)
+    type = Enum(("slot_fill", "multi_select"))
+    is_required = FlexBool()
+    min_quantity_per_choice = Int(min=1, coerce=True)
+    max_quantity_per_choice = Int(min=1, coerce=True, nullable=True)
+    sort_order = Int(min=0, coerce=True)
+    status = Enum(("active", "inactive"))
+
+
+async def entries_of(schema, partial=None, allow_empty=False):
+    """The body as a list of parsed entries: one object or an array, each validated by `schema` (a 400 names the entry)."""
     try:
-        data = await request.get_json()
-        logger.debug(f"Received data for item creation: {data}")
-        if not data:
-            return await error_response("No data provided", 400)
-        if not data.get("item_id"):
-            data["item_id"] = (
-                Item.generate_object_id()
-            )  # Generate item_id if not provided
-            data["is_taxable"] = normalize_bool(
-                data.get("is_taxable", True), True
-            )  # Normalize is_taxable to boolean
-        item = Item.from_dict(data)
+        body = await request.get_json()
+    except Exception:  # noqa: BLE001
+        body = None
+    if body is None or body == [] or body == {}:
+        raise ValidationFailed("No data provided")
+    entries, errors = [], []
+    for index, entry in enumerate(body if isinstance(body, list) else [body]):
+        parsed = schema.parse(entry, partial=partial) if isinstance(entry, dict) else None
+        if parsed is None or not parsed.ok:
+            errors.append({"entry": index, "errors": [e.to_dict() for e in parsed.errors] if parsed else "must be an object"})
+        else:
+            entries.append(parsed.data)
+    if errors:
+        raise ValidationFailed("The request does not fit this resource", data={"errors": errors})
+    return entries
+
+
+class ItemHandler(BaseHandler):
+    blueprint_name = "item_management"
+    model = Item
+    dao = ItemDAO
+    field_rules = {
+        "name": Str(required=True, allow_blank=False, max_length=200),
+        "quantity": Int(min=0, coerce=True),
+        "price": Money(min=0),
+        "sku": Str(max_length=80),
+        "description": Str(max_length=5000, nullable=True),
+        "short_description": Str(max_length=1000, nullable=True),
+        "category_id": Str(max_length=64, nullable=True),
+        "status": STATUS,
+        "item_type": Enum(("single", "combo", "trio")),
+        "is_taxable": FlexBool(),
+        "is_front_visible": FlexBool(),
+        # ignored (dropped) when the tenant has the sort_order feature off
+        "sort_order": Int(min=0, coerce=True, feature="sort_order", when_disabled="ignore", nullable=True),
+        "images": ListOf(Raw()), "options": ListOf(Raw()), "sizes": ListOf(Raw()),
+        "related_items": StrList(), "combo_items": ListOf(Raw()), "customization_groups": ListOf(Raw()),
+    }
+    bulk_update_rules = {"sort_order": Int(min=0, coerce=True, feature="sort_order", when_disabled="refuse", nullable=True)}
+    searchable = ("name", "sku")
+    filters = ("status", "category_id")
+    sortable = ("sort_order", "name", "price", "status", "created_at")
+    default_sort = ("sort_order", "name")
+    list_params = ("front_visible",)
+    exposes = ("list", "get", "create", "update", "delete", "bulk_create", "bulk_update")
+    paths = {**DEFAULT_PATHS, "bulk_update": (("PUT", "POST"), "/bulk-update")}
+    lookups = {
+        "sku": Lookup(index="SkuIndex", unique=True),
+        "category_id": Lookup(index="CategoryIndex"),
+        "status": Lookup(values=STATUS.allowed),
+    }
+    deleted_status = ItemStatus.DELETED
+    ecom_verbs = ("list", "get")
+    label = "Item"
+    resource = "items"
+
+    # ----- hooks --------------------------------------------------------------------------------------
+
+    def build(self, data):
+        item = super().build(data)
         if item.sort_order is None:
-            item.sort_order = _next_item_sort_order(item.category_id)
-        _assign_option_append_sort_order(item.options)
-        ItemDAO.create(item)
-        return await success_response("Item created successfully", item.to_dict(), 201)
-    except Exception as e:
-        logger.error("Error creating item: %s", e)
-        return await error_response(f"Error creating item: {str(e)}", 400)
+            item.sort_order = item_logic.next_sort_order(item.category_id, g.get("bulk_scope"))
+        item_logic.append_option_sort_order(item.options)
+        return item
 
+    def apply(self, item, data):
+        super().apply(item, data)
+        if "options" in data:
+            item_logic.append_option_sort_order(item.options)
 
-@item_management.route("/create-item-option", methods=["POST"])
-async def create_item_option():
-    """
-    Create a new item option.
-    This endpoint will take the item option data as a JSON body
-    and return the created item option data.
-    expected data format:
-    {
-        "item_id": "12345",
-        "options": [
-            {
-                "name": "Option 1",
-                "price": "10.00",
-                "status": "active"  # Optional, default is inactive
-            },
+    def _find_aliases(self):
+        aliases = [a for a in super()._find_aliases()]
+        # `/list/category/<id>` is the storefront's way to read a category's items (the plain lookup is staff-only)
+        aliases.append(Alias("/list/category/<value>", {"field": "category_id"}, ecom=True, operation="items.list_by_category"))
+        return aliases
 
-            ...
-        ]
-    }
-    item_id is the ID of the item to which the options belong
-    The options should be a list of dictionaries with the following keys:
-    - name: The name of the option
-    - price: The price of the option (optional)
-    - is_available: A boolean indicating if the option is available (default is True)
-    If the creation is successful, it will return a 201 status code
-    If there is an error, it will return a 400 status code with the error message
-    """
-    data = await request.get_json()
-    if not data:
-        return await error_response("No data provided", 400)
-    if not data.get("item_id"):
-        return await error_response("Item ID is required", 400)
-    return await _create_item_cmp(data.get("item_id"), "options", ItemOption, data)
+    async def _page(self, records, query):
+        """?front_visible=true|false keeps only the items shown (or hidden) on the storefront."""
+        raw = request.args.get("front_visible")
+        if raw is not None:
+            wanted = normalize_bool(raw, True)
+            records = [i for i in records if i.is_front_visible == wanted]
+        return await super()._page(records, query)
 
+    async def find_records(self, field, value, query, exact):
+        if field == "category_id":
+            found = self.find_by(field, value, exact)
+            if not found:                                   # the console also passes a category NAME here
+                category = CategoryDAO.find_by_attribute("name", value)
+                if not category:
+                    raise NotFound("Category not found")
+                found = self.find_by(field, category[0].category_id, exact)
+            return await self._page(found, query)
+        return await super().find_records(field, value, query, exact)
 
-@item_management.route("/create-item-size", methods=["POST"])
-async def create_item_size():
-    """
-    this endpoint is used to create a new item option
-    It will take the item option data as a JSON body
-    and return the created item option data.
-    expected data format:
-    {
-        "item_id": "12345",
-        "sizes": [
-            {
-                "name": "name",
-                "size": "size",
-                "price": "price",
-                "status": "active"  # Optional, default is inactive
-            },
-            ...
-        ]
-    }
-    item_id is the ID of the item to which the options belong
-    The sizes should be a list of dictionaries with the following keys:
-    - name: The name of the size
-    - size: The size of the item
-    - price: The price of the size (optional)
-    - is_available: A boolean indicating if the size is available (default is True)
-    If the creation is successful, it will return a 201 status code
-    If there is an error, it will return a 400 status code with the error message
+    def _query(self):
+        query = ListQuery.parse(request.args, searchable=self.searchable, filters=self.filters, sortable=self.sortable,
+                                default_sort=self.default_sort, extra=self.list_params)
+        if query.errors:
+            raise ValidationFailed("The request does not fit this resource", data={"errors": [e.to_dict() for e in query.errors]})
+        return query
 
-    """
-    data = await request.get_json()
-    if not data:
-        return await error_response("No data provided", 400)
-    if not data.get("item_id"):
-        return await error_response("Item ID is required", 400)
-    return await _create_item_cmp(data.get("item_id"), "sizes", ItemSize, data)
+    def _item(self, item_id):
+        return item_logic.load_item(item_id)
 
+    # ----- reads that are not the standard find -----------------------------------------------------------------
 
-@item_management.route("/create-item-image", methods=["POST"])
-async def create_item_image():
-    """
-    This endpoint is used to create a new item image.
-    It will take the item image data as a JSON body
-    and return the created item image data.
-    expected data format:
-    {
-        "item_id": "12345",
-        "images": [
-            {
-                "url": "https://example.com/image1.jpg",
-                "sort_order": "0",  # sort order of the image, will be used to display images in a specific order
-                "status": "active"  # Optional, default is inactive
-            },
-            ...
-        ]
-    }
-    item_id is the ID of the item to which the images belong
-    The images should be a list of dictionaries with the following keys:
-    - url: The URL of the image
-    - sort_order: The sort order of the image (optional, default is 0)
-    - is_available: A boolean indicating if the image is available (default is True)
-    If the creation is successful, it will return a 201 status code
-    If there is an error, it will return a 400 status code with the error message
-    Note: The sort_order is used to determine the order of the images when displayed.
-    """
-    data = await request.get_json()
-    if not data:
-        return await error_response("No data provided", 400)
-    if not data.get("item_id"):
-        return await error_response("Item ID is required", 400)
-    return await _create_item_cmp(data.get("item_id"), "images", ItemImage, data)
+    @endpoint("/list/available", methods=["GET"], operation="items.list_available")
+    async def list_available(self):
+        return await self._page([i for i in self.records() if i.status == ItemStatus.ACTIVE], self._query())
 
+    @endpoint("/list/<item_id>/associate/available", methods=["GET"], operation="items.associated_available")
+    async def associated_available(self, item_id):
+        found = item_logic.available_associated(self._item(item_id))
+        return await ok([i.to_dict() for i in found], "Available associated items retrieved successfully" if found else "No associated items found")
 
-# --- Helper function to create item components (options, sizes, images) ---
-# This function is used to create item options, sizes, and images.
-async def _create_item_cmp(item_id, type, cls, data):
-    try:
-        item = ItemDAO.get({"item_id": item_id})
-        if not item:
-            return await error_response("Item not found", 404)
-        cmp_list = []
-        # Ensure existing list is always a list of objects, not dicts
-        existing = getattr(item, type, [])
-        existing_objs = [cls.from_dict(x) if isinstance(x, dict) else x for x in existing]
-        key_id = (
-            cls.get_key_schema()[0]["AttributeName"]
-            if hasattr(cls, "get_key_schema")
-            else None
-        )
-        for elt in data.get(type, []):
-            # Normalize status to ItemStatus.ACTIVE or ItemStatus.INACTIVE
-            status = elt.get("status", "").lower()
-            match status:
-                case "active":
-                    elt["status"] = ItemStatus.ACTIVE
-                case "inactive":
-                    elt["status"] = ItemStatus.INACTIVE
-                case _:
-                    elt["status"] = (
-                        ItemStatus.INACTIVE
-                    )  # Default to INACTIVE if not specified
-            # Create the component object
-            # Ensure each new component gets its own generated key once
-            if key_id and not elt.get(key_id):
-                elt[key_id] = cls.generate_object_id()
-            cmp_list.append(cls.from_dict(elt))
-        if type == "options":
-            _assign_new_option_sort_order(existing_objs, cmp_list)
-        # Attach to the item
-        existing_objs.extend(cmp_list)
-        setattr(item, type, existing_objs)
+    @endpoint("/search", methods=["GET"], operation="items.search")
+    async def search(self):
+        """Items whose name, SKU or description contains `?q=`."""
+        text = (request.args.get("q") or "").strip().lower()
+        if not text:
+            raise ValidationFailed("Search query is required")
+        hits = [i for i in self.records() if any(text in (getattr(i, f) or "").lower() for f in ("name", "sku", "description", "short_description"))]
+        query = self._query()
+        query.q = ""
+        return await self._page(hits, query)
 
-        ItemDAO.save(item)
-        return await success_response(
-            f"{cls.__name__} created successfully", item.to_dict(), 201
-        )
-    except Exception as e:
-        return await error_response(f"Error creating {cls.__name__}: {str(e)}", 400)
+    # ----- one item's fields ------------------------------------------------------------------------------------------
 
+    @endpoint("/update/category", methods=["PUT", "POST"], operation="items.move_category")
+    async def move_category(self):
+        data = await parse_body(MoveItems)
+        items = item_logic.move_to_category(data["item_ids"], data["category_id"])
+        return await ok({"item": [i.to_dict() for i in items], "category_id": data["category_id"]}, "Items updated successfully")
 
-# --- Update Item Endpoints ---
-@item_management.route("/update/<item_id>", methods=["PUT"])
-async def update_item_in_db(item_id):
-    """
-    Update an existing item.
-    This endpoint will update an existing item.
-    It will take the item_id as a path parameter
-    and the updated data as a JSON body.
-    It will return the updated item data.
-    If the item does not exist, it will return a 404 error.
-    If the update is successful, it will return a 200 status code.
-    If there is an error, it will return a 400 status code with the error message
-    """
-    try:
-        data = await request.get_json()
-        if not data:
-            return await error_response("No data provided", 400)
-        item = ItemDAO.get({"item_id": item_id})
-        if not item:
-            return await error_response("Item not found", 404)
-        for key, value in data.items():
-            if key in ("is_taxable", "is_front_visible"):
-                value = normalize_bool(value, True)
-            setattr(item, key, value)
-        ItemDAO.save(item)
-        return await success_response("Item updated successfully", item.to_dict(), 201)
-    except Exception as e:
-        return await error_response(f"Error updating item: {str(e)}", 400)
+    @endpoint("/update/<item_id>/<status>", methods=["PUT", "POST"], operation="items.set_status")
+    async def set_status(self, item_id, status):
+        canonical = next((v for v in STATUS.allowed if v == status.lower()), None)
+        if canonical is None:
+            raise ValidationFailed("Invalid status")
+        return await ok(item_logic.set_status(self._item(item_id), canonical).to_dict(), "Item status updated successfully")
 
+    @endpoint("/update-associated-item/<item_id>", methods=["PUT", "POST"], operation="items.update_associated")
+    async def update_associated(self, item_id):
+        data = await parse_body(Associated)
+        item = item_logic.update_associated(self._item(item_id), data["associated_item_ids"], data.get("action", "add"))
+        return await ok(item.to_dict(), "Associated items updated successfully")
 
-@item_management.route("/update/category", methods=["PUT"])
-async def update_item_categories():
-    body = await request.get_json()
-    if not body or "item_ids" not in body or "category_id" not in body:
-        return await error_response("item_ids and category_id are required", 400)
-    item_ids = body.get("item_ids", [])
-    category_id = body.get("category_id")
-    try:
-        items = []
-        for item_id in item_ids:
-            item = ItemDAO.get({"item_id": item_id})
-            if not item:
-                return await error_response(f"Item with ID {item_id} not found", 404)
-            item.category_id = category_id
-            ItemDAO.save(item)
-            items.append(item.to_dict())
-        return await success_response(
-            "Items updated successfully",
-            {"item": items, "category_id": category_id},
-            200,
-        )
-    except Exception as e:
-        logger.error("error in update_item_categories: %s", e)
-        logger.error("traceback: %s", traceback.format_exc())
-        return await error_response(f"Error updating items: {str(e)}", 400)
+    # ----- options, sizes, images ---------------------------------------------------------------------------------------
 
+    async def _components_create(self, kind):
+        data = await parse_body(Components)
+        if not data.get("item_id"):
+            raise ValidationFailed("Item ID is required")
+        item = item_logic.add_components(self._item(data["item_id"]), kind, data.get(kind) or [])
+        return await created(item.to_dict(), f"{item_logic.COMPONENTS[kind][0].__name__} created successfully")
 
-@item_management.route("/update-item-option/<item_id>", methods=["PUT"])
-async def update_item_option(item_id):
-    """
-    Update an existing item option.
-    This endpoint will update an existing item option.
-    It will take the item_id as a path parameter
-    data should contain a list of option to be updated
-    expected data format:
-    {
-        "options": [
-            {
-                "option_id": "12345", // optional - the ID of the option to be updated
-                "name": "Updated Option Name",
-                "price": "15.00",
-                "status": "active"  # Optional, default is inactive
-            },
-            ...
-        ]
-    }
-    Note :
-     - the data should contain a list of options to be updated
-     - each option should have the same structure as the one used in create_item_option
-     - provide option_id for each option to update the existing item option
-     - id the existing item option does not exist, it will be added as a new option
-     - If the item option exists,it will update the existing item option.
-    It will return the updated item.
+    async def _components_update(self, kind, item_id):
+        data = await parse_body(Components)
+        if kind not in data:
+            raise ValidationFailed(f"No {kind} provided")
+        item = item_logic.upsert_components(self._item(item_id), kind, data[kind])
+        return await ok(item.to_dict(), f"{item_logic.COMPONENTS[kind][0].__name__} updated successfully")
 
-    If the item does not exist, it will return a 404 error.
-    If the update is successful, it will return a 200 status code.
-    If there is an error, it will return a 400 status code with the error message
-    """
-    data = await request.get_json()
-    if not data or "options" not in data:
-        return await error_response("No options provided", 400)
-    return await _update_item_cmp(item_id, "options", ItemOption, data)
+    async def _component_deactivate(self, kind, item_id, component_id):
+        item = item_logic.deactivate_component(self._item(item_id), kind, component_id)
+        return await ok(item.to_dict(), f"{item_logic.COMPONENTS[kind][0].__name__} deactivated successfully")
 
+    @endpoint("/create-item-option", methods=["POST"], operation="items.create_option")
+    async def create_option(self):
+        return await self._components_create("options")
 
-@item_management.route("/update-item-size/<item_id>", methods=["PUT"])
-async def update_item_size(item_id):
-    """_
-    Update an existing item size.
-    This endpoint will update an existing item size.
-    It will take the item_id as a path parameter
-    data should contain a list of size to be updated
-    expected data format:
-    {
-        "sizes": [
-            {
-                size_id: "12345", // optional - the ID of the size to be updated
-                "name": "Updated Size Name",
-                "size": "Updated Size",
-                "price": "20.00",
-                "status": "active"  # Optional, default is inactive
-            },
-            ...
-        ]
-    }
-    Note :
-     - the data should contain a list of sizes to be updated
-     - each size should have the same structure as the one used in create_item_size
-     - provide size_id for each size to update the existing item size
-     - if the existing item size does not exist, it will be added as a new size
-     - If the item size exists, it will update the existing item size.
-    It will return the updated item.
+    @endpoint("/create-item-size", methods=["POST"], operation="items.create_size")
+    async def create_size(self):
+        return await self._components_create("sizes")
 
-    If the item does not exist, it will return a 404 error.
-    If the update is successful, it will return a 200 status code.
-    If there is an error, it will return a 400 status code with the error message
-    """
+    @endpoint("/create-item-image", methods=["POST"], operation="items.create_image")
+    async def create_image(self):
+        return await self._components_create("images")
 
-    data = await request.get_json()
-    if not data or "sizes" not in data:
-        return await error_response("No options provided", 400)
-    return await _update_item_cmp(item_id, "sizes", ItemSize, data)
+    @endpoint("/update-item-option/<item_id>", methods=["PUT", "POST"], operation="items.update_option")
+    async def update_option(self, item_id):
+        return await self._components_update("options", item_id)
 
+    @endpoint("/update-item-size/<item_id>", methods=["PUT", "POST"], operation="items.update_size")
+    async def update_size(self, item_id):
+        return await self._components_update("sizes", item_id)
 
-@item_management.route("/update-item-image/<item_id>", methods=["PUT"])
-async def update_item_image(item_id):
-    """
-    Update an existing item image.
-    This endpoint will update an existing item image.
-    It will take the item_id as a path parameter
-    data should contain a list of image to be updated
-    expected data format:
-    {
-        "images": [
-            {
-                "image_id": "12345", // optional - the ID of the image to be
-                "url": "https://example.com/updated_image.jpg",
-                "sort_order": "1", // sort order of the image, will be used to display images in a specific order
-                "status": "active"  # Optional, default is inactive
-            },
-            ...
-        ]
-    }
-    Note :
-     - the data should contain a list of images to be updated
-     - each image should have the same structure as the one used in create_item_image
-     - provide image_id for each image to update the existing item image
-     - if the existing item image does not exist, it will be added as a new image
-     - If the item image exists, it will update the existing item image.
-    It will return the updated item.
+    @endpoint("/update-item-image/<item_id>", methods=["PUT", "POST"], operation="items.update_image")
+    async def update_image(self, item_id):
+        return await self._components_update("images", item_id)
 
-    If the item does not exist, it will return a 404 error.
-    If the update is successful, it will return a 200 status code.
-    If there is an error, it will return a 400 status code with the error message
-    """
-    data = await request.get_json()
-    if not data or "images" not in data:
-        return await error_response("No options provided", 400)
-    return await _update_item_cmp(item_id, "images", ItemImage, data)
+    @endpoint("/deactivate/<item_id>/option/<option_id>", methods=["PUT", "POST"], operation="items.deactivate_option")
+    async def deactivate_option(self, item_id, option_id):
+        return await self._component_deactivate("options", item_id, option_id)
 
+    @endpoint("/deactivate/<item_id>/size/<size_id>", methods=["PUT", "POST"], operation="items.deactivate_size")
+    async def deactivate_size(self, item_id, size_id):
+        return await self._component_deactivate("sizes", item_id, size_id)
 
-# --- Helper function to update item components (options, sizes, images) ---
-# This function is used to update item options, sizes, and images.
-async def _update_item_cmp(item_id, type, cls, data):
-    try:
-        item = ItemDAO.get({"item_id": item_id})
-        if not item:
-            return await error_response("Item not found", 404)
+    @endpoint("/deactivate/<item_id>/image/<image_id>", methods=["PUT", "POST"], operation="items.deactivate_image")
+    async def deactivate_image(self, item_id, image_id):
+        return await self._component_deactivate("images", item_id, image_id)
 
-        key_id = cls.get_table_id_name() if hasattr(cls, "get_table_id_name") else None
+    # ----- customization groups and choices (feature: customization) -------------------------------------------------------
 
-        # Normalize existing items to objects
-        existing_raw = getattr(item, type, []) or []
-        existing_items = [
-            cls.from_dict(x) if isinstance(x, dict) else x for x in existing_raw if x
-        ]
+    @endpoint("/<item_id>/customization-groups", methods=["GET"], operation="items.list_groups")
+    async def list_groups(self, item_id):
+        return await ok(item_logic.groups_sorted(self._item(item_id)), "Customization groups retrieved")
 
-        existing_by_id = {}
-        if key_id:
-            for obj in existing_items:
-                obj_id = getattr(obj, key_id, None)
-                if obj_id:
-                    existing_by_id[obj_id] = obj
+    @endpoint("/<item_id>/customization-groups", methods=["POST"], operation="items.create_group")
+    @require_feature("customization")
+    async def create_group(self, item_id):
+        data = await parse_body(Group)
+        group = item_logic.create_group(self._item(item_id), data)
+        return await created(group.to_dict(), "Customization group created successfully")
 
-        updated_items = []
+    @endpoint("/<item_id>/customization-groups/<group_id>", methods=["PUT", "POST"], operation="items.update_group")
+    @require_feature("customization")
+    async def update_group(self, item_id, group_id):
+        data = await parse_body(GroupPatch)
+        group = item_logic.update_group(self._item(item_id), group_id, data)
+        return await ok(group.to_dict(), "Customization group updated")
 
-        next_option_sort_order = None
-        if type == "options":
-            existing_vals = [
-                o.sort_order for o in existing_items if getattr(o, "sort_order", None) is not None
-            ]
-            next_option_sort_order = (max(existing_vals) + 1) if existing_vals else 0
+    @endpoint("/<item_id>/customization-groups/<group_id>", methods=["DELETE"], operation="items.deactivate_group")
+    @require_feature("customization")
+    async def deactivate_group(self, item_id, group_id):
+        item_logic.deactivate_group(self._item(item_id), group_id)
+        return await ok({"customization_group_id": group_id}, "Customization group deactivated")
 
-        for elt in data.get(type, []) or []:
-            if not isinstance(elt, dict):
-                continue
+    @endpoint("/<item_id>/customization-groups/<group_id>/choices", methods=["POST"], operation="items.create_choices")
+    @require_feature("customization")
+    async def create_choices(self, item_id, group_id):
+        entries = await entries_of(Choice)
+        added = item_logic.add_choices(self._item(item_id), group_id, entries)
+        return await created(added if len(added) > 1 else added[0], "Choice(s) created successfully")
 
-            # Skip empty/undefined rows
-            clean_elt = {
-                k: v for k, v in elt.items() if v not in [None, "", "undefined", "null"]
-            }
-
-            if not clean_elt:
-                continue
-
-            # Normalize status
-            status = str(clean_elt.get("status", "")).lower()
-            if status == "active":
-                clean_elt["status"] = ItemStatus.ACTIVE
+    @endpoint("/<item_id>/customization-groups/<group_id>/choices/bulk-update", methods=["PUT", "POST"], operation="items.bulk_update_choices")
+    @require_feature("customization")
+    async def bulk_update_choices(self, item_id, group_id):
+        """One write for any number of choices; an entry that fails is reported in `errors[]`, the rest still go through."""
+        try:
+            body = await request.get_json()
+        except Exception:  # noqa: BLE001
+            body = None
+        if not body:
+            raise ValidationFailed("No data provided")
+        entries, problems = [], []
+        for entry in body if isinstance(body, list) else [body]:
+            parsed = ChoicePatch.parse(entry) if isinstance(entry, dict) else None
+            if parsed is None or not parsed.ok:
+                problems.append({"entry": entry, "error": "; ".join(f"{e.field}: {e.message}" for e in parsed.errors) if parsed else "must be an object"})
             else:
-                clean_elt["status"] = ItemStatus.INACTIVE
-
-            # Ensure ID exists once
-            if key_id and not clean_elt.get(key_id):
-                clean_elt[key_id] = cls.generate_object_id()
-
-            obj_id = clean_elt.get(key_id) if key_id else None
-
-            if obj_id and obj_id in existing_by_id:
-                obj = existing_by_id[obj_id]
-
-                for key, value in clean_elt.items():
-                    setattr(obj, key, value)
-
-                updated_items.append(obj)
-            else:
-                new_obj = cls.from_dict(clean_elt)
-                if type == "options" and getattr(new_obj, "sort_order", None) is None:
-                    new_obj.sort_order = next_option_sort_order
-                    next_option_sort_order += 1
-                updated_items.append(new_obj)
-
-        # Important: replace the list, do not extend/append old removed rows
-        setattr(item, type, updated_items)
-
-        ItemDAO.save(item)
-
-        return await success_response(
-            f"{cls.__name__} updated successfully", item.to_dict(), 200
-        )
-
-    except Exception as e:
-        return await error_response(f"Error updating {cls.__name__}: {str(e)}", 400)
-
-
-# Update associated item
-# paramater is the item_id of the item to be updated
-# data should contain a list of item_ids to be associated with the item
-@item_management.route("/update-associated-item/<item_id>", methods=["PUT"])
-async def update_associated_item(item_id):
-    """
-    Update associated item.
-    This endpoint will update the associated item.
-    It will take the item_id as a path parameter
-    and the updated data as a JSON body.
-    {
-        "associated_item_ids": ["item_id_1", "item_id_2", ...]  # List of item IDs to associate
-        "action": "add"  # or "remove" to dissociate items
-    }
-    It will return the updated item data.
-    If the item does not exist, it will return a 404 error.
-    If the update is successful, it will return a 200 status code.
-    If there is an error, it will return a 400 status code with the error message
-    """
-    try:
-        data = await request.get_json()
-        if not data or "associated_item_ids" not in data:
-            return await error_response("No associated_item_ids provided", 400)
-        item = ItemDAO.get({"item_id": item_id})
-        if not item:
-            return await error_response("Item not found", 404)
-        action = data.get("action", "add")
-        match action:
-            case "add":
-                for assoc_id in data["associated_item_ids"]:
-                    if assoc_id not in item.related_items:
-                        item.related_items.append(assoc_id)
-            case "remove":
-                item.related_items = [
-                    i
-                    for i in item.related_items
-                    if i not in data["associated_item_ids"]
-                ]
-        ItemDAO.save(item)
-        return await success_response(
-            "Associated items updated successfully", item.to_dict(), 200
-        )
-    except Exception as e:
-        return await error_response(f"Error updating associated items: {str(e)}", 400)
-
-
-# --- Delete Item Endpoints ---
-
-
-@item_management.route("/delete/<item_id>", methods=["DELETE"])
-async def delete_item(item_id):
-    """
-    Delete an item.
-    This endpoint will delete an item.
-    It will take the item_id as a path parameter.
-    If the item does not exist, it will return a 404 error.
-    If the deletion is successful, it will return a 200 status code.
-    If there is an error, it will return a 400 status code with the error message
-    """
-    try:
-        item = ItemDAO.get({"item_id": item_id})
-        if not item:
-            return await error_response("Item not found", 404)
-        ItemDAO.delete(item)
-        return await success_response(
-            "Item deleted successfully", {"item_id": item_id}, 200
-        )
-    except Exception as e:
-        return await error_response(f"Error deleting item: {str(e)}", 400)
-
-
-# Deactivate item option or size
-# This endpoint is used to deactivate an item option or size
-# data should contain the item_id and the option or size to be deactivated
-@item_management.route("/deactivate/<item_id>/option/<option_id>", methods=["PUT"])
-async def deactivate_item_option(item_id, option_id):
-    """
-    Deactivate an item option.
-    This endpoint will deactivate an item option.
-    It will take the item_id and option_id as path parameters.
-    If the item does not exist, it will return a 404 error.
-    If the option does not exist, it will return a 404 error.
-    If the deactivation is successful, it will return a 200 status code.
-    If there is an error, it will return a 400 status code with the error message"""
-    if not item_id or not option_id:
-        return await error_response("Item ID and Option ID are required", 400)
-    return await deactivate_item_cmp(item_id, option_id, ItemOption, "options")
-
-
-@item_management.route("/deactivate/<item_id>/size/<size_id>", methods=["PUT"])
-async def deactivate_item_size(item_id, size_id):
-    """
-    Deactivate an item size.
-    This endpoint will deactivate an item size.
-    It will take the item_id and size_id as path parameters.
-    If the item does not exist, it will return a 404 error.
-    If the size does not exist, it will return a 404 error.
-    If the deactivation is successful, it will return a 200 status code.
-    If there is an error, it will return a 400 status code with the error message"""
-    if not item_id or not size_id:
-        return await error_response("Item ID and Size ID are required", 400)
-    return await deactivate_item_cmp(item_id, size_id, ItemSize, "sizes")
-
-
-@item_management.route("/deactivate/<item_id>/image/<image_id>", methods=["PUT"])
-async def deactivate_item_image(item_id, image_id):
-    """
-    Deactivate an item size.
-    This endpoint will deactivate an item size.
-    It will take the item_id and image_id as path parameters.
-    If the item does not exist, it will return a 404 error.
-    If the size does not exist, it will return a 404 error.
-    If the deactivation is successful, it will return a 200 status code.
-    If there is an error, it will return a 400 status code with the error message"""
-    if not item_id or not image_id:
-        return await error_response("Item ID and Image ID are required", 400)
-    return await deactivate_item_cmp(item_id, image_id, ItemImage, "images")
-
-
-# Deactivate item component (option, size, image)
-# This endpoint is used to deactivate an item component (option, size, image)
-# It will take the item_id, component_id, component class, and type as path parameters
-# item_id: The ID of the item
-# component_id: The ID of the component to be deactivated
-# component class: The class of the component (ItemOption, ItemSize, ItemImage)
-# type: The type of the component (options, sizes, images)
-async def deactivate_item_cmp(item_id, cmp_id, cls, type):
-    try:
-        item = ItemDAO.get({"item_id": item_id})
-        if not item:
-            return await error_response("Item not found", 404)
-        existing_cmp_items = getattr(item, type, [])
-        key_id = cls.get_table_id_name()
-        found = False
-        for cmp in existing_cmp_items:
-            if hasattr(cmp, key_id) and getattr(cmp, key_id) == cmp_id:
-                if hasattr(cmp, "status"):
-                    # Normalize status to ItemStatus.INACTIVE
-                    cmp.status = ItemStatus.INACTIVE
-                    found = True
-                    break
-        if not found:
-            return await error_response(
-                f"{cls.__name__} with id {cmp_id} not found", 404
-            )
-        setattr(item, type, existing_cmp_items)
-        ItemDAO.save(item)
-        return await success_response(
-            f"{cls.__name__} deactivated successfully", item.to_dict(), 200
-        )
-    except Exception as e:
-        return await error_response(f"Error deactivating {cls.__name__}: {str(e)}", 400)
-
-
-# --- List Item Endpoints ---
-def _parse_front_visible(args) -> bool | None:
-    """Return True/False if ?front_visible is set, or None to skip the filter."""
-    raw = args.get("front_visible")
-    if raw is None:
-        return None
-    return normalize_bool(raw, True)
-
-
-def _apply_front_visible_filter(items: list, front_visible: bool | None) -> list:
-    """Filter items by is_front_visible when the query param is present."""
-    if front_visible is None:
-        return items
-    return [item for item in items if item.is_front_visible == front_visible]
-
-
-@item_management.route("/list", methods=["GET"])
-async def list_items():
-    import base64 as _b64
-    import json as _json
-    try:
-        limit, cursor = parse_pagination_params(request.args)
-        front_visible = _parse_front_visible(request.args)
-        q = (request.args.get("q") or "").strip().lower()
-        status_filter = (request.args.get("status") or "").strip()
-
-        # Always sorted ascending by sort_order (name-alpha tiebreak when null/equal),
-        # so this always scans + sorts rather than using the unordered DynamoDB-paginated
-        # fast path — sort_order ordering must hold across pages, not just within one.
-        all_items = ItemDAO.scan()
-        if status_filter:
-            all_items = [i for i in all_items if (getattr(i, "status", "") or "") == status_filter]
-        all_items = _apply_front_visible_filter(all_items, front_visible)
-        if q:
-            all_items = [
-                i for i in all_items
-                if q in (getattr(i, "name", "") or "").lower()
-                or q in (getattr(i, "sku", "") or "").lower()
-            ]
-        all_items = _sort_items(all_items)
-
-        start = 0
-        if cursor:
-            try:
-                start = int(_json.loads(_b64.b64decode(cursor).decode()).get("offset", 0))
-            except Exception:
-                start = 0
-        page = all_items[start : start + limit]
-        next_cursor = None
-        if start + limit < len(all_items):
-            next_cursor = _b64.b64encode(_json.dumps({"offset": start + limit}).encode()).decode()
-
-        return await success_response(
-            "Items retrieved successfully",
-            [item.to_dict() for item in page],
-            200,
-            pagination=build_pagination(limit, cursor, next_cursor),
-        )
-    except Exception as e:
-        logger.error("Error in list_items: %s", e)
-        return await error_response(f"Error listing items: {str(e)}", 400)
-
-
-# List items by category name or ID
-# This endpoint is used to list items by category name or ID
-# If category_name is an ID, it will return items in that category
-# If category_name is a name, it will return items in that category
-# If no category is provided, it will return all items
-@item_management.route("/list/category/<category_id>", methods=["GET"])
-async def list_items_by_category_id(category_id):
-    import base64 as _b64
-    import json as _json
-    if not category_id:
-        return await error_response("Category ID is required", 400)
-    try:
-        limit, cursor = parse_pagination_params(request.args)
-        front_visible = _parse_front_visible(request.args)
-        # Full (unpaginated) fetch by category, sorted, then offset-cursor paginated —
-        # sort_order ordering must hold across pages, which a DynamoDB-paginated GSI
-        # query can't guarantee since sort_order isn't the GSI's sort key.
-        items = ItemDAO.find_by_attribute("category_id", category_id)
-        if not items:
-            category = CategoryDAO.find_by_attribute("name", category_id)
-            if not category:
-                return await error_response("Category not found", 404)
-            resolved_category_id = category[0].category_id if isinstance(category, list) else category.category_id
-            items = ItemDAO.find_by_attribute("category_id", resolved_category_id)
-
-        items = _apply_front_visible_filter(items, front_visible)
-        items = _sort_items(items)
-
-        start = 0
-        if cursor:
-            try:
-                start = int(_json.loads(_b64.b64decode(cursor).decode()).get("offset", 0))
-            except Exception:
-                start = 0
-        page = items[start : start + limit]
-        next_cursor = None
-        if start + limit < len(items):
-            next_cursor = _b64.b64encode(_json.dumps({"offset": start + limit}).encode()).decode()
-
-        return await success_response(
-            "Items retrieved successfully",
-            [item.to_dict() for item in page],
-            200,
-            pagination=build_pagination(limit, cursor, next_cursor),
-        )
-    except Exception as e:
-        return await error_response(f"Error listing items by category: {str(e)}", 400)
-
-
-@item_management.route("/list/available", methods=["GET"])
-async def list_available_items():
-    try:
-        limit, cursor = parse_pagination_params(request.args)
-        front_visible = _parse_front_visible(request.args)
-        items, next_cursor = ItemDAO.list_page(
-            limit=limit, cursor=cursor,
-            filter_attr="status", filter_value=ItemStatus.ACTIVE,
-        )
-        items = _apply_front_visible_filter(items, front_visible)
-        return await success_response(
-            "Available items retrieved successfully",
-            [item.to_dict() for item in items],
-            200,
-            pagination=build_pagination(limit, cursor, next_cursor),
-        )
-    except Exception as e:
-        return await error_response(f"Error listing available items: {str(e)}", 400)
-
-
-@item_management.route("/list/<item_id>/associate/available", methods=["GET"])
-async def list_available_associated_items(item_id):
-    """
-    List available associated items for a given item.
-    This endpoint will return a list of available associated items for a given item.
-    It will take the item_id as a path parameter.
-    If the item does not exist, it will return a 404 error.
-    If there are no associated items, it will return an empty list with a 200 status code.
-    If there is an error, it will return a 400 status code with the error message
-    """
-    try:
-        item = ItemDAO.get({"item_id": item_id})
-        if not item:
-            return await error_response("Item not found", 404)
-        associated_items = [
-            ItemDAO.get({"item_id": assoc_id}) for assoc_id in item.related_items
-        ]
-        if not associated_items:
-            return await success_response("No associated items found", [], 200)
-        available_associated_items = [
-            item.to_dict()
-            for item in associated_items
-            if item.status == ItemStatus.ACTIVE
-        ]
-        return await success_response(
-            "Available associated items retrieved successfully",
-            available_associated_items,
-            200,
-        )
-    except Exception as e:
-        return await error_response(
-            f"Error listing available associated items: {str(e)}", 400
-        )
-
-
-# @item_management.route('/list/item/discounted', methods=['GET'])
-# async def list_discounted_items():
-#     pass
-
-# @item_management.route('/list/related/<item_id>', methods=['GET'])
-# async def list_related_items(item_id):
-#     pass
-
-
-# --- Get Item Endpoints ---
-@item_management.route("/id/<item_id>", methods=["GET"])
-async def get_item(item_id):
-    """
-    Get an item by its ID.
-    This endpoint will retrieve an item by its ID.
-    It will take the item_id as a path parameter.
-    It will return the item data if found.
-    If the item does not exist, it will return a 404 error.
-    If there is an error, it will return a 400 status code with the error message
-    """
-    logger.debug(f"Fetching item with ID: {item_id}")
-    if not item_id:
-        return await error_response("Item ID is required", 400)
-    try:
-        item = ItemDAO.get({"item_id": item_id})
-        if not item:
-            return await error_response("Item not found", 404)
-        return await success_response(
-            "Item retrieved successfully", item.to_dict(), 200
-        )
-    except Exception as e:
-        return await error_response(f"Error retrieving item: {str(e)}", 400)
-
-
-@item_management.route("/sku/<sku>", methods=["GET"])
-async def get_item_by_sku(sku):
-    """
-    THis endpoint will retrieve an item by its SKU.
-    It will take the SKU as a path parameter.
-    It will return the item data if found.
-    If the item does not exist, it will return a 404 error.
-    If there is an error, it will return a 400 status code with the error message
-    """
-    if not sku:
-        return await error_response("SKU is required", 400)
-    try:
-        results = ItemDAO.get_by_secondary_key("SKUIndex", "sku", sku)
-        item = results[0] if results else None
-        if not item:
-            return await error_response("Item not found", 404)
-        return await success_response(
-            "Item retrieved successfully", item.to_dict(), 200
-        )
-    except Exception as e:
-        return await error_response(f"Error retrieving item by SKU: {str(e)}", 400)
-
-
-@item_management.route("/update/<item_id>/<status>", methods=["PUT"])
-async def update_item_status(item_id, status):
-    """
-    Update the status of an item.
-    This endpoint will update the status of an item.
-    It will take the item_id as a path parameter
-    and the status as a path parameter.
-    The status can be 'active', 'inactive', 'archived', or 'deleted'.
-    If the item does not exist, it will return a 404 error.
-    If the update is successful, it will return a 200 status code.
-    If there is an error, it will return a 400 status code with the error message
-    Args:
-        item_id (String): _The ID of the item to update_
-        status (String): _The status to update the item to. It can be 'active', 'inactive', 'archived', or 'deleted'_
-
-    Returns:
-        Json: _A JSON response with the updated item data or an error message_
-    """
-    if not item_id or not status:
-        return await error_response("Item ID and status are required", 400)
-    try:
-        item = ItemDAO.get({"item_id": item_id})
-        if not item:
-            return await error_response("Item not found", 404)
-        if item.status in [
-            ItemStatus.DELETED,
-            ItemStatus.SUSPENDED,
-            ItemStatus.ARCHIVED,
-        ]:
-            return await error_response("Cannot update status of a deleted item", 400)
-        # Normalize status to ItemStatus
-        match status.lower():
-            case "active":
-                item.status = ItemStatus.ACTIVE
-            case "inactive":
-                item.status = ItemStatus.INACTIVE
-            case "archived":
-                item.status = ItemStatus.ARCHIVED
-            case "deleted":
-                item.status = ItemStatus.DELETED
-            case _:
-                return await error_response("Invalid status", 400)
-        ItemDAO.save(item)
-        return await success_response(
-            "Item status updated successfully", item.to_dict(), 200
-        )
-    except Exception as e:
-        return await error_response(f"Error updating item status: {str(e)}", 400)
-
-
-# --- Search Item Endpoints ---
-# This endpoint is used to search for items by name or description
-# It should return a list of items that match the search criteria
-# The search can be done using a query parameter 'q'
-@item_management.route("/search?q=<query>", methods=["GET"])
-async def search_items(query):
-    """
-    Search for items by name or description.
-    This endpoint will search for items by name or description.
-    It will take a query parameter 'q' for the search term.
-    It will return a list of items that match the search criteria.
-    If there are no matching items, it will return an empty list with a 200 status code.
-    If there is an error, it will return a 400 status code with the error message
-    """
-    if not query:
-        return await error_response("Search query is required", 400)
-    try:
-        items = ItemDAO.search(query)
-        if not items:
-            return await success_response("No items found", [], 200)
-        return await success_response(
-            "Items retrieved successfully", [item.to_dict() for item in items], 200
-        )
-    except Exception as e:
-        return await error_response(f"Error searching items: {str(e)}", 400)
-
-
-# --- Customization Group Endpoints ---
-
-@item_management.route("/<item_id>/customization-groups", methods=["POST"])
-async def create_customization_group(item_id):
-    data = await request.get_json()
-    if not data:
-        return await error_response("No data provided", 400)
-    if not data.get("name"):
-        return await error_response("name is required", 400)
-    try:
-        item = ItemDAO.get({"item_id": item_id})
-        if not item:
-            return await error_response("Item not found", 404)
-
-        choices_data = data.get("choices", [])
-        choices = []
-        for c in choices_data:
-            choice = CustomizationChoice(
-                name=c.get("name"),
-                price_modifier=c.get("price_modifier", "0.00"),
-                sort_order=c.get("sort_order", 0),
-                status="active",
-            )
-            choices.append(choice)
-
-        group = CustomizationGroup(
-            name=data.get("name"),
-            type=data.get("type", "slot_fill"),
-            is_required=data.get("is_required", True),
-            min_quantity_per_choice=data.get("min_quantity_per_choice", 1),
-            max_quantity_per_choice=data.get("max_quantity_per_choice"),
-            sort_order=data.get("sort_order", 0),
-            status="active",
-            choices=choices,
-        )
-
-        existing_groups = getattr(item, "customization_groups", []) or []
-        existing_groups = [
-            CustomizationGroup.from_dict(g) if isinstance(g, dict) else g
-            for g in existing_groups
-        ]
-        existing_groups.append(group)
-        item.customization_groups = existing_groups
-        ItemDAO.save(item)
-        return await success_response("Customization group created successfully", group.to_dict(), 201)
-    except Exception as e:
-        return await error_response(f"Error creating customization group: {str(e)}", 400)
-
-
-@item_management.route("/<item_id>/customization-groups", methods=["GET"])
-async def list_customization_groups(item_id):
-    try:
-        item = ItemDAO.get({"item_id": item_id})
-        if not item:
-            return await error_response("Item not found", 404)
-        groups = getattr(item, "customization_groups", []) or []
-        groups_out = [g.to_dict() if hasattr(g, "to_dict") else g for g in groups]
-        groups_out.sort(key=lambda g: g.get("sort_order") or 0)
-        for g in groups_out:
-            (g.get("choices") or []).sort(key=lambda c: c.get("sort_order") or 0)
-        return await success_response("Customization groups retrieved", groups_out, 200)
-    except Exception as e:
-        return await error_response(f"Error retrieving customization groups: {str(e)}", 400)
-
-
-@item_management.route("/<item_id>/customization-groups/<group_id>", methods=["PUT"])
-async def update_customization_group(item_id, group_id):
-    data = await request.get_json()
-    if not data:
-        return await error_response("No data provided", 400)
-    try:
-        item = ItemDAO.get({"item_id": item_id})
-        if not item:
-            return await error_response("Item not found", 404)
-
-        groups = getattr(item, "customization_groups", []) or []
-        groups = [CustomizationGroup.from_dict(g) if isinstance(g, dict) else g for g in groups]
-        group = next((g for g in groups if g.customization_group_id == group_id), None)
-        if not group:
-            return await error_response("Customization group not found", 404)
-
-        immutable = {"customization_group_id", "choices"}
-        for key, value in data.items():
-            if key in immutable:
-                continue
-            if key == "is_required":
-                value = normalize_bool(value, True)
-            setattr(group, key, value)
-
-        item.customization_groups = groups
-        ItemDAO.save(item)
-        return await success_response("Customization group updated", group.to_dict(), 200)
-    except Exception as e:
-        return await error_response(f"Error updating customization group: {str(e)}", 400)
-
-
-@item_management.route("/<item_id>/customization-groups/<group_id>", methods=["DELETE"])
-async def deactivate_customization_group(item_id, group_id):
-    try:
-        item = ItemDAO.get({"item_id": item_id})
-        if not item:
-            return await error_response("Item not found", 404)
-
-        groups = getattr(item, "customization_groups", []) or []
-        groups = [CustomizationGroup.from_dict(g) if isinstance(g, dict) else g for g in groups]
-        group = next((g for g in groups if g.customization_group_id == group_id), None)
-        if not group:
-            return await error_response("Customization group not found", 404)
-
-        group.status = "inactive"
-        item.customization_groups = groups
-        ItemDAO.save(item)
-        return await success_response("Customization group deactivated", {"customization_group_id": group_id}, 200)
-    except Exception as e:
-        return await error_response(f"Error deactivating customization group: {str(e)}", 400)
-
-
-# --- Customization Choice Endpoints ---
-
-@item_management.route("/<item_id>/customization-groups/<group_id>/choices", methods=["POST"])
-async def create_customization_choices(item_id, group_id):
-    data = await request.get_json()
-    if not data:
-        return await error_response("No data provided", 400)
-    try:
-        item = ItemDAO.get({"item_id": item_id})
-        if not item:
-            return await error_response("Item not found", 404)
-
-        groups = getattr(item, "customization_groups", []) or []
-        groups = [CustomizationGroup.from_dict(g) if isinstance(g, dict) else g for g in groups]
-        group = next((g for g in groups if g.customization_group_id == group_id), None)
-        if not group:
-            return await error_response("Customization group not found", 404)
-
-        entries = data if isinstance(data, list) else [data]
-        created = []
-        for entry in entries:
-            if not entry.get("name"):
-                return await error_response("name is required for each choice", 400)
-            choice = CustomizationChoice(
-                name=entry.get("name"),
-                price_modifier=entry.get("price_modifier", "0.00"),
-                sort_order=entry.get("sort_order", 0),
-                status="active",
-            )
-            group.choices.append(choice)
-            created.append(choice.to_dict())
-
-        item.customization_groups = groups
-        ItemDAO.save(item)
-        return await success_response("Choice(s) created successfully", created if len(created) > 1 else created[0], 201)
-    except Exception as e:
-        return await error_response(f"Error creating choice: {str(e)}", 400)
-
-
-@item_management.route("/<item_id>/customization-groups/<group_id>/choices/<choice_id>", methods=["PUT"])
-async def update_customization_choice(item_id, group_id, choice_id):
-    data = await request.get_json()
-    if not data:
-        return await error_response("No data provided", 400)
-    try:
-        item = ItemDAO.get({"item_id": item_id})
-        if not item:
-            return await error_response("Item not found", 404)
-
-        groups = getattr(item, "customization_groups", []) or []
-        groups = [CustomizationGroup.from_dict(g) if isinstance(g, dict) else g for g in groups]
-        group = next((g for g in groups if g.customization_group_id == group_id), None)
-        if not group:
-            return await error_response("Customization group not found", 404)
-
-        choices = [CustomizationChoice.from_dict(c) if isinstance(c, dict) else c for c in group.choices]
-        choice = next((c for c in choices if c.choice_id == choice_id), None)
-        if not choice:
-            return await error_response("Choice not found", 404)
-
-        for key, value in data.items():
-            if key == "choice_id":
-                continue
-            setattr(choice, key, value)
-
-        group.choices = choices
-        item.customization_groups = groups
-        ItemDAO.save(item)
-        return await success_response("Choice updated", choice.to_dict(), 200)
-    except Exception as e:
-        return await error_response(f"Error updating choice: {str(e)}", 400)
-
-
-@item_management.route("/<item_id>/customization-groups/<group_id>/choices/bulk-update", methods=["PUT"])
-async def bulk_update_customization_choices(item_id, group_id):
-    """Replace or patch multiple choices in a single write.
-
-    Body: list of choice objects. Each entry must include `choice_id`.
-    - If `choice_id` matches an existing choice, that choice is patched.
-    - If `choice_id` is absent or "new", a new choice is created.
-    Unknown choice_ids return a per-entry error without aborting others.
-    One DynamoDB write regardless of how many choices are touched.
-    """
-    data = await request.get_json()
-    if not data:
-        return await error_response("No data provided", 400)
-    entries = data if isinstance(data, list) else [data]
-    try:
-        item = ItemDAO.get({"item_id": item_id})
-        if not item:
-            return await error_response("Item not found", 404)
-
-        groups = getattr(item, "customization_groups", []) or []
-        groups = [CustomizationGroup.from_dict(g) if isinstance(g, dict) else g for g in groups]
-        group = next((g for g in groups if g.customization_group_id == group_id), None)
-        if not group:
-            return await error_response("Customization group not found", 404)
-
-        choices = [CustomizationChoice.from_dict(c) if isinstance(c, dict) else c for c in group.choices]
-        choices_by_id = {c.choice_id: c for c in choices}
-
-        updated = []
-        created = []
-        errors = []
-
-        for entry in entries:
-            cid = entry.get("choice_id")
-            if not cid or cid == "new":
-                if not entry.get("name"):
-                    errors.append({"entry": entry, "error": "name is required for new choices"})
-                    continue
-                choice = CustomizationChoice(
-                    name=entry.get("name"),
-                    price_modifier=entry.get("price_modifier", "0.00"),
-                    sort_order=entry.get("sort_order", 0),
-                    status=entry.get("status", "active"),
-                )
-                choices.append(choice)
-                created.append(choice.to_dict())
-            elif cid in choices_by_id:
-                choice = choices_by_id[cid]
-                for key, value in entry.items():
-                    if key == "choice_id":
-                        continue
-                    setattr(choice, key, value)
-                updated.append(choice.to_dict())
-            else:
-                errors.append({"choice_id": cid, "error": "Choice not found"})
-
-        group.choices = choices
-        item.customization_groups = groups
-        ItemDAO.save(item)
-        return await success_response(
-            "Bulk update complete",
-            {"updated": updated, "created": created, "errors": errors},
-            200,
-        )
-    except Exception as e:
-        return await error_response(f"Error bulk-updating choices: {str(e)}", 400)
-
-
-@item_management.route("/<item_id>/customization-groups/<group_id>/choices/<choice_id>", methods=["DELETE"])
-async def deactivate_customization_choice(item_id, group_id, choice_id):
-    try:
-        item = ItemDAO.get({"item_id": item_id})
-        if not item:
-            return await error_response("Item not found", 404)
-
-        groups = getattr(item, "customization_groups", []) or []
-        groups = [CustomizationGroup.from_dict(g) if isinstance(g, dict) else g for g in groups]
-        group = next((g for g in groups if g.customization_group_id == group_id), None)
-        if not group:
-            return await error_response("Customization group not found", 404)
-
-        choices = [CustomizationChoice.from_dict(c) if isinstance(c, dict) else c for c in group.choices]
-        choice = next((c for c in choices if c.choice_id == choice_id), None)
-        if not choice:
-            return await error_response("Choice not found", 404)
-
-        choice.status = "inactive"
-        group.choices = choices
-        item.customization_groups = groups
-        ItemDAO.save(item)
-        return await success_response("Choice deactivated", {"choice_id": choice_id}, 200)
-    except Exception as e:
-        return await error_response(f"Error deactivating choice: {str(e)}", 400)
-
-
-@item_management.route("/bulk-create", methods=["POST"])
-async def bulk_create_items():
-    try:
-        data = await request.get_json()
-        if not data:
-            return await error_response("No data provided", 400)
-        entries = data if isinstance(data, list) else [data]
-        if not entries:
-            return await error_response("No items provided", 400)
-        created = []
-        next_sort_order_by_category = {}
-        for entry in entries:
-            if not entry.get("item_id"):
-                entry["item_id"] = Item.generate_object_id()
-            entry["is_taxable"] = normalize_bool(entry.get("is_taxable", True), True)
-            item = Item.from_dict(entry)
-            if item.sort_order is None:
-                if item.category_id not in next_sort_order_by_category:
-                    next_sort_order_by_category[item.category_id] = _next_item_sort_order(item.category_id)
-                item.sort_order = next_sort_order_by_category[item.category_id]
-                next_sort_order_by_category[item.category_id] += 1
-            _assign_option_append_sort_order(item.options)
-            ItemDAO.create(item)
-            created.append(item.to_dict())
-        return await success_response(f"{len(created)} item(s) created successfully", {"created": created, "errors": []}, 201)
-    except Exception as e:
-        logger.error("Error in bulk_create_items: %s", e)
-        return await error_response(f"Error bulk creating items: {str(e)}", 400)
-
-
-@item_management.route("/bulk-update", methods=["PUT"])
-async def bulk_update_items():
-    try:
-        data = await request.get_json()
-        if not data:
-            return await error_response("No data provided", 400)
-        entries = data if isinstance(data, list) else [data]
-        if not entries:
-            return await error_response("No items provided", 400)
-        updated = []
-        errors = []
-        for entry in entries:
-            item_id = entry.get("item_id")
-            if not item_id:
-                errors.append({"entry": entry, "error": "item_id is required"})
-                continue
-            item = ItemDAO.get({"item_id": item_id})
-            if not item:
-                errors.append({"item_id": item_id, "error": "Item not found"})
-                continue
-            for key, value in entry.items():
-                if key in ("is_taxable", "is_front_visible"):
-                    value = normalize_bool(value, True)
-                setattr(item, key, value)
-            ItemDAO.save(item)
-            updated.append(item.to_dict())
-        result = {"updated": updated}
-        if errors:
-            result["errors"] = errors
-        return await success_response(f"{len(updated)} item(s) updated successfully", result)
-    except Exception as e:
-        logger.error("Error in bulk_update_items: %s", e)
-        return await error_response(f"Error bulk updating items: {str(e)}", 400)
+                entries.append(parsed.data)
+        result = item_logic.bulk_update_choices(self._item(item_id), group_id, entries, problems)
+        return await ok(result, "Bulk update complete")
+
+    @endpoint("/<item_id>/customization-groups/<group_id>/choices/<choice_id>", methods=["PUT", "POST"], operation="items.update_choice")
+    @require_feature("customization")
+    async def update_choice(self, item_id, group_id, choice_id):
+        data = await parse_body(ChoicePatch)
+        return await ok(item_logic.update_choice(self._item(item_id), group_id, choice_id, data).to_dict(), "Choice updated")
+
+    @endpoint("/<item_id>/customization-groups/<group_id>/choices/<choice_id>", methods=["DELETE"], operation="items.deactivate_choice")
+    @require_feature("customization")
+    async def deactivate_choice(self, item_id, group_id, choice_id):
+        item_logic.deactivate_choice(self._item(item_id), group_id, choice_id)
+        return await ok({"choice_id": choice_id}, "Choice deactivated")
+
+
+item_management = ItemHandler()

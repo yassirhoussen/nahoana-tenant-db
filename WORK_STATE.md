@@ -2,6 +2,24 @@
 
 ## Resume here
 
+**Update (2026-12-13):** tenant provisioning is one command: `scripts/provision_all.py` (tenant + keys + users from
+`deploy/tenants/*.json`; missing keys generated with hex-128 strength and recorded in `tenants.keys.json`; a tenant with no
+users gets the default master user `yha`, SUPER_ADMIN, mfa email). Guide with every field: `docs/HOWTO/HOWTO_CREATE_TENANT.md`.
+Category API verified live on the test function (alpha/beta). Still open: live check scripts read `.tenant-keys/` not the keys JSON;
+API_CONTRACT.md copy to the consumer repos; nothing committed.
+
+**Owner rule (2026-12-09):** no customer yet, so handlers may be left broken. Each phase flags the handlers it leaves un-updated in `docs/HANDLER_UPDATE_BACKLOG.md`; all are updated together after the last phase (proposed: before Phase 9) to one new API schema and handler template, drafted in `docs/new/API_HANDLER_STANDARD.md` (owner decisions S1-S6 pending), with the `BaseHandler` class specified in `docs/new/BASE_HANDLER_SPEC.md` (S7, implemented in that pass).
+
+**Update (2026-12-09):** Phase 4 steps 4.1–4.7 are built and tested offline
+(12 suites pass on moto); step 4.1 is committed (`3ccb240`), the rest is
+uncommitted. Nothing deployed. Resume at `docs/multi-tenancy/PHASE_04_STAFF_AUTH_SHARED_CONSOLE.md`
+(decisions 4.D5–4.D12, open questions 4.Q6 and 4.Q10–4.Q12) and the Phase 4
+follow-up line in `TODO.md` (deploy checklist: setup-db, backfill, slugs, IAM,
+`X_API_KEY_CONSOLE`). Next: commit when the owner asks; send
+`nahoana-tenant-admin/docs/NAHOANA_TENANT_DB_REQUIREMENTS_FOR_ADMIN.md` (updated)
+for the confirmations; live checks on the test function; then Phase 4B (audit
+log) or 5.
+
 **Project state (2026-12-07):** Phases 0 (seed), 1 (tenant foundation) and
 **2 (tenant settings and branding)** are done and pushed to `main`
 (Phases 0–1: `9f6ecf7`, `f5e2e1b`; Phase 2: `181f98e`).
@@ -89,6 +107,12 @@ answers before that work.
    deferred by the owner (Phase 1 record, 1.4).
 
 ## Session log
+
+### 2026-12-09: Phase 4 steps 4.2–4.7
+- New: `src/business_logic/auth_logic.py` (slug resolution, login, OTP challenge, tokens, refresh, lockout, limits, reset), `user_logic.py` (claims, rank guards, last admin, session ending), `src/config/route_roles.py`, `src/handlers/tenant_management.py`, `src/utils/features.py`, `password_rules.py`, `src/services/staff_email.py`; models `TenantSlug`, `StaffSession`, `AuthAttempt`, `UserClaim` (+ DAOs); `dynamodb_service.update_item`, `transact_write`, `enable_ttl`; scripts `tenant_users.py`, `backfill_user_claims.py`; `provision_tenant.py --slug`.
+- Changed: `check_api_key()` (console branch, token validation, role table), `user_management.py` (rewritten again), `Tenant` (`slug`, `config_version`), `User` (login-tracking fields), VIEWER guards in `order_management.py` / `analytics.py`, IAM policies, `API_CONTRACT.md` v7.8, `CLAUDE.md`.
+- Decision worth knowing: staff calls use `g.api_scope = "admin"` (4.D5).
+- Tests: new `test_staff_auth`, `test_route_roles`, `test_user_scripts`; `test_user_routes` and `test_provision_tenant` extended. All 12 pass.
 
 ### 2026-12-07: Phase 0, seed
 - Cloned the empty remote. Extracted `git archive e180593` from
@@ -416,3 +440,16 @@ answers before that work.
   to `nahoana-tenant-admin/docs/NAHOANA_TENANT_DB_REQUIREMENTS_FOR_ADMIN.md`;
   update it at each Phase 4 step). Claim rows move from step 4.3 to the
   start of 4.3's user work (needs the user model change first).
+- 2026-12-09: `nahoana-tenant-admin` answered the Phase 4 open questions; owner approved
+  password reset keyed by workspace + username. Built as step 4.8 (decision 4.D13): forgot/reset by
+  username (limit per workspace + username, hashed key, 30-min code, 5 wrong codes kill it, 1 s
+  floor), set-password link `/t/<slug>/auth/reset-password?username=&reset_code=`,
+  `GET /users/password-rules`, same-as-current refusal, username rule 3-64 `[A-Za-z0-9._-]`,
+  `override-items`/`override-address` ADMIN. Contract v7.9; replies to C1-C12 are in
+  `docs/multi-tenancy/STAFF_AUTH_OPEN_QUESTIONS_FOR_ADMIN.md`. Next: deploy the test function
+  and create `alpha` / `beta` (each AWS step needs the owner's go-ahead).
+- 2026-12-09: sort_order gate (4.D14) and Phase 4B audit log built, offline-tested, not deployed:
+  `AuditEvents` / `PlatformAuditEvents`, `src/utils/audit.py`, `BaseDAO.save_with`, `GET /api/audit/events`
+  (+ export, platform read), events for auth, passwords, users, payments, audit access. Orders, refunds,
+  credit, invoices, tenant changes wait for the handler pass (backlog). Contract v7.10. Next: owner review,
+  then the AWS steps (test deploy, `alpha` / `beta`) when approved.

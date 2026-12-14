@@ -1,396 +1,178 @@
-from quart import Blueprint, request
-from collections import defaultdict
-from datetime import datetime, date, time, timedelta
-from decimal import Decimal
+"""
+Markets: the third handler on BaseHandler (docs/new/MARKET_BASE_HANDLER.md).
 
-from src.utils.response import success_response, error_response
-from src.utils.utils import parse_pagination_params, build_pagination
-from src.utils.address_calc import geocode_address
+list, get, create and update (and the schemas) come from BaseHandler and the Market model; the date and geocoding rules
+live in src/business_logic/market_logic.py. What is specific to markets: typed nested fields (location, extra dates,
+messages), geocoding on create and when an address changes, `/active` and `/available-dates/<id>`.
+Mounted at /api/markets (and /api/v1/markets) from src/config/route_manifest.json.
 
-from src.models.market import Market
-from src.models.constants import MarketStatus
-
+URLs and roles are those of the handler this replaces. What changes for a caller:
+  - a body field the API doesn't know, a bad date, a weekday outside 0-6 or a malformed location / extra date /
+    message is refused (400 VALIDATION_FAILED, per-field `errors[]`), where it used to be stored unchecked or fail with 500;
+  - `status` is `Active` or `Inactive` (any letter case is accepted and stored in that form); `market_type` one of
+    seasonal, permanent, pop-up;
+  - `end_date` is not before `start_date`; `cutoff_day` and `cutoff_hour` go together;
+  - update also accepts `messages` (it silently ignored them); other unknown fields are refused, not ignored;
+  - `POST /create` still accepts one object or an array (an array is all-or-nothing and answers a list);
+  - records no longer carry `tenant_id`; list takes `?sort=` / `?order=` and refuses unknown query parameters (`400`).
+There is no delete route (markets are switched off with `status = "Inactive"`), as before.
+"""
+from src.business_logic import market_logic
 from src.dao.market_dao import MarketDAO
-import logging
-logger = logging.getLogger(__name__)
+from src.exceptions import ValidationFailed
+from src.handlers.base_handler import BaseHandler, endpoint
+from src.models.constants import MarketStatus, MarketType
+from src.models.market import Market
+from src.utils.lookup import Lookup
+from src.utils.response import created, error_response, ok
+from src.utils.schema import Bool, Coordinate, Date, Enum, FieldError, Int, ListOf, Obj, Str
 
-market_management = Blueprint("market_management", __name__)
+STATUS = Enum(MarketStatus, ignore_case=True)
+MESSAGE_TYPES = ("info", "warning", "alert")
 
-
-################
-# UTILITY METHOD
-################
-_ADDRESS_DIFF_FIELDS = ("civic_number", "street_name", "town", "postal_code", "province", "country")
-
-
-def _address_changed(old_location, new_location):
-    """Returns True if any address field that affects geocoding has changed."""
-    if not old_location or not new_location:
-        return True
-    for field in _ADDRESS_DIFF_FIELDS:
-        if str(old_location.get(field, "")).strip().lower() != str(new_location.get(field, "")).strip().lower():
-            return True
-    return False
-
-
-async def _geocode_location(location: dict) -> dict:
-    """
-    Attempts to geocode the location dict in-place.
-    Sets geocode_source to 'nominatim' on success, leaves coords empty on failure.
-    Always returns the location dict.
-    """
-    if location.get("latitude") and location.get("longitude"):
-        location.setdefault("geocode_source", "payload")
-        return location
-    try:
-        lat, lon = await geocode_address(location)
-        location["latitude"] = lat
-        location["longitude"] = lon
-        location["geocode_source"] = "nominatim"
-    except Exception as geo_err:
-        logger.error(f"Market geocoding failed (non-blocking): {geo_err}")
-        location["geocode_source"] = ""
-    return location
+LOCATION = Obj(
+    required=True,
+    address_id=Str(max_length=64, nullable=True),
+    civic_number=Str(max_length=30, nullable=True),
+    street_name=Str(max_length=120, nullable=True),
+    town=Str(max_length=120, nullable=True),
+    province=Str(max_length=120, nullable=True),
+    postal_code=Str(max_length=20, nullable=True),
+    country=Str(max_length=120, nullable=True),
+    latitude=Coordinate(90, nullable=True),
+    longitude=Coordinate(180, nullable=True),
+    geocode_source=Str(max_length=20, nullable=True),
+)
+EXTRA_DATE = Obj(date=Date(required=True), label=Str(max_length=120, nullable=True), hours=Str(max_length=100, nullable=True))
+MESSAGE = Obj(
+    message_id=Str(max_length=64, nullable=True),
+    title=Str(max_length=200, nullable=True),
+    body=Str(max_length=2000, nullable=True),
+    type=Enum(MESSAGE_TYPES, nullable=True),
+    start_date=Date(nullable=True),
+    end_date=Date(nullable=True),
+    target_dates=ListOf(Date(), max_items=366, nullable=True),
+    is_active=Bool(nullable=True),
+    created_at=Str(max_length=40, nullable=True),
+    updated_at=Str(max_length=40, nullable=True),
+)
 
 
-def parse_date(value):
-    if not value:
-        return None
-    if isinstance(value, date):
-        return value
-    return datetime.fromisoformat(value).date()
-
-
-def normalize_market_payload(data):
-    return {
-        "market_id": data.get("market_id"),
-        "name": data.get("name"),
-        "status": data.get("status", MarketStatus.ACTIVE),
-        "start_date": data.get("start_date"),
-        "end_date": data.get("end_date"),
-        "operation_days": data.get("operation_days", []),
-        "hours": data.get("hours"),
-        "cutoff_day": data.get("cutoff_day"),
-        "cutoff_hour": data.get("cutoff_hour"),
-        "location": data.get("location", {}),
-        "extra_dates": data.get("extra_dates", []),
-        "excluded_dates": data.get("excluded_dates", []),
-        "market_type": data.get("market_type"),
-        "notes": data.get("notes", []),
-        "messages": data.get("messages", []),
+class MarketHandler(BaseHandler):
+    blueprint_name = "market_management"
+    model = Market
+    dao = MarketDAO
+    field_rules = {
+        "name": Str(required=True, allow_blank=False, max_length=120),
+        "status": STATUS,
+        "market_type": Enum(MarketType),
+        "start_date": Date(required=True),
+        "end_date": Date(required=True),
+        "operation_days": ListOf(Int(min=0, max=6), max_items=7, required=True),   # Python weekdays: Monday=0 ... Sunday=6
+        "hours": Str(max_length=100, nullable=True),
+        "cutoff_day": Int(min=0, max=6, coerce=True, nullable=True),
+        "cutoff_hour": Int(min=0, max=23, coerce=True, nullable=True),
+        "location": LOCATION,
+        "extra_dates": ListOf(EXTRA_DATE, max_items=366),
+        "excluded_dates": ListOf(Date(), max_items=366),
+        "notes": ListOf(Str(max_length=1000), max_items=100),
+        "messages": ListOf(MESSAGE, max_items=100),
     }
+    searchable = ("name",)
+    filters = ("status", "market_type")
+    sortable = ("name", "start_date", "end_date", "status")
+    default_sort = ("name",)
+    exposes = ("list", "get", "create", "update")
+    lookups = {"status": Lookup(values=STATUS.allowed)}
+    ecom_verbs = ("list",)                  # the storefront key lists markets, as before
+    label = "Market"
+    resource = "markets"
 
+    # ----- rules across fields -----------------------------------------------------------------------
 
-def is_past_cutoff(target_date, cutoff_day, cutoff_hour):
-    """
-    cutoff_day uses Python weekday:
-    Monday=0, Tuesday=1, Wednesday=2, Thursday=3, Friday=4, Saturday=5, Sunday=6
-    """
-    if cutoff_day is None or cutoff_hour is None:
-        return False
+    def build(self, data):
+        market = super().build(data)
+        self.check(market)
+        return market
 
-    now = datetime.now()
+    def apply(self, record, data):
+        super().apply(record, data)
+        self.check(record)
 
-    days_back = (target_date.weekday() - int(cutoff_day)) % 7
-    cutoff_date = target_date - timedelta(days=days_back)
+    def check(self, market):
+        if market.start_date and market.end_date and market.end_date < market.start_date:
+            raise ValidationFailed("end_date must not be before start_date")
+        if (market.cutoff_day is None) != (market.cutoff_hour is None):
+            raise ValidationFailed("cutoff_day and cutoff_hour go together: send both or neither")
 
-    cutoff_dt = datetime.combine(cutoff_date, time(hour=int(cutoff_hour), minute=0))
+    # ----- geocoding (async, so ahead of the sync build / apply hooks) --------------------------------
 
-    return now > cutoff_dt
+    async def create_record(self, data):
+        if data.get("location") is not None:
+            data = {**data, "location": await market_logic.resolve_location(data["location"])}
+        return await super().create_record(data)
 
+    async def update_record(self, record_id, data, expected=None):
+        if data.get("location") is not None:
+            current = self.dao.get({self.id_field: record_id})
+            if current:
+                old = current.location.to_dict() if current.location else {}
+                data = {**data, "location": await market_logic.resolve_location(data["location"], old)}
+        return await super().update_record(record_id, data, expected)
 
-def generate_available_dates(market):
-    start = parse_date(market.start_date)
-    end = parse_date(market.end_date)
+    async def _create_view(self):
+        """One object, or an array (all-or-nothing: every entry is checked and built before any is saved)."""
+        body = await self.read_body()
+        if not isinstance(body, list):
+            return await super()._create_view()
+        if not body:
+            return await error_response("No data provided", 400)
+        if (problem := await self._too_many(body)) is not None:
+            return problem
+        problems, valid = [], []
+        for index, entry in enumerate(body):
+            parsed = self.create_schema.parse(entry)
+            problems += [FieldError(f"[{index}].{e.field}".rstrip("."), e.code, e.message) for e in parsed.errors]
+            valid.append(parsed.data)
+        if problems:
+            return await self._invalid(problems)
+        records = []
+        for data in valid:
+            data["location"] = await market_logic.resolve_location(data["location"])
+            records.append(self.build(data))
+        for record in records:
+            self.dao.save(record)
+            self._tag(record)
+        return await created(self._dump_all(records), "Market record(s) created successfully")
 
-    if not start or not end:
-        return []
+    # ----- reads that compute ------------------------------------------------------------------------
 
-    operation_days = set(int(day) for day in (market.operation_days or []))
-
-    excluded = set()
-    for entry in market.excluded_dates or []:
-        if isinstance(entry, dict):
-            excluded.add(entry.get("date"))
-        else:
-            excluded.add(entry)
-
-    available = []
-
-    current = start
-    while current <= end:
-        iso_date = current.isoformat()
-
-        if (
-            current.weekday() in operation_days
-            and iso_date not in excluded
-            and not is_past_cutoff(current, market.cutoff_day, market.cutoff_hour)
-        ):
-            available.append(
-                {
-                    "date": iso_date,
-                    "label": market.name,
-                    "hours": market.hours,
-                    "type": "regular",
-                }
-            )
-
-        current += timedelta(days=1)
-
-    for extra in market.extra_dates:
-        extra_date = extra.date
-        if not extra_date:
-            continue
-
-        target = parse_date(extra_date)
-
-        if (
-            start <= target <= end
-            and extra_date not in excluded
-            and not is_past_cutoff(target, market.cutoff_day, market.cutoff_hour)
-        ):
-            available.append(
-                {
-                    "date": extra_date,
-                    "label": extra.label or market.name,
-                    "hours": extra.hours or market.hours,
-                    "type": "extra",
-                }
-            )
-
-    available = sorted(
-        {item["date"]: item for item in available}.values(), key=lambda x: x["date"]
-    )
-    return available
-
-
-def get_active_market_messages(market):
-    today = datetime.now().date()
-    active = []
-
-    for msg in market.messages:
-        if not msg.is_active:
-            continue
-
-        start = parse_date(msg.start_date)
-        end = parse_date(msg.end_date)
-
-        if start and today < start:
-            continue
-
-        if end and today > end:
-            continue
-
-        active.append(msg.to_dict())
-
-    return active
-
-
-#################
-# API METHOD
-#################
-@market_management.route("/list", methods=["GET"])
-async def market_list():
-    import base64 as _b64
-    import json as _json
-    try:
-        limit, cursor = parse_pagination_params(request.args)
-        q = (request.args.get("q") or "").strip().lower()
-        status_filter = (request.args.get("status") or "").strip()
-
-        if not q and not status_filter:
-            markets, next_cursor = MarketDAO.list_page(limit=limit, cursor=cursor)
-            return await success_response(
-                "Markets retrieved successfully",
-                [market.to_dict() for market in markets],
-                200,
-                pagination=build_pagination(limit, cursor, next_cursor),
-            )
-
-        all_markets = MarketDAO.scan()
-        if status_filter:
-            all_markets = [m for m in all_markets if (getattr(m, "status", "") or "") == status_filter]
-        if q:
-            all_markets = [m for m in all_markets if q in (getattr(m, "name", "") or "").lower()]
-
-        start = 0
-        if cursor:
-            try:
-                start = int(_json.loads(_b64.b64decode(cursor).decode()).get("offset", 0))
-            except Exception:
-                start = 0
-        page = all_markets[start : start + limit]
-        next_cursor = None
-        if start + limit < len(all_markets):
-            next_cursor = _b64.b64encode(_json.dumps({"offset": start + limit}).encode()).decode()
-
-        return await success_response(
-            "Markets retrieved successfully",
-            [m.to_dict() for m in page],
-            200,
-            pagination=build_pagination(limit, cursor, next_cursor),
-        )
-    except Exception as e:
-        return await error_response(f"Error retrieving markets: {str(e)}", 500)
-
-
-@market_management.route("/active", methods=["GET"])
-async def active_market():
-    try:
-        markets = MarketDAO.get_all()
-        active_markets = []
-        for market in markets or []:
+    @endpoint("/active", methods=["GET"], operation="markets.active")
+    async def active(self):
+        """Active markets with their pickup dates and live messages (not paginated)."""
+        found = []
+        for market in self.records():
             if str(market.status).lower() != str(MarketStatus.ACTIVE).lower():
                 continue
-            market_data = market.to_dict()
-            market_data["available_dates"] = generate_available_dates(market)
-            market_data["messages"] = get_active_market_messages(market)
-            active_markets.append(market_data)
+            shown = self.response_schema.dump(market)
+            shown["available_dates"] = market_logic.generate_available_dates(market)
+            shown["messages"] = market_logic.active_messages(market)
+            found.append(shown)
+        return await ok(found, "Active markets retrieved successfully")
 
-        return await success_response(
-            "Active markets retrieved successfully", active_markets, 200
-        )
-    except Exception as e:
-        return await error_response(f"Error retrieving active markets: {str(e)}", 500)
-
-
-@market_management.route("/id/<market_id>", methods=["GET"])
-async def market_by_id(market_id):
-    try:
-        market = MarketDAO.get({"market_id": market_id})
-
+    @endpoint("/available-dates/<market_id>", methods=["GET"], operation="markets.available_dates")
+    async def available_dates(self, market_id):
+        market = self.dao.get({"market_id": market_id})
         if not market:
-            return await error_response("Market not found", 404)
-
-        return await success_response(
-            "Market retrieved successfully", market.to_dict(), 200
-        )
-    except Exception as e:
-        return await error_response(f"Error retrieving market: {str(e)}", 500)
-
-
-@market_management.route("/create", methods=["POST"])
-async def create():
-    try:
-        data = await request.get_json()
-        if not data:
-            return await error_response("Invalid JSON payload", 400)
-        records = data if isinstance(data, list) else [data]
-        created = []
-        required_fields = [
-            "name",
-            "start_date",
-            "end_date",
-            "operation_days",
-            "location",
-        ]
-        for record in records:
-            missing = [
-                field
-                for field in required_fields
-                if field not in record or record.get(field) in [None, ""]
-            ]
-            if missing:
-                return await error_response(
-                    f"Missing required fields: {', '.join(missing)}", 400
-                )
-            market_data = normalize_market_payload(record)
-            if market_data.get("location"):
-                market_data["location"] = await _geocode_location(market_data["location"])
-            market = Market(**market_data)
-            MarketDAO.save(market)
-            created.append(market.to_dict())
-        return await success_response(
-            "Market record(s) created successfully",
-            created if isinstance(data, list) else created[0],
-            201,
-        )
-    except Exception as e:
-        return await error_response(f"Error creating market: {str(e)}", 500)
-    except Exception as e:
-        return await error_response(f"Error creating market: {str(e)}", 500)
-
-
-@market_management.route("/update/<market_id>", methods=["PUT"])
-async def update(market_id):
-    try:
-        data = await request.get_json()
-
-        if not data:
-            return await error_response("Invalid JSON payload", 400)
-
-        market = MarketDAO.get({"market_id": market_id})
-
-        if not market:
-            return await error_response("Market not found", 404)
-
-        allowed_fields = [
-            "name",
-            "status",
-            "start_date",
-            "end_date",
-            "operation_days",
-            "hours",
-            "cutoff_day",
-            "cutoff_hour",
-            "location",
-            "extra_dates",
-            "excluded_dates",
-            "market_type",
-            "notes",
-        ]
-
-        for field in allowed_fields:
-            if field in data:
-                if field == "location":
-                    new_location = data.get("location") or {}
-                    old_location = market.location.to_dict() if market.location else {}
-                    if _address_changed(old_location, new_location):
-                        new_location = await _geocode_location(new_location)
-                    else:
-                        # Preserve existing coords — address unchanged
-                        new_location.setdefault("latitude", old_location.get("latitude", ""))
-                        new_location.setdefault("longitude", old_location.get("longitude", ""))
-                        new_location.setdefault("geocode_source", old_location.get("geocode_source", ""))
-                    market.location = new_location  # converted to an Address by Market.location
-                else:
-                    setattr(market, field, data.get(field))
-
-        market.updated_at = datetime.now()
-
-        MarketDAO.save(market)
-
-        return await success_response(
-            "Market updated successfully", market.to_dict(), 200
-        )
-
-    except Exception as e:
-        return await error_response(f"Error updating market: {str(e)}", 500)
-
-
-@market_management.route("/available-dates/<market_id>", methods=["GET"])
-async def get_available_date(market_id):
-    try:
-        market = MarketDAO.get({"market_id": market_id})
-
-        if not market:
-            return await error_response("Market not found", 404)
-
+            return await self._not_found()
         if str(market.status).lower() != str(MarketStatus.ACTIVE).lower():
-            return await success_response("Market is not active", [], 200)
+            return await ok([], "Market is not active")
+        return await ok({
+            "market_id": market.market_id,
+            "name": market.name,
+            "location": market.location.to_dict() if market.location else {},
+            "dates": market_logic.generate_available_dates(market),
+        }, "Available market dates retrieved successfully")
 
-        dates = generate_available_dates(market)
 
-        return await success_response(
-            "Available market dates retrieved successfully",
-            {
-                "market_id": market.market_id,
-                "name": market.name,
-                "location": market.location.to_dict() if market.location else {},
-                "dates": dates,
-            },
-            200,
-        )
-
-    except Exception as e:
-        return await error_response(f"Error generating available dates: {str(e)}", 500)
+market_management = MarketHandler()

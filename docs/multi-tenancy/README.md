@@ -14,8 +14,8 @@ here says **what happened**:
 | 1 | [Tenant foundation](PHASE_01_TENANT_FOUNDATION.md) | Done 2026-12-07 | 0 |
 | 2 | [Settings and branding](PHASE_02_SETTINGS_AND_BRANDING.md) | Done 2026-12-07 (follow-ups open) | 0 |
 | 3 | [Provisioning and test environment](PHASE_03_PROVISIONING_AND_TEST_ENV.md) | Done 2026-12-08 (prod role policy before first prod deploy) | 0 |
-| 4 | [Staff auth for the shared admin console](PHASE_04_STAFF_AUTH_SHARED_CONSOLE.md) | In progress (step 4.1 done 2026-12-09) | 2 |
-| 4B | [Audit log](PHASE_04B_AUDIT_LOG.md) | Not started | 5 |
+| 4 | [Staff auth for the shared admin console](PHASE_04_STAFF_AUTH_SHARED_CONSOLE.md) | Built and tested offline 2026-12-09 (not deployed; 4 open questions) | 4 |
+| 4B | [Audit log](PHASE_04B_AUDIT_LOG.md) | Built and tested offline, not deployed; some events wait for the handler pass | 5 |
 | 5 | [Localization](PHASE_05_LOCALIZATION.md) | Not started | 4 |
 | 6 | [Observability and limits](PHASE_06_OBSERVABILITY_AND_LIMITS.md) | Not started | 4 |
 | 7 | [Tenant lifecycle](PHASE_07_TENANT_LIFECYCLE.md) | Not started | 4 |

@@ -1,0 +1,434 @@
+{
+  "info": {
+    "name": "nahoana-tenant-db: preorders",
+    "_postman_id": "59d702d7-9f3c-5a46-aa30-f9f04bc7aaca",
+    "description": "Creates a client and an order in one call. The answer carries the order and the one-time access_token. See docs/HOWTO/HOWTO_POSTMAN.md.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "preorder_id",
+      "value": ""
+    },
+    {
+      "key": "client_id",
+      "value": ""
+    },
+    {
+      "key": "preorder_token",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "0. Health & versions",
+      "item": [
+        {
+          "name": "Health (no key)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/health",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "health"
+              ],
+              "query": []
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () { pm.expect([200]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "API versions (what is mounted, deprecations)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/versions",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "versions"
+              ],
+              "query": []
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () { pm.expect([200]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "1. Create",
+      "item": [
+        {
+          "name": "Preorder with a new client (admin key)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/preorders/create",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "preorders",
+                "create"
+              ],
+              "query": []
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"client\": {\n    \"first_name\": \"Pia\",\n    \"last_name\": \"Preorder\",\n    \"email\": \"pia.{{$timestamp}}@example.test\",\n    \"phone_number\": \"5065550133\",\n    \"billing_address\": {\n      \"civic_number\": \"1\",\n      \"street_name\": \"A St\",\n      \"town\": \"Moncton\",\n      \"province\": \"NB\",\n      \"postal_code\": \"E1E 1E1\"\n    }\n  },\n  \"order\": {\n    \"delivery_method\": \"Pickup\",\n    \"orderItems\": [\n      {\n        \"item_id\": \"tip\",\n        \"quantity\": 1,\n        \"price\": 5,\n        \"option_id\": \"5\"\n      }\n    ]\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 201\", function () { pm.expect([201]).to.include(pm.response.code); });",
+                  "let j = {}; try { j = pm.response.json(); } catch (e) {}",
+                  "{ const v = (() => { try { return j[\"data\"][\"order\"][\"order_id\"]; } catch (e) { return undefined; } })(); if (v !== undefined && v !== null) pm.collectionVariables.set(\"preorder_id\", v); }",
+                  "{ const v = (() => { try { return j[\"data\"][\"client\"][\"client_id\"]; } catch (e) { return undefined; } })(); if (v !== undefined && v !== null) pm.collectionVariables.set(\"client_id\", v); }",
+                  "{ const v = (() => { try { return j[\"data\"][\"access_token\"]; } catch (e) { return undefined; } })(); if (v !== undefined && v !== null) pm.collectionVariables.set(\"preorder_token\", v); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Preorder with the storefront key",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{ecom_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/preorders/create",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "preorders",
+                "create"
+              ],
+              "query": []
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"client\": {\n    \"first_name\": \"Pia\",\n    \"last_name\": \"Preorder\",\n    \"email\": \"pia.{{$timestamp}}@example.test\",\n    \"phone_number\": \"5065550133\",\n    \"billing_address\": {\n      \"civic_number\": \"1\",\n      \"street_name\": \"A St\",\n      \"town\": \"Moncton\",\n      \"province\": \"NB\",\n      \"postal_code\": \"E1E 1E1\"\n    }\n  },\n  \"order\": {\n    \"delivery_method\": \"Pickup\",\n    \"orderItems\": [\n      {\n        \"item_id\": \"tip\",\n        \"quantity\": 1,\n        \"price\": 5,\n        \"option_id\": \"5\"\n      }\n    ]\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 201\", function () { pm.expect([201]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reusing client_id with a different email makes a new client",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{ecom_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/preorders/create",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "preorders",
+                "create"
+              ],
+              "query": []
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"client\": {\n    \"first_name\": \"Pia\",\n    \"last_name\": \"Preorder\",\n    \"email\": \"other.{{$timestamp}}@example.test\",\n    \"phone_number\": \"5065550144\",\n    \"billing_address\": {\n      \"civic_number\": \"1\",\n      \"street_name\": \"A St\",\n      \"town\": \"Moncton\",\n      \"province\": \"NB\",\n      \"postal_code\": \"E1E 1E1\"\n    },\n    \"client_id\": \"{{client_id}}\"\n  },\n  \"order\": {\n    \"delivery_method\": \"Pickup\",\n    \"orderItems\": [\n      {\n        \"item_id\": \"tip\",\n        \"quantity\": 1,\n        \"price\": 5,\n        \"option_id\": \"5\"\n      }\n    ]\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 201\", function () { pm.expect([201]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "No client (400)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/preorders/create",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "preorders",
+                "create"
+              ],
+              "query": []
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"order\": {\n    \"delivery_method\": \"Pickup\",\n    \"orderItems\": [\n      {\n        \"item_id\": \"tip\",\n        \"quantity\": 1,\n        \"price\": 5,\n        \"option_id\": \"5\"\n      }\n    ]\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 400\", function () { pm.expect([400]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "No items (400)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/preorders/create",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "preorders",
+                "create"
+              ],
+              "query": []
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"client\": {\n    \"first_name\": \"Pia\",\n    \"last_name\": \"Preorder\",\n    \"email\": \"pia.{{$timestamp}}@example.test\",\n    \"phone_number\": \"5065550133\",\n    \"billing_address\": {\n      \"civic_number\": \"1\",\n      \"street_name\": \"A St\",\n      \"town\": \"Moncton\",\n      \"province\": \"NB\",\n      \"postal_code\": \"E1E 1E1\"\n    }\n  },\n  \"order\": {\n    \"delivery_method\": \"Pickup\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 400\", function () { pm.expect([400]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unknown catalogue item (422)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/preorders/create",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "preorders",
+                "create"
+              ],
+              "query": []
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"client\": {\n    \"first_name\": \"Pia\",\n    \"last_name\": \"Preorder\",\n    \"email\": \"pia.{{$timestamp}}@example.test\",\n    \"phone_number\": \"5065550133\",\n    \"billing_address\": {\n      \"civic_number\": \"1\",\n      \"street_name\": \"A St\",\n      \"town\": \"Moncton\",\n      \"province\": \"NB\",\n      \"postal_code\": \"E1E 1E1\"\n    }\n  },\n  \"order\": {\n    \"delivery_method\": \"Pickup\",\n    \"orderItems\": [\n      {\n        \"item_id\": \"items_missing\",\n        \"quantity\": 1,\n        \"price\": 1\n      }\n    ]\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 422\", function () { pm.expect([422]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "2. The order exists",
+      "item": [
+        {
+          "name": "Read it with the token",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{ecom_key}}"
+              },
+              {
+                "key": "X-Order-Token",
+                "value": "{{preorder_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/orders/full/{{preorder_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "orders",
+                "full",
+                "{{preorder_id}}"
+              ],
+              "query": []
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () { pm.expect([200]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,370 +1,122 @@
-import re
-import time
-from datetime import datetime
-from quart import Blueprint, request, g
+"""
+Notifications on BaseHandler (docs/new/PAY_LINK_NOTIFICATION_HANDLERS.md): the inquiry inbox, the public inquiry form,
+and the order confirmation email.
 
-from src.utils.response import success_response, error_response
-from src.dao.order_dao import OrderDAO
-from src.dao.client_dao import ClientDAO
+The resource is the `Inquiry` (list and get are the standard verbs, served under `/inquiries`: the URLs are unchanged,
+`/inquiries` and `/inquiries/<id>` are aliases). Everything that sends mail or moves a status is an endpoint over
+src/business_logic/notification_logic.py. `send_order_confirmation` and `send_order_update_notification` live there;
+they are re-exported here because the order and preorder handlers import them from this module.
+
+What changes for a caller:
+  - `POST /inquiry` refuses a field it doesn't know and an over-long first/last name, subject, phone, date or
+    location (400 VALIDATION_FAILED); it used to cut them silently;
+  - `PATCH /inquiries/<id>/status` also answers PUT and POST; an unknown status is a 400 with `errors[]`;
+  - the list takes `?status=`, `?email=`, `?q=`, `?sort=` and refuses unknown query parameters; the new lookups are
+    `GET /inquiries/status/<s>` and `/inquiries/email/<e>`; records no longer carry `tenant_id`.
+"""
+from quart import g, request
+
+from src.business_logic.notification_logic import (  # noqa: F401  (re-exported for the order handlers)
+    apply_inquiry_status, send_order_confirmation, send_order_update_notification, set_inquiry_status, submit_inquiry)
 from src.dao.inquiry_dao import InquiryDAO
-from src.models.inquiry import Inquiry, InquiryEmailStatus, InquiryStatus
-from src.business_logic.order_logic import OrderLogic
-from src.services.email_service import EmailService
-from src.email_template.order_confirmation import generate_order_confirmation_email
-from src.email_template.order_updated import generate_order_update_email
-from src.email_template.inquiry_internal import generate_inquiry_internal_email
-from src.email_template.inquiry_confirmation import generate_inquiry_confirmation_email
-from src.config.config import config
-from src.config.tenant_settings import current_settings
-from src.utils.access_control import order_access_allowed, mint_order_link_token, TOKEN_HEADER
-import logging
-logger = logging.getLogger(__name__)
+from src.dao.order_dao import OrderDAO
+from src.exceptions import Forbidden, NotFound
+from src.handlers.base_handler import BaseHandler, DEFAULT_PATHS, endpoint
+from src.models.constants import UserRole
+from src.models.inquiry import Inquiry, InquiryStatus
+from src.utils.access_control import TOKEN_HEADER, order_access_allowed
+from src.utils.lookup import Lookup
+from src.utils.nh_blueprint import Alias
+from src.utils.request_schema import parse_body
+from src.utils.response import created, ok
+from src.utils.schema import Email, Enum, Schema, Str
+from src.utils.caller import Caller
 
-notification_management = Blueprint("notification_management", __name__)
-
-
-def _build_order_url(order_id: str, access_token: str = None) -> str:
-    # The order-scoped ecom endpoints require X-Order-Token (see access_control.py).
-    # The plaintext token only ever exists in memory for the duration of the order
-    # creation request — it cannot be recovered later (only its hash is persisted).
-    # A link without it would 403 when clicked, so omit the link entirely rather than
-    # hand out a broken one.
-    if not access_token:
-        return ""
-    # The tenant's own storefront if set, else the shared platform storefront.
-    origin = (current_settings().urls.shop or config.get("SHOP_CANONICAL_ORIGIN", "")).rstrip("/")
-    return f"{origin}/order/{order_id}?t={access_token}"
+STATUS = Enum((InquiryStatus.RECEIVED, InquiryStatus.READ, InquiryStatus.ACTIONED, InquiryStatus.COMPLETE))
 
 
-async def send_order_confirmation(order_id: str, client_id: str, access_token: str = None) -> dict:
-    """
-    Core logic shared by the REST endpoint and the fire-and-forget helper.
-    Returns {"success": True, "email": "..."} or {"success": False, "error": "..."}.
-    """
-    if not current_settings().email.send_order_confirmation:
-        return {"success": False, "skipped": True, "reason": "disabled by tenant setting email.send_order_confirmation"}
-
-    order = OrderDAO.get({"order_id": order_id})
-    if not order:
-        return {"success": False, "error": f"Order {order_id} not found"}
-
-    client = ClientDAO.get({"client_id": client_id})
-    if not client:
-        return {"success": False, "error": f"Client {client_id} not found"}
-
-    if not client.email:
-        return {"success": False, "error": "Client has no email address"}
-
-    summary = await OrderLogic.calculate_order_summary(order)
-
-    plain, html = generate_order_confirmation_email({
-        "order": order.to_dict(),
-        "client": client.to_dict(),
-        "summary": summary,
-        "order_url": _build_order_url(order_id, access_token),
-    })
-
-    order_number = order.order_number or order_id
-    store_name = current_settings().store.name
-    subject = f"Votre commande {store_name} – #{order_number} / Your {store_name} order"
-
-    result = EmailService().send_email(
-        to_address=client.email,
-        subject=subject,
-        body_text=plain,
-        body_html=html,
-    )
-
-    if result.get("success"):
-        return {"success": True, "email": client.email}
-    return {"success": False, "error": result.get("error", "Email send failed")}
+class InquiryForm(Schema):
+    first_name = Str(required=True, allow_blank=False, max_length=100)
+    last_name = Str(required=True, allow_blank=False, max_length=100)
+    email = Email(required=True, max_length=254)
+    message = Str(required=True, allow_blank=False, max_length=1000)
+    subject = Str(max_length=200, nullable=True)
+    phone = Str(max_length=30, nullable=True)
+    expected_date = Str(max_length=100, nullable=True)
+    expected_location = Str(max_length=200, nullable=True)
 
 
-async def send_order_update_notification(order) -> dict:
-    """
-    Fire-and-forget order-update email, called from the three order-update
-    handlers (PUT /orders/update/<id>, .../items, .../tip) after the order
-    has already been saved. Takes the already-loaded, already-updated Order
-    object directly — no order_id re-fetch — since every caller already has
-    it in hand post-save.
-
-    Unlike send_order_confirmation(), the real access_token can't be reused
-    here (it only ever exists in memory during the original order-creation
-    request). Instead this mints a fresh "read"-scope derived order-view
-    link token (see access_control.py) for the "View my order" link — which,
-    per the single-live-token design, supersedes any previously issued link
-    for this order, the same tradeoff already accepted for a staff-triggered
-    invoice resend.
-
-    Returns {"success": True, "email": "..."} or
-    {"success": False, "error"/"skipped": ...} — never raises; callers
-    should still wrap this in try/except since EmailService/DynamoDB calls
-    underneath can still fail unexpectedly.
-    """
-    if not current_settings().email.send_order_update:
-        return {"success": False, "skipped": True, "reason": "disabled by tenant setting email.send_order_update"}
-
-    client = ClientDAO.get({"client_id": order.client_id})
-    if not client:
-        return {"success": False, "error": f"Client {order.client_id} not found"}
-
-    if not client.email:
-        return {"success": False, "error": "Client has no email address"}
-
-    order_url = ""
-    if config.get("ORDER_LINK_TOKEN_SECRET"):
-        exp = int(time.time()) + current_settings().links.order_view_expiry_seconds
-        token = mint_order_link_token(order, exp, "read")
-        order.active_order_link_exp = exp
-        OrderDAO.save(order)
-        order_url = _build_order_url(order.order_id, token)
-    else:
-        # Fail-closed, same posture as the mint endpoint — but this is a
-        # background email send, not a request a caller is blocked on, so
-        # log and send the email without a link rather than erroring out.
-        logger.warning(
-            "ORDER_LINK_TOKEN_SECRET not configured — order update email for %s sent without a link",
-            order.order_id,
-        )
-
-    summary = await OrderLogic.calculate_order_summary(order)
-
-    plain, html = generate_order_update_email({
-        "order": order.to_dict(),
-        "client": client.to_dict(),
-        "summary": summary,
-        "order_url": order_url,
-    })
-
-    order_number = order.order_number or order.order_id
-    store_name = current_settings().store.name
-    subject = f"Votre commande {store_name} a été mise à jour – #{order_number} / Your {store_name} order was updated"
-
-    result = EmailService().send_email(
-        to_address=client.email,
-        subject=subject,
-        body_text=plain,
-        body_html=html,
-    )
-
-    if result.get("success"):
-        return {"success": True, "email": client.email}
-    return {"success": False, "error": result.get("error", "Email send failed")}
+class InquiryStatusBody(Schema):
+    status = Enum((InquiryStatus.RECEIVED, InquiryStatus.READ, InquiryStatus.ACTIONED, InquiryStatus.COMPLETE), required=True)
 
 
-@notification_management.route("/order-confirmation", methods=["POST"])
-async def order_confirmation():
-    try:
-        body = await request.get_json() or {}
-        order_id = body.get("order_id")
+class OrderConfirmationBody(Schema):
+    order_id = Str(required=True, allow_blank=False, max_length=64)
 
-        if not order_id:
-            return await error_response("order_id is required", 400)
 
-        order = OrderDAO.get({"order_id": order_id})
+class NotificationHandler(BaseHandler):
+    blueprint_name = "notification_management"
+    model = Inquiry
+    dao = InquiryDAO
+    exposes = ("list", "get")
+    paths = {**DEFAULT_PATHS, "list": ("GET", "/inquiries/list"), "get": ("GET", "/inquiries/id/<value>"),
+             "find": ("GET", "/inquiries/<field>/<value>")}
+    searchable = ("first_name", "last_name", "email", "subject", "message")
+    filters = ("status", "email")
+    sortable = ("received_at", "status", "last_name")
+    default_sort = ("received_at",)
+    lookups = {"status": Lookup(values=(InquiryStatus.RECEIVED, InquiryStatus.READ, InquiryStatus.ACTIONED, InquiryStatus.COMPLETE)),
+               "email": Lookup()}
+    read_role = UserRole.MANAGER
+    write_role = UserRole.MANAGER
+    audit_mask = ("first_name", "last_name", "email", "phone", "message")      # what a customer wrote: said to have changed, not shown
+    label = "Inquiry"
+    resource = "inquiries"
+
+    def _find_aliases(self):
+        """The URLs this module always had: `/inquiries` (the list) and `/inquiries/<inquiry_id>`."""
+        return [*super()._find_aliases(),
+                Alias("/inquiries", {"field": None, "value": None}, operation="inquiries.list"),
+                Alias("/inquiries/<value>", {"field": "inquiry_id"}, operation="inquiries.get")]
+
+    # ----- the public form --------------------------------------------------------------------------------
+
+    @endpoint("/inquiry", methods=["POST"], ecom=True, role=None, operation="inquiries.submit")
+    async def submit(self):
+        """The shop's custom-product / contact form: saved, then a boutique email and a customer email (never fail the 201)."""
+        inquiry = submit_inquiry(await parse_body(InquiryForm))
+        return await created(self.response_schema.dump(inquiry), "Inquiry sent successfully")
+
+    # ----- staff -----------------------------------------------------------------------------------------
+
+    @endpoint("/inquiries/<inquiry_id>/status", methods=["PATCH", "PUT", "POST"], operation="inquiries.set_status")
+    async def set_status(self, inquiry_id):
+        data = await parse_body(InquiryStatusBody)
+        inquiry = InquiryDAO.get({"inquiry_id": inquiry_id})
+        if not inquiry:
+            raise NotFound("Inquiry not found")
+        before = self.audit_snapshot(inquiry)
+        apply_inquiry_status(inquiry, data["status"])
+        self.save_audited(inquiry, "update", before)
+        return await ok(self.response_schema.dump(inquiry), "Inquiry status updated")
+
+    @endpoint("/order-confirmation", methods=["POST"], ecom=True, operation="notifications.order_confirmation")
+    async def order_confirmation(self):
+        """Send the order's confirmation email (admin key, or the storefront key with the order's real token)."""
+        data = await parse_body(OrderConfirmationBody)
+        order = OrderDAO.get({"order_id": data["order_id"]})
         if not order:
-            return await error_response(f"Order {order_id} not found", 404)
-
-        if not order_access_allowed(order, g.get("api_scope"), request):
-            return await error_response("Forbidden", 403)
-
-        result = await send_order_confirmation(
-            order_id, order.client_id,
-            access_token=request.headers.get(TOKEN_HEADER),
-        )
-
+            raise NotFound(f"Order {data['order_id']} not found")
+        if not order_access_allowed(order, Caller.current(), request):
+            raise Forbidden("Forbidden")
+        result = await send_order_confirmation(order.order_id, order.client_id, access_token=request.headers.get(TOKEN_HEADER))
         if result.get("skipped"):
-            return await success_response(
-                "Confirmation email skipped", {"skipped": True, "reason": result["reason"]}
-            )
-
+            return await ok({"skipped": True, "reason": result["reason"]}, "Confirmation email skipped")
         if not result["success"]:
-            error = result["error"]
-            if "not found" in error:
-                return await error_response(error, 404)
-            return await error_response(error, 500)
-
-        return await success_response("Confirmation email sent", {"email": result["email"]})
-
-    except Exception as e:
-        logger.error(f"Error in order_confirmation notification: {e}")
-        return await error_response(f"Failed to send confirmation: {str(e)}", 500)
+            if "not found" in result["error"]:
+                raise NotFound(result["error"])
+            raise RuntimeError(result["error"])
+        return await ok({"email": result["email"]}, "Confirmation email sent")
 
 
-_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-
-
-@notification_management.route("/inquiry", methods=["POST"])
-async def submit_inquiry():
-    """
-    POST /api/notifications/inquiry
-    Saves the inquiry to DynamoDB, then fire-and-forgets two transactional
-    emails (internal boutique notification + customer confirmation).
-    Email failures never block the 201 response.
-    """
-    try:
-        body = await request.get_json() or {}
-
-        # --- validation ---
-        for field in ("first_name", "last_name", "email", "message"):
-            if not body.get(field):
-                return await error_response(f"Missing required field: {field}", 400)
-
-        email = body["email"].strip()
-        if not _EMAIL_RE.match(email):
-            return await error_response("Invalid email address", 400)
-
-        if len(body["message"]) > 1000:
-            return await error_response("Message must be 1000 characters or fewer", 400)
-
-        # --- build and persist inquiry ---
-        default_subject = current_settings().email.custom_product_subject
-
-        inquiry = Inquiry(
-            first_name=body["first_name"].strip()[:100],
-            last_name=body["last_name"].strip()[:100],
-            email=email[:254],
-            message=body["message"],
-            subject=(body.get("subject") or default_subject)[:200],
-            phone=(body.get("phone") or "")[:30] or None,
-            expected_date=(body.get("expected_date") or "")[:100] or None,
-            expected_location=(body.get("expected_location") or "")[:200] or None,
-            received_at=datetime.now(),
-        )
-        InquiryDAO.save(inquiry)
-
-        # --- fire-and-forget: internal notification ---
-        try:
-            store_email = current_settings().internal_orders_email()
-            plain_int, html_int = generate_inquiry_internal_email({
-                "first_name": inquiry.first_name,
-                "last_name": inquiry.last_name,
-                "email": inquiry.email,
-                "message": inquiry.message,
-                "subject": inquiry.subject,
-                "phone": inquiry.phone,
-                "expected_date": inquiry.expected_date,
-                "expected_location": inquiry.expected_location,
-                "timestamp": inquiry.received_at.isoformat(),
-            })
-            result_int = EmailService().send_email(
-                to_address=store_email,
-                subject=f"[Custom Inquiry] {inquiry.subject} — {inquiry.first_name} {inquiry.last_name}",
-                body_text=plain_int,
-                body_html=html_int,
-            )
-            if result_int.get("success"):
-                inquiry.internal_email_status = InquiryEmailStatus.SENT
-                inquiry.internal_email_sent_at = datetime.now()
-            else:
-                inquiry.internal_email_status = InquiryEmailStatus.FAILED
-        except Exception as e_int:
-            logger.error(f"Inquiry internal email failed: {e_int}")
-            inquiry.internal_email_status = InquiryEmailStatus.FAILED
-
-        # --- fire-and-forget: customer confirmation ---
-        try:
-            store_name = current_settings().store.name
-            plain_cust, html_cust = generate_inquiry_confirmation_email({
-                "first_name": inquiry.first_name,
-                "message": inquiry.message,
-            })
-            result_cust = EmailService().send_email(
-                to_address=inquiry.email,
-                subject=f"We received your inquiry — {store_name}",
-                body_text=plain_cust,
-                body_html=html_cust,
-            )
-            if result_cust.get("success"):
-                inquiry.customer_email_status = InquiryEmailStatus.SENT
-                inquiry.customer_email_sent_at = datetime.now()
-            else:
-                inquiry.customer_email_status = InquiryEmailStatus.FAILED
-        except Exception as e_cust:
-            logger.error(f"Inquiry customer email failed: {e_cust}")
-            inquiry.customer_email_status = InquiryEmailStatus.FAILED
-
-        # --- persist final email statuses ---
-        InquiryDAO.save(inquiry)
-
-        return await success_response("Inquiry sent successfully", inquiry.to_dict(), 201)
-
-    except Exception as e:
-        logger.error(f"Error in submit_inquiry: {e}")
-        return await error_response("Failed to send inquiry", 500)
-
-
-@notification_management.route("/inquiries", methods=["GET"])
-@notification_management.route("/inquiries/list", methods=["GET"])
-async def list_inquiries():
-    """GET /api/notifications/inquiries — paginated list of all inquiries."""
-    from src.utils.utils import parse_pagination_params, build_pagination
-    try:
-        limit, cursor = parse_pagination_params(request.args)
-        inquiries, next_cursor = InquiryDAO.list_page(limit=limit, cursor=cursor)
-        return await success_response(
-            "Inquiries retrieved",
-            [i.to_dict() for i in inquiries],
-            pagination=build_pagination(limit, cursor, next_cursor),
-        )
-    except Exception as e:
-        logger.error(f"Error in list_inquiries: {e}")
-        return await error_response(f"Error retrieving inquiries: {str(e)}", 500)
-
-
-@notification_management.route("/inquiries/<inquiry_id>", methods=["GET"])
-async def get_inquiry(inquiry_id):
-    """GET /api/notifications/inquiries/<id>"""
-    try:
-        inquiry = InquiryDAO.get({"inquiry_id": inquiry_id})
-        if not inquiry:
-            return await error_response("Inquiry not found", 404)
-        return await success_response("Inquiry retrieved", inquiry.to_dict())
-    except Exception as e:
-        logger.error(f"Error in get_inquiry: {e}")
-        return await error_response(f"Error retrieving inquiry: {str(e)}", 500)
-
-
-_VALID_STATUSES = {
-    InquiryStatus.RECEIVED,
-    InquiryStatus.READ,
-    InquiryStatus.ACTIONED,
-    InquiryStatus.COMPLETE,
-}
-
-
-@notification_management.route("/inquiries/<inquiry_id>/status", methods=["PATCH"])
-async def update_inquiry_status(inquiry_id):
-    """PATCH /api/notifications/inquiries/<id>/status"""
-    try:
-        body = await request.get_json() or {}
-        new_status = body.get("status")
-
-        if not new_status:
-            return await error_response("Missing required field: status", 400)
-
-        if new_status not in _VALID_STATUSES:
-            return await error_response(
-                f"Invalid status. Must be one of: {', '.join(sorted(_VALID_STATUSES))}", 400
-            )
-
-        inquiry = InquiryDAO.get({"inquiry_id": inquiry_id})
-        if not inquiry:
-            return await error_response("Inquiry not found", 404)
-
-        if not InquiryStatus.can_transition(inquiry.status, new_status):
-            return await error_response(
-                f"Cannot transition from '{inquiry.status}' to '{new_status}'", 400
-            )
-
-        now = datetime.now()
-        inquiry.status = new_status
-        inquiry.status_updated_at = now
-        inquiry.updated_at = now
-        InquiryDAO.save(inquiry)
-
-        return await success_response("Inquiry status updated", inquiry.to_dict())
-
-    except Exception as e:
-        logger.error(f"Error in update_inquiry_status: {e}")
-        return await error_response(f"Error updating inquiry status: {str(e)}", 500)
+notification_management = NotificationHandler()

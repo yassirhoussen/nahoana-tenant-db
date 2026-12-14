@@ -1,0 +1,244 @@
+{
+  "tenants": [
+    {
+      "tenant_id": "alpha",
+      "name": "Alpha Test Bakery",
+      "slug": "alpha-bakery",
+      "issue_keys": "admin,ecom",
+      "label": "test setup",
+      "settings": {
+        "store": {
+          "name": "Alpha Test Bakery",
+          "email": "hello@alpha.example.test",
+          "phone": "+1-506-555-0100",
+          "website": "https://alpha.example.test",
+          "address": {
+            "street_name": "1 Test St",
+            "city": "Moncton",
+            "state": "NB",
+            "postal_code": "E1C 0A1",
+            "country": "Canada",
+            "latitude": 46.0878,
+            "longitude": -64.7782
+          }
+        },
+        "tax": {
+          "rate": "0.15",
+          "delivery_taxable": false,
+          "tip_taxable": false
+        },
+        "delivery": {
+          "base_price": "6.00",
+          "per_km_price": "0.55",
+          "max_distance_km": "50",
+          "free_delivery_threshold": "250.00",
+          "default_price": "15.00"
+        },
+        "email": {
+          "orders_group": "orders@alpha.example.test",
+          "prep_group": "kitchen@alpha.example.test",
+          "send_order_confirmation": true,
+          "send_order_update": false,
+          "custom_product_subject": "Custom Order Inquiry"
+        },
+        "urls": {
+          "shop": "https://shop.alpha.example.test"
+        },
+        "branding": {
+          "logo_url": "https://alpha.example.test/logo.png",
+          "login_hero_url": "https://alpha.example.test/hero.jpg",
+          "tagline": "Baked fresh in Saint John",
+          "primary_color": "#b5581a",
+          "light_color": "#fdf0e4",
+          "background_color": "#fdf6ee"
+        },
+        "locale": {
+          "timezone": "America/Moncton",
+          "locales": [
+            "en-CA",
+            "fr-CA"
+          ],
+          "currency": "CAD",
+          "country": "CA",
+          "default_region": "NB"
+        },
+        "features": {
+          "customization": true,
+          "partial_payment": true,
+          "store_credit": false,
+          "order_board": true,
+          "prep_sheet": true,
+          "order_calendar": true,
+          "sort_order": true,
+          "order_self_service_mode": "pay_only"
+        },
+        "partial_payment": {
+          "min_deposit_percent": "30",
+          "min_order_value": "0",
+          "prep_gate_percent": "0",
+          "schedule": [
+            "30",
+            "30",
+            "40"
+          ]
+        },
+        "links": {
+          "pay_link_expiry_seconds": 604800,
+          "order_view_expiry_seconds": 604800
+        },
+        "board": {
+          "pickup_label": "Pickup",
+          "delivery_label": "Home Delivery",
+          "swimlane_mode": "per_market",
+          "default_window_days": 60,
+          "show_draft_orders": false,
+          "show_completed_delivered": true,
+          "show_canceled": false,
+          "show_refunded": true
+        },
+        "prep_sheet": {
+          "default_window_days": 7
+        },
+        "markets": {
+          "default_type": "seasonal",
+          "default_country": "Canada"
+        },
+        "payments": {
+          "gateways": [],
+          "square_environment": "sandbox"
+        },
+        "api_access": {
+          "ecom_allow": [],
+          "ecom_deny": []
+        },
+        "cache": {
+          "default_ttl": 60,
+          "items_ttl": 60,
+          "categories_ttl": 60,
+          "markets_ttl": 60
+        },
+        "order_number_prefix": "AL"
+      }
+    },
+    {
+      "tenant_id": "beta",
+      "name": "Beta Test Bakery",
+      "slug": "beta-bakery",
+      "issue_keys": "admin,ecom",
+      "label": "test setup",
+      "settings": {
+        "store": {
+          "name": "Beta Test Bakery",
+          "email": "hello@beta.example.test",
+          "phone": "+1-506-555-0101",
+          "website": "https://beta.example.test",
+          "address": {
+            "street_name": "2 Test St",
+            "city": "Moncton",
+            "state": "NB",
+            "postal_code": "E1C 0A1",
+            "country": "Canada",
+            "latitude": 44.6488,
+            "longitude": -63.5752
+          }
+        },
+        "tax": {
+          "rate": "0.15",
+          "delivery_taxable": false,
+          "tip_taxable": false
+        },
+        "delivery": {
+          "base_price": "6.00",
+          "per_km_price": "0.55",
+          "max_distance_km": "50",
+          "free_delivery_threshold": "250.00",
+          "default_price": "15.00"
+        },
+        "email": {
+          "orders_group": "orders@beta.example.test",
+          "prep_group": "kitchen@beta.example.test",
+          "send_order_confirmation": true,
+          "send_order_update": false,
+          "custom_product_subject": "Custom Order Inquiry"
+        },
+        "urls": {
+          "shop": "https://shop.beta.example.test"
+        },
+        "branding": {
+          "logo_url": "https://beta.example.test/logo.png",
+          "login_hero_url": "https://beta.example.test/hero.jpg",
+          "tagline": "Beta tagline",
+          "primary_color": "#2f6f8f",
+          "light_color": "#e8f2f7",
+          "background_color": "#f5fafc"
+        },
+        "locale": {
+          "timezone": "America/Halifax",
+          "locales": [
+            "en-CA",
+            "fr-CA"
+          ],
+          "currency": "CAD",
+          "country": "CA",
+          "default_region": "NB"
+        },
+        "features": {
+          "customization": true,
+          "partial_payment": true,
+          "store_credit": false,
+          "order_board": true,
+          "prep_sheet": true,
+          "order_calendar": true,
+          "sort_order": true,
+          "order_self_service_mode": "pay_only"
+        },
+        "partial_payment": {
+          "min_deposit_percent": "30",
+          "min_order_value": "0",
+          "prep_gate_percent": "0",
+          "schedule": [
+            "30",
+            "30",
+            "40"
+          ]
+        },
+        "links": {
+          "pay_link_expiry_seconds": 604800,
+          "order_view_expiry_seconds": 604800
+        },
+        "board": {
+          "pickup_label": "Pickup",
+          "delivery_label": "Home Delivery",
+          "swimlane_mode": "per_market",
+          "default_window_days": 60,
+          "show_draft_orders": false,
+          "show_completed_delivered": true,
+          "show_canceled": false,
+          "show_refunded": true
+        },
+        "prep_sheet": {
+          "default_window_days": 7
+        },
+        "markets": {
+          "default_type": "seasonal",
+          "default_country": "Canada"
+        },
+        "payments": {
+          "gateways": [],
+          "square_environment": "sandbox"
+        },
+        "api_access": {
+          "ecom_allow": [],
+          "ecom_deny": []
+        },
+        "cache": {
+          "default_ttl": 60,
+          "items_ttl": 60,
+          "categories_ttl": 60,
+          "markets_ttl": 60
+        },
+        "order_number_prefix": "BT"
+      }
+    }
+  ]
+}

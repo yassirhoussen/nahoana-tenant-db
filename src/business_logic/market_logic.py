@@ -1,0 +1,117 @@
+"""
+Market rules that are not CRUD: which pickup dates a market offers, its live messages, and when its address needs
+geocoding again. Moved out of the handler unchanged (src/handlers/market_management.py).
+"""
+import logging
+from datetime import date, datetime, time, timedelta
+
+from src.utils.address_calc import geocode_address
+
+logger = logging.getLogger(__name__)
+
+ADDRESS_DIFF_FIELDS = ("civic_number", "street_name", "town", "postal_code", "province", "country")
+
+
+def parse_date(value):
+    if not value:
+        return None
+    if isinstance(value, date):
+        return value
+    return datetime.fromisoformat(value).date()
+
+
+def address_changed(old_location, new_location):
+    """True if any address field that affects geocoding differs (or either side is missing)."""
+    if not old_location or not new_location:
+        return True
+    for field in ADDRESS_DIFF_FIELDS:
+        if str(old_location.get(field) or "").strip().lower() != str(new_location.get(field) or "").strip().lower():
+            return True
+    return False
+
+
+async def geocode_location(location: dict) -> dict:
+    """
+    Geocode the location dict in place. Coordinates the caller sent are kept (geocode_source "payload"); otherwise
+    Nominatim is asked ("nominatim"); a failure leaves the coordinates empty and never blocks the save.
+    """
+    if location.get("latitude") and location.get("longitude"):
+        location.setdefault("geocode_source", "payload")
+        return location
+    try:
+        lat, lon = await geocode_address(location)
+        location["latitude"] = lat
+        location["longitude"] = lon
+        location["geocode_source"] = "nominatim"
+    except Exception as geo_err:  # noqa: BLE001 - geocoding is best effort
+        logger.error("Market geocoding failed (non-blocking): %s", geo_err)
+        location["geocode_source"] = ""
+    return location
+
+
+async def resolve_location(new_location: dict, old_location: dict = None) -> dict:
+    """The location to store: geocoded when the address is new or changed, else the old coordinates carried forward."""
+    new_location = dict(new_location or {})
+    if old_location is None or address_changed(old_location, new_location):
+        return await geocode_location(new_location)
+    for key in ("latitude", "longitude", "geocode_source"):
+        if new_location.get(key) in (None, ""):
+            new_location[key] = old_location.get(key, "")
+    return new_location
+
+
+def is_past_cutoff(target_date, cutoff_day, cutoff_hour):
+    """cutoff_day uses Python weekday: Monday=0 ... Sunday=6."""
+    if cutoff_day is None or cutoff_hour is None:
+        return False
+    now = datetime.now()
+    days_back = (target_date.weekday() - int(cutoff_day)) % 7
+    cutoff_date = target_date - timedelta(days=days_back)
+    return now > datetime.combine(cutoff_date, time(hour=int(cutoff_hour), minute=0))
+
+
+def generate_available_dates(market):
+    start = parse_date(market.start_date)
+    end = parse_date(market.end_date)
+    if not start or not end:
+        return []
+
+    operation_days = set(int(day) for day in (market.operation_days or []))
+    excluded = set()
+    for entry in market.excluded_dates or []:
+        excluded.add(entry.get("date") if isinstance(entry, dict) else entry)
+
+    available = []
+    current = start
+    while current <= end:
+        iso_date = current.isoformat()
+        if (current.weekday() in operation_days and iso_date not in excluded
+                and not is_past_cutoff(current, market.cutoff_day, market.cutoff_hour)):
+            available.append({"date": iso_date, "label": market.name, "hours": market.hours, "type": "regular"})
+        current += timedelta(days=1)
+
+    for extra in market.extra_dates:
+        extra_date = extra.date
+        if not extra_date:
+            continue
+        target = parse_date(extra_date)
+        if (start <= target <= end and extra_date not in excluded
+                and not is_past_cutoff(target, market.cutoff_day, market.cutoff_hour)):
+            available.append({"date": extra_date, "label": extra.label or market.name,
+                              "hours": extra.hours or market.hours, "type": "extra"})
+
+    return sorted({item["date"]: item for item in available}.values(), key=lambda x: x["date"])
+
+
+def active_messages(market):
+    """The market's messages that are switched on and inside their start/end dates today."""
+    today = datetime.now().date()
+    live = []
+    for msg in market.messages:
+        if not msg.is_active:
+            continue
+        start, end = parse_date(msg.start_date), parse_date(msg.end_date)
+        if (start and today < start) or (end and today > end):
+            continue
+        live.append(msg.to_dict())
+    return live

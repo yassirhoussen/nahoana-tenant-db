@@ -21,6 +21,7 @@ def _env_bool(key, default=False):
 # via `./build_lambda.sh --build false --env_action push` (or `diff`) to
 # add/remove ecom-allowed routes without a code deploy.
 _DEFAULT_ECOM_ALLOWED_ROUTES = [
+    ["GET", "/api/versions"],
     ["GET", "/api/markets/list"],
     ["GET", "/api/orders/full/<order_id>"],
     ["GET", "/api/invoices/id/<invoice_id>"],
@@ -63,7 +64,7 @@ ECOM_NEVER_ALLOWED_ROUTES = {
     ("GET", "/api/orders/<order_id>/link-token"),
     ("POST", "/api/setup-db"),
 }
-ECOM_NEVER_ALLOWED_PREFIXES = ("/api/platform/", "/api/users/", "/api/admin/")
+ECOM_NEVER_ALLOWED_PREFIXES = ("/api/platform/", "/api/users/", "/api/admin/", "/api/tenants/", "/api/audit/")
 
 
 def ecom_route_never_allowed(method, rule):
@@ -109,6 +110,11 @@ config = {
     # tenant), not in env. The only env key is the platform key, for routes
     # under /api/platform/. No default: unset means no platform access.
     "X_API_KEY_PLATFORM": os.getenv("X_API_KEY_PLATFORM"),
+    # Console key (Phase 4): held only by the shared admin console
+    # (nahoana-tenant-admin). On its own it reaches only the login, OTP,
+    # forgot/reset-password and tenant lookup routes; every other route also
+    # needs a valid staff access token. No default (fail closed).
+    "X_API_KEY_CONSOLE": os.getenv("X_API_KEY_CONSOLE"),
     # Signs/verifies X-Pay-Link-Token (sw-db-lambda only — never shared with
     # sw-admin-console or sw-shop-front-lambda). No default for the same
     # fail-closed reason as the API keys above.
@@ -153,8 +159,46 @@ config = {
         "TTL_SECONDS": int(os.getenv("CACHE_TTL_SECONDS", 60)),
         "MAX_ENTRIES": int(os.getenv("CACHE_MAX_ENTRIES", 5000)),
         "MAX_ENTRIES_PER_OWNER": int(os.getenv("CACHE_MAX_ENTRIES_PER_OWNER", 1000)),
+        # A whole-table scan (BaseDAO.scan_cached) is one cache entry; above this many records it is not
+        # cached (one tenant's big table must not hold the container's memory).
+        "SCAN_MAX_RECORDS": int(os.getenv("CACHE_SCAN_MAX_RECORDS", 2000)),
+        # Off by default. On: every write to a cacheable tenant table also bumps a counter on the tenant's row
+        # (one more write), which every staff request already reads fresh, so a container notices another
+        # container's write to a cached list at once instead of when the TTL runs out.
+        "VERSION_STAMP": os.getenv("CACHE_VERSION_STAMP", "false").strip().lower() in ("1", "true", "yes"),
     },
+    # Most entries one bulk request may carry (each costs a read and a write).
+    "BULK_MAX_ENTRIES": int(os.getenv("BULK_MAX_ENTRIES", 200)),
     "ECOM_ALLOWED_ROUTES": _load_ecom_allowed_routes(),
+    # Audit log (Phase 4B): records are kept this long (DynamoDB TTL), a read or export covers at
+    # most this many days, and an export refuses more than this many rows.
+    "AUDIT": {
+        "RETENTION_DAYS": int(os.getenv("AUDIT_RETENTION_DAYS", 400)),
+        "MAX_WINDOW_DAYS": int(os.getenv("AUDIT_MAX_WINDOW_DAYS", 30)),
+        "EXPORT_MAX_ROWS": int(os.getenv("AUDIT_EXPORT_MAX_ROWS", 50000)),
+    },
+    # Staff sessions, one-time codes, login limits and password rules
+    # (Phase 4 records 4.5, 4.13). Platform-wide in v1.
+    "STAFF_AUTH": {
+        "SESSION_MINUTES": int(os.getenv("STAFF_SESSION_MINUTES", 30)),
+        "REFRESH_THRESHOLD_MINUTES": int(os.getenv("STAFF_REFRESH_THRESHOLD_MINUTES", 10)),
+        "ABSOLUTE_MAX_MINUTES": int(os.getenv("STAFF_ABSOLUTE_MAX_MINUTES", 240)),
+        "CHALLENGE_MINUTES": int(os.getenv("STAFF_CHALLENGE_MINUTES", 5)),
+        "OTP_MAX_ATTEMPTS": int(os.getenv("STAFF_OTP_MAX_ATTEMPTS", 5)),
+        "OTP_MAX_RESENDS": int(os.getenv("STAFF_OTP_MAX_RESENDS", 3)),
+        "LOGIN_MAX_FAILURES": int(os.getenv("STAFF_LOGIN_MAX_FAILURES", 5)),
+        "LOGIN_WINDOW_MINUTES": int(os.getenv("STAFF_LOGIN_WINDOW_MINUTES", 15)),
+        "LOGIN_LOCK_MINUTES": int(os.getenv("STAFF_LOGIN_LOCK_MINUTES", 15)),
+        "IP_LIMIT": int(os.getenv("STAFF_IP_LIMIT", 50)),
+        "IP_WINDOW_MINUTES": int(os.getenv("STAFF_IP_WINDOW_MINUTES", 15)),
+        "RESET_LIMIT": int(os.getenv("STAFF_RESET_LIMIT", 5)),  # forgot/reset tries per tenant+username per window
+        "RESET_CODE_MINUTES": int(os.getenv("STAFF_RESET_CODE_MINUTES", 30)),  # forgot-password code lifetime
+        "RESET_CODE_MAX_FAILURES": int(os.getenv("STAFF_RESET_CODE_MAX_FAILURES", 5)),  # wrong codes before the code dies
+        "FORGOT_MIN_SECONDS": float(os.getenv("STAFF_FORGOT_MIN_SECONDS", 1.0)),  # forgot-password answers no faster than this
+        "PASSWORD_MIN_LENGTH": int(os.getenv("STAFF_PASSWORD_MIN_LENGTH", 12)),
+        "PASSWORD_MAX_LENGTH": int(os.getenv("STAFF_PASSWORD_MAX_LENGTH", 128)),
+        "SET_PASSWORD_LINK_MINUTES": int(os.getenv("STAFF_SET_PASSWORD_LINK_MINUTES", 60 * 24)),
+    },
 }
 
 

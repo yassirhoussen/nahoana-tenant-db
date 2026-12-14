@@ -1,0 +1,111 @@
+{
+  "schema": 1,
+  "versions": {
+    "v1": {
+      "status": "current"
+    }
+  },
+  "legacy_alias": {
+    "enabled": true,
+    "serves": "v1"
+  },
+  "blueprints": {
+    "client_management": "/clients",
+    "order_management": "/orders",
+    "order_tracking": "/tracking",
+    "user_management": "/users",
+    "item_management": "/items",
+    "category_management": "/categories",
+    "discount_management": "/discounts",
+    "payment_management": "/payments",
+    "invoices_management": "/invoices",
+    "preorder_management": "/preorders",
+    "analytics": "/stats",
+    "market_management": "/markets",
+    "delivery_management": "/delivery",
+    "notification_management": "/notifications",
+    "pay_link_management": "/pay-link",
+    "tenant_management": "/tenants",
+    "audit_management": "/audit",
+    "platform_audit": "/platform/audit"
+  },
+  "unmounted": [],
+  "routes": {
+    "GET /api/categories/list/status/<value>": {
+      "v1": {
+        "deprecated_on": "2026-12-13",
+        "replaced_by": "/api/categories/status/<value>"
+      }
+    },
+    "POST /api/discounts/activate/<discount_id>": {
+      "v1": {
+        "deprecated_on": "2026-12-13",
+        "replaced_by": "/api/discounts/update/<discount_id>/status/active"
+      }
+    },
+    "PUT /api/discounts/activate/<discount_id>": {
+      "v1": {
+        "deprecated_on": "2026-12-13",
+        "replaced_by": "/api/discounts/update/<discount_id>/status/active"
+      }
+    },
+    "POST /api/discounts/deactivate/<discount_id>": {
+      "v1": {
+        "deprecated_on": "2026-12-13",
+        "replaced_by": "/api/discounts/update/<discount_id>/status/inactive"
+      }
+    },
+    "PUT /api/discounts/deactivate/<discount_id>": {
+      "v1": {
+        "deprecated_on": "2026-12-13",
+        "replaced_by": "/api/discounts/update/<discount_id>/status/inactive"
+      }
+    },
+    "GET /api/discounts/search": {
+      "v1": {
+        "deprecated_on": "2026-12-13",
+        "replaced_by": "/api/discounts/list"
+      }
+    },
+    "GET /api/tracking/api/orders/<order_id>/tracking": {
+      "v1": {
+        "deprecated_on": "2026-12-13",
+        "replaced_by": "/api/tracking/<order_id>"
+      }
+    },
+    "GET /api/clients/get/by/<action>/<action_value>": {
+      "v1": {
+        "deprecated_on": "2026-12-14",
+        "replaced_by": "/api/clients/email/<value>"
+      }
+    },
+    "PUT /api/invoices/update/status/<invoice_id>": {
+      "v1": {
+        "deprecated_on": "2026-12-14",
+        "replaced_by": "/api/invoices/update/<invoice_id>/status/<status>"
+      }
+    },
+    "POST /api/invoices/update/status/<invoice_id>": {
+      "v1": {
+        "deprecated_on": "2026-12-14",
+        "replaced_by": "/api/invoices/update/<invoice_id>/status/<status>"
+      }
+    }
+  },
+  "cacheable": [
+    "GET /api/categories/<field>/<value>",
+    "GET /api/markets/<field>/<value>"
+  ],
+  "deletes": {
+    "DELETE /api/categories/delete/<category_id>": "soft",
+    "DELETE /api/categories/bulk-delete": "soft",
+    "DELETE /api/categories/purge/<category_id>": "hard",
+    "DELETE /api/discounts/delete/<discount_id>": "soft",
+    "DELETE /api/discounts/bulk-delete": "soft",
+    "DELETE /api/discounts/purge/<discount_id>": "hard",
+    "DELETE /api/invoices/delete/<invoice_id>": "soft",
+    "DELETE /api/invoices/purge/<invoice_id>": "hard",
+    "DELETE /api/orders/cancel/<order_id>": "soft",
+    "DELETE /api/items/delete/<item_id>": "soft"
+  }
+}

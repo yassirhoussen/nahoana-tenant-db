@@ -20,6 +20,8 @@ import pathlib
 import sys
 
 sys.path.insert(0, ".")
+# Handlers not yet ported are unmounted in the real manifest; these suites keep exercising them.
+os.environ.setdefault("ROUTE_MANIFEST_PATH", "tests/route_manifest_full.json")
 os.environ.update(
     ENVIRONMENT="production",
     AWS_REGION="ca-central-1",
@@ -39,9 +41,10 @@ from quart_app import app  # noqa: E402
 from src.dao.tenant_api_key_dao import TenantApiKeyDAO  # noqa: E402
 from src.dao.tenant_dao import TenantDAO  # noqa: E402
 from src.models.tenant import Tenant  # noqa: E402
+from src.utils.response import created, ok  # noqa: E402
 from src.utils.db_setup import setup_all_tables, setup_platform_tables  # noqa: E402
 
-RESPONSE_HELPERS = {"success_response", "error_response"}
+RESPONSE_HELPERS = {"success_response", "error_response", "ok", "created"}
 SOURCE_FILES = [*pathlib.Path("src").rglob("*.py"), pathlib.Path("quart_app.py")]
 KEYS = {}
 
@@ -98,13 +101,13 @@ def check_runtime():
 
     assert call("GET", "/api/health") == (200, {"status": "ok"}), "health probe keeps its own shape"
 
-    body = shaped(*call("POST", "/api/delivery/estimate", KEYS["admin"], {}), 422)
-    assert body["data"] is None and body["missing"]
+    body = shaped(*call("POST", "/api/delivery/estimate", KEYS["admin"], {}), 400)
+    assert body["error_code"] == "VALIDATION_FAILED" and {e["field"] for e in body["data"]["errors"]} >= {"civic_number", "country"}
     body = shaped(*call("POST", "/api/discounts/create", KEYS["admin"]), 400)
     assert body["message"] == "Invalid JSON payload"
 
     body = shaped(*call("POST", "/api/categories/create", KEYS["admin"],
-                        {"name": "Cakes", "description": "x", "status": "active"}), 200)
+                        {"name": "Cakes", "description": "x", "status": "active"}), 201)
     category_id = body["data"]["category_id"]
     body = shaped(*call("POST", "/api/items/create", KEYS["admin"], {
         "name": "Cake", "description": "x", "price": 10, "category_id": category_id, "status": "active",
@@ -119,7 +122,36 @@ def check_runtime():
     print("PASS runtime (auth hook, error handlers, platform, delivery, discounts, items)")
 
 
+def check_ok_and_created():
+    """ok() and created() are success_response with the data first: same envelope, 200 / 201."""
+    async def run():
+        async with app.test_request_context("/"):
+            out = {}
+            for name, args, kwargs in (
+                ("ok", ({"id": 1},), {}),
+                ("ok_message", ([1, 2], "Things retrieved"), {}),
+                ("ok_empty", (), {}),
+                ("ok_page", ([1],), {"pagination": {"limit": 1, "next_cursor": None}}),
+                ("created", ({"id": 2},), {}),
+                ("created_message", ({"id": 3}, "Thing created"), {}),
+            ):
+                func = created if name.startswith("created") else ok
+                response, status = await func(*args, **kwargs)
+                out[name] = (status, await response.get_json())
+            return out
+
+    out = asyncio.run(run())
+    assert out["ok"] == (200, {"message": "OK", "data": {"id": 1}})
+    assert out["ok_message"] == (200, {"message": "Things retrieved", "data": [1, 2]})
+    assert out["ok_empty"] == (200, {"message": "OK", "data": None})
+    assert out["ok_page"] == (200, {"message": "OK", "data": [1], "pagination": {"limit": 1, "next_cursor": None}})
+    assert out["created"] == (201, {"message": "Created", "data": {"id": 2}})
+    assert out["created_message"] == (201, {"message": "Thing created", "data": {"id": 3}})
+    print("PASS ok() and created() (same envelope as success_response, 200 / 201, data first)")
+
+
 if __name__ == "__main__":
     check_source()
+    check_ok_and_created()
     check_runtime()
     print("\nAll response shape checks passed.")

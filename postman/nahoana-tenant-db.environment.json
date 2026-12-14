@@ -1,0 +1,58 @@
+{
+  "id": "495b44bf-bf9d-4514-872f-108561bb87a3",
+  "name": "nahoana-tenant-db TEST (alpha)",
+  "_postman_variable_scope": "environment",
+  "values": [
+    {
+      "key": "base_url",
+      "value": "https://z67p6bnbufuqronfiq7oul45mu0sxejh.lambda-url.ca-central-1.on.aws",
+      "enabled": true
+    },
+    {
+      "key": "admin_key",
+      "value": "",
+      "type": "secret",
+      "enabled": true
+    },
+    {
+      "key": "ecom_key",
+      "value": "",
+      "type": "secret",
+      "enabled": true
+    },
+    {
+      "key": "other_admin_key",
+      "value": "",
+      "type": "secret",
+      "enabled": true
+    },
+    {
+      "key": "console_key",
+      "value": "",
+      "type": "secret",
+      "enabled": true
+    },
+    {
+      "key": "platform_key",
+      "value": "",
+      "type": "secret",
+      "enabled": true
+    },
+    {
+      "key": "tenant_slug",
+      "value": "alpha",
+      "enabled": true
+    },
+    {
+      "key": "staff_username",
+      "value": "",
+      "enabled": true
+    },
+    {
+      "key": "staff_password",
+      "value": "",
+      "type": "secret",
+      "enabled": true
+    }
+  ]
+}

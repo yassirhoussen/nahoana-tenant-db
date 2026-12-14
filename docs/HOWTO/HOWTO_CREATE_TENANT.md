@@ -1,0 +1,204 @@
+# How to create a tenant (scripts)
+
+One command creates a tenant, its API keys and its first staff users:
+
+```bash
+python3 scripts/provision_all.py --env-file .env.test \
+  --tenants-file deploy/tenants/tenants.json deploy/tenants/tenants.keys.json deploy/tenants/tenants.users.json
+```
+
+Run it from the repo root. `--env-file` picks the environment (`.env.test` = test Lambda, tables `nh_test_*`;
+the prod env file = prod, tables `nh_*`). The script prints the environment, table prefix and region, lists what it
+will do, and asks you to type the table prefix (`--yes` skips the question; keep the question for prod).
+
+Re-running is safe: a tenant or user that already exists is skipped, a key already recorded is never replaced.
+
+## Step 0. Do this once per environment, before any tenant
+
+1. **Provision the environment secrets in advance** (see "Keys to prepare" below) and put them in the env file
+   and on the Lambda (`./build_lambda.sh --build false --env_action push ...`).
+2. **Create the tables**: `POST {{base_url}}/api/platform/setup-db` with the platform key
+   (`X-API-KEY: <X_API_KEY_PLATFORM>`). Idempotent. 21 tables (6 platform, 15 per tenant). The scripts refuse to
+   run when a table is missing.
+3. Make sure the Lambda's env has the same `TABLE_PREFIX` as the env file you pass to the script
+   (`nh_test_` for test, `nh_` for prod). The script writes to the AWS account your shell is signed in to.
+
+## Keys to prepare in advance
+
+Generate every secret yourself, with at least `openssl rand -hex 128` (256 hex characters), and store them in a
+password manager before you use them. Never reuse a value across test and prod, and never commit them.
+
+| Secret | Where it lives | Generate with | Who else needs it |
+|---|---|---|---|
+| `X_API_KEY_PLATFORM` | env file + Lambda env | `openssl rand -hex 128` | operators calling `/api/platform/...` |
+| `X_API_KEY_CONSOLE` | env file + Lambda env | `openssl rand -hex 128` | the shared admin console (`nahoana-tenant-admin`), same value, server-side |
+| `ORDER_LINK_TOKEN_SECRET` | env file + Lambda env | `openssl rand -hex 128` | nobody (signs order-view links) |
+| `PAY_LINK_TOKEN_SECRET` | env file + Lambda env | `openssl rand -hex 128` | nobody (signs pay links) |
+| Tenant `admin` key | `tenants.keys.json` (git-ignored) | `echo "nk_admin_$(openssl rand -hex 128)"` | the tenant's scripts / tools |
+| Tenant `ecom` key | `tenants.keys.json` | `echo "nk_ecom_$(openssl rand -hex 128)"` | the tenant's storefront |
+
+Tenant key format: `nk_<scope>_` followed by at least 32 letters, digits, `-` or `_` (no upper limit; the
+`openssl` value fits). Only the SHA-256 of a key is stored in DynamoDB, so the plaintext can't be recovered later:
+keep the file. Two tenants can't share a key.
+
+If you skip the tenant keys, `provision_all.py` generates any missing one with the same strength and **records it in
+the keys file** (created 0600 if missing) before storing its hash. Pre-generating them is still the recommended way:
+you know the value before the storefront is configured, and it's in your password manager, not only in a file.
+
+## The three files
+
+You may use one file with everything, or split as below (entries for the same `tenant_id` are merged; a value given
+twice with different content is refused). Everything is checked before anything is written.
+
+All files have the shape `{"tenants": [ {...}, {...} ]}`.
+
+### `tenants.json`: who the tenant is
+
+| Field | Required | Meaning and rule |
+|---|---|---|
+| `tenant_id` | yes | Permanent internal ID, the partition key of every record. Lowercase letters, digits, `_`, `-`; starts with a letter; 1 to 31 characters. `platform` is reserved. Never changes. |
+| `name` | yes for a new tenant | Display name of the tenant (the business). |
+| `slug` | no (default: `tenant_id`) | Public name in the console URL `/t/<slug>/...`; what staff type at login. Same character rules as `tenant_id`; reserved: `platform api admin t www public`. Unique across tenants. |
+| `issue_keys` | no (default `admin,ecom`) | Comma-separated key scopes to issue. Only `admin` and `ecom` exist. |
+| `label` | no | Text stored with each issued key (default `<scope> key, <date>`). |
+| `settings` | no | The business settings: an object (below) or a path to a JSON file. Missing required settings are reported, not refused, so a tenant can be configured in steps. |
+| `keys` | no | `{scope: plaintext}`; normally in `tenants.keys.json`. |
+| `users` | no | List of staff users; normally in `tenants.users.json`. |
+
+### `settings` (inside `tenants.json`)
+
+Values are validated like `scripts/tenant_settings.py set` (unknown keys and invalid values are refused). Money
+and rates are strings or numbers. `legacy_token_secret`, `email.sender_verified` and the cache acceptance fields
+can't be set from a file.
+
+**`store`**: required for a working tenant
+
+| Field | Required | Rule |
+|---|---|---|
+| `name` | yes | Shown in every email. No `<`, `>` or `"`. |
+| `email` | yes | Contact email; also the Reply-To. |
+| `phone`, `website` | no | `website` must be an http(s) URL. |
+| `address.street_name`, `city`, `postal_code`, `country` | yes | Non-empty text. Origin for delivery distance and email footers. |
+| `address.state` | no | Province/state. |
+| `address.latitude`, `longitude` | yes | Numbers, -90..90 and -180..180. |
+
+**`tax`**: `rate` required (0 to 0.99, e.g. `"0.15"`); `delivery_taxable`, `tip_taxable` true/false.
+
+**`delivery`** (all optional, numbers >= 0): `base_price`, `per_km_price`, `max_distance_km`,
+`free_delivery_threshold`, `default_price` (flat fee when geocoding fails).
+
+**`email`** (all optional)
+
+| Field | Meaning |
+|---|---|
+| `orders_group`, `prep_group` | Internal notification recipients (orders, kitchen). |
+| `send_order_confirmation`, `send_order_update` | true/false switches for those emails. |
+| `custom_product_subject` | Subject of custom-order inquiries. |
+| `sender` | The tenant's own From address. Needs `scripts/tenant_settings.py verify-sender`; until then the platform sender (`SES_SHARED_SENDER`) is used. |
+
+**`urls`**: `shop` (http(s) URL of the storefront; used in email links).
+
+**`branding`**: `logo_url`, `login_hero_url`, `tagline`, and `primary_color`, `light_color`, `background_color`
+(each `#rrggbb`).
+
+**`locale`**: `timezone` (IANA, e.g. `America/Moncton`), `locales` (list like `["en-CA","fr-CA"]`), `currency`
+(ISO 4217, `CAD`), `country` (ISO 3166-1 alpha-2, `CA`), `default_region` (e.g. `NB`).
+
+**`features`**: true/false for `customization`, `partial_payment`, `store_credit`, `order_board`, `prep_sheet`,
+`order_calendar`, `sort_order`; `order_self_service_mode` is `staff_only`, `pay_only` or `full_self_service`.
+
+**`partial_payment`**: `min_deposit_percent` (0..100), `min_order_value` (>= 0), `prep_gate_percent` (0..100),
+`schedule` (list of positive percentages summing to 100, e.g. `["30","30","40"]`).
+
+**`links`**: `pay_link_expiry_seconds`, `order_view_expiry_seconds` (whole numbers >= 1).
+
+**Admin-console-only sections (optional)**: `board` (`pickup_label`, `delivery_label`, `swimlane_mode`
+`per_market|pickup_delivery`, `default_window_days`, `show_draft_orders`, `show_completed_delivered`,
+`show_canceled`, `show_refunded`), `prep_sheet.default_window_days`, `markets` (`default_type`, `default_country`).
+
+**`payments`**: `gateways` (list), `square_environment` (`production|sandbox`), `square_location_id`. Non-secret
+only: gateway credentials live in the storefront.
+
+**`api_access`**: `ecom_allow` / `ecom_deny`, lists of `{"method": "GET", "rule": "/api/items/id/<item_id>"}`
+to widen or narrow what the tenant's `ecom` key may call. Routes on the platform never-list are refused.
+
+**`cache`**: `default_ttl`, `items_ttl`, `categories_ttl`, `markets_ttl`: seconds (0 = off, up to 60 from a file) or
+`"container"`. Longer values need `tenant_settings.py set --accept-cache-risk "<name, email>"`.
+
+**`order_number_prefix`**: 2 or 3 uppercase letters, the tenant's prefix on order and invoice numbers (`AL-261213-48213`).
+
+### `tenants.keys.json`: API keys (secret, git-ignored, mode 0600)
+
+```json
+{ "tenants": [ { "tenant_id": "alpha", "keys": { "admin": "nk_admin_<hex>", "ecom": "nk_ecom_<hex>" } } ] }
+```
+
+`keys.<scope>` must start with `nk_<scope>_`. Leave a scope out and `provision_all.py` generates and records it.
+Pass this file explicitly, or give `--keys-file <path>`; without it the default `deploy/tenants/tenants.keys.json`
+is used (created when keys are generated).
+
+### `tenants.users.json`: staff users
+
+```json
+{ "tenants": [ { "tenant_id": "alpha", "users": [
+  { "username": "owner", "email": "owner@alpha.example", "role": "ADMIN",
+    "first_name": "Ana", "last_name": "Roy", "mfa": "email" } ] } ] }
+```
+
+| Field | Required | Rule |
+|---|---|---|
+| `username` | yes | 3 to 64 characters, `A-Z a-z 0-9 . _ -`. Unique inside the tenant, case ignored. Used to log in. |
+| `email` | yes | Unique inside the tenant, case ignored. Receives login codes. |
+| `role` | no (default `ADMIN`) | `VIEWER`, `MANAGER`, `ADMIN` or `SUPER_ADMIN` (ascending). |
+| `first_name`, `last_name` | no | Display names. |
+| `mfa` | no (default **`email`**) | `email`, `none`, `sms`, `push`, `otp`. A `SUPER_ADMIN` always needs an emailed code. |
+
+**Default master user.** A tenant that lists no user gets one:
+
+| username | email | role | first / last name | mfa |
+|---|---|---|---|---|
+| `yha` | `ya.nahoana+<tenant_id>@gmail.com` | `SUPER_ADMIN` | `Y.` / `A.` | `email` |
+
+No password is chosen: each user's one-time **set-password link** is written to
+`.tenant-keys/<env>/<tenant_id>-set-password.txt` (git-ignored, mode 0600; never printed; valid 24 hours). Open it
+to choose a password. If it expired, use the console's "forgot password" (by tenant slug and username) to get a
+new link.
+
+## What the run does, in order
+
+1. Loads and validates all files; checks the tables exist; stops with `nothing was written` on any problem.
+2. Shows the plan; asks for the table prefix.
+3. For each **new** tenant: generates the missing keys and records them in the keys file, then claims the slug,
+   creates the tenant row with its settings, and stores the key hashes (`provision_tenant.py`). Existing tenants
+   are skipped, not changed.
+4. Creates the users (`tenant_users.py from-files`); existing users are skipped.
+5. Exit code 1 if anything failed; the others still run.
+
+## After it runs
+
+- Put the tenant's `ecom` key into the storefront's configuration and the `admin` key into its operator tooling.
+- Check: `GET {{base_url}}/api/categories/list` with the tenant's `admin` key returns 200 (Postman collection:
+  `postman/nahoana-tenant-db.categories.collection.json`).
+- Incomplete settings: `python3 scripts/tenant_settings.py --env-file .env.test --tenant alpha validate`.
+- Sender: `... verify-sender` once the tenant's own `email.sender` is verified in SES.
+- Rotation: `scripts/tenant_keys.py` (`issue`, then `revoke` the old key).
+
+## Single-purpose scripts
+
+| Script | Use |
+|---|---|
+| `scripts/provision_all.py` | Tenant + keys + users from files (this page). |
+| `scripts/provision_tenant.py` | Tenants and keys only (`--tenant-id ...` for one, or `--tenants-file`). Records keys in `.tenant-keys/<env>/<tenant>.txt`. |
+| `scripts/tenant_users.py` | `create` one user, `list`, or `from-files`. |
+| `scripts/tenant_settings.py` | `show`, `set`, `validate`, `verify-sender` on an existing tenant. |
+| `scripts/tenant_keys.py` | `list`, `issue`, `revoke` keys (rotation). |
+
+## Troubleshooting
+
+| Symptom | Cause |
+|---|---|
+| `These tables don't exist` | Run `POST /api/platform/setup-db` first. |
+| `file not found` on a keys file | Path typo; the keys file is `tenants.keys.json` (a `.key.json` name also works). |
+| `No name given for new tenant` | A new tenant needs `name`. |
+| `401 Unauthorized` on an API call | The key sent isn't a stored key: wrong tenant, whitespace in the pasted key, a stale key from before the tables were recreated, or the tenant isn't provisioned in that environment. |
+| Type the prefix prompt every time | Deliberate safety check; `--yes` skips it. |

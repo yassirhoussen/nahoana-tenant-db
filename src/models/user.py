@@ -14,6 +14,7 @@ class User(BaseModel):
         "otp_secret",
         "reset_code",
         "reset_code_expiry",
+        "failed_window_start",
     }
 
     key_schema = [{"AttributeName": "user_id", "KeyType": "HASH"}]
@@ -61,6 +62,11 @@ class User(BaseModel):
         created_at=None,
         updated_at=None,
         client_id=None,
+        last_login_at=None,
+        last_failed_login_at=None,
+        failed_login_count=0,
+        failed_window_start=None,
+        locked_until=None,
     ):
         # Owning tenant: always the request's tenant, never a payload value.
         # Set once; see BaseModel.current_tenant_id() / __setattr__.
@@ -83,6 +89,18 @@ class User(BaseModel):
         self.created_at = created_at or datetime.now()
         self.updated_at = updated_at or datetime.now()
         self.client_id = client_id or ""  # Optional client association
+        # Login tracking and lockout (Phase 4 record 4.13). ISO strings.
+        self.last_login_at = last_login_at
+        self.last_failed_login_at = last_failed_login_at
+        self.failed_login_count = int(failed_login_count or 0)
+        self.failed_window_start = failed_window_start
+        self.locked_until = locked_until
+
+    def is_locked(self, now=None):
+        """True while the account's login is locked after repeated failures."""
+        if not self.locked_until:
+            return False
+        return (now or datetime.now()) < datetime.fromisoformat(self.locked_until)
 
     def _code_digest(self, code):
         """SHA-256 of a one-time code, salted with the user ID. Codes are stored only as this digest."""
@@ -147,12 +165,19 @@ class User(BaseModel):
             "reset_code_expiry": (
                 self.reset_code_expiry.isoformat() if self.reset_code_expiry else None
             ),
+            "last_login_at": self.last_login_at,
+            "last_failed_login_at": self.last_failed_login_at,
+            "failed_login_count": self.failed_login_count,
+            "failed_window_start": self.failed_window_start,
+            "locked_until": self.locked_until,
         }
 
     def to_public_dict(self):
-        return {
+        public = {
             k: v for k, v in self.to_dict().items() if k not in self.SENSITIVE_FIELDS
         }
+        public["locked"] = self.is_locked()
+        return public
 
     @property
     def is_active(self):
@@ -195,4 +220,9 @@ class User(BaseModel):
             ),
             phone=data.get("phone"),
             client_id=data.get("client_id"),
+            last_login_at=data.get("last_login_at"),
+            last_failed_login_at=data.get("last_failed_login_at"),
+            failed_login_count=data.get("failed_login_count", 0),
+            failed_window_start=data.get("failed_window_start"),
+            locked_until=data.get("locked_until"),
         )

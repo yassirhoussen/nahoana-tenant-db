@@ -262,6 +262,8 @@ isolation suite passes against real DynamoDB.
 
 ## Phase 4: Staff auth for the shared admin console
 
+**Status (2026-12-09):** steps 4.1-4.7 built and tested offline, not deployed (record: `docs/multi-tenancy/PHASE_04_STAFF_AUTH_SHARED_CONSOLE.md`).
+
 **Goal:** one admin console serves every tenant, and staff of tenant A can
 only ever act in tenant A, with roles enforced by `nahoana-tenant-db`. `nahoana-tenant-admin`
 (`nahoana-tenant-admin`) decides the policy; `nahoana-tenant-db` enforces it
@@ -363,8 +365,10 @@ without its record, and activity that bypasses `nahoana-tenant-admin` is recorde
 - API, SUPER_ADMIN only: `GET /api/audit/events` and
   `GET /api/audit/events/export`, tenant-scoped by the session, a window of at
   most 30 days. Reading and exporting are themselves recorded.
-- Unknown-tenant login attempts: a platform-level table (open).
-- Retention and volume: open (record).
+- Unknown-tenant login attempts: a platform-level table, read with the platform key.
+- Retention (400 days, TTL) and volume: decided, see the phase record.
+
+**Status (2026-12-09):** built and tested offline for authentication, passwords, users, payments and audit access; orders, refunds, credit and tenant changes are wired in the handler pass.
 
 **Exit criteria:** see `nahoana-tenant-admin/docs/AUDIT_LOG_BACKEND_REQUEST.md`
 (acceptance) and the phase record.
@@ -482,6 +486,8 @@ records actually created per tenant.
 ## Phase 9: First production tenant
 
 **Goal:** a real external business is live.
+
+**Before this phase: the handler pass** (review of all API code, every handler ported to one schema and template, `BaseHandler` implemented). Specs: [`new/API_HANDLER_STANDARD.md`](new/API_HANDLER_STANDARD.md), [`new/BASE_HANDLER_SPEC.md`](new/BASE_HANDLER_SPEC.md); work list: [`HANDLER_UPDATE_BACKLOG.md`](HANDLER_UPDATE_BACKLOG.md).
 
 **Scope:** a go-live runbook (`docs/RUNBOOK_TENANT_GO_LIVE.md`) covering:
 - prod deploy
