@@ -54,7 +54,8 @@ def base(name, limits=None):
 
 
 TENANTS = {
-    "busy": base("Busy", {"admin_requests_per_minute": 3, "ecom_requests_per_minute": 2, "emails_per_day": 2}),
+    "busy": base("Busy", {"admin_requests_per_minute": 3, "ecom_requests_per_minute": 2, "emails_per_day": 2,
+                                 "staff_emails_per_day": 2, "geocodes_per_day": 2}),
     "calm": base("Calm"),
     "free": base("Free", {"admin_requests_per_minute": 0, "emails_per_day": 0}),
 }
@@ -106,6 +107,34 @@ def check_validation():
     assert f.limits.requests_per_minute("admin") is None and f.limits.emails_per_day_cap() is None
     assert TenantSettings.from_dict(s.to_dict()).to_dict() == s.to_dict()
     print("PASS check_validation")
+
+
+def check_default_limits_stored():
+    """Limits live in the tenant's settings: fill_defaults stores the platform's, keeps a tenant's own, and the
+    scripts do it at creation (see test_provision_tenant) and for older tenants (fill-defaults)."""
+    from src.models.tenant_settings import LimitSettings
+    limits = LimitSettings(emails_per_day=50)
+    assert limits.fill_defaults() == ["admin_requests_per_minute", "ecom_requests_per_minute", "staff_emails_per_day", "geocodes_per_day"]
+    assert limits.to_dict() == {"admin_requests_per_minute": 600, "ecom_requests_per_minute": 300, "emails_per_day": 50,
+                                "staff_emails_per_day": 100, "geocodes_per_day": 2000}
+    assert limits.fill_defaults() == []  # idempotent
+    zero = LimitSettings(admin_requests_per_minute=0)  # 0 is a choice (no limit), not "unset"
+    zero.fill_defaults()
+    assert zero.admin_requests_per_minute == 0 and zero.requests_per_minute("admin") is None
+    # An older tenant with nothing stored: the command fills it, and a second run changes nothing
+    sys.path.insert(0, "scripts")
+    import tenant_settings as script
+    TenantDAO.create(Tenant(tenant_id="legacy", name="Legacy", settings=base("Legacy")))
+    tenant = TenantDAO.get_fresh("legacy")
+    assert tenant.settings.to_dict().get("limits") in (None, {}), tenant.settings.to_dict().get("limits")
+    version = tenant.config_version
+    script.cmd_fill_defaults(tenant, None)
+    stored = TenantDAO.get_fresh("legacy")
+    assert stored.settings.to_dict()["limits"] == LimitSettings.platform_defaults()
+    script.cmd_fill_defaults(stored, None)
+    assert TenantDAO.get_fresh("legacy").config_version == stored.config_version, "second run wrote nothing"
+    assert stored.config_version > version
+    print("PASS check_default_limits_stored")
 
 
 def check_logs():
@@ -203,6 +232,36 @@ def check_email_cap():
     print("PASS check_email_cap")
 
 
+def check_staff_email_and_geocode_caps():
+    import asyncio
+    from unittest import mock as umock
+    from src.utils import address_calc
+    with tenant_scope(T["busy"]):
+        svc = EmailService()
+        staff = [svc.send_email("x@example.test", "otp", "1", capped=False, staff=True)["success"] for _ in range(4)]
+        assert staff == [True, True, False, False], staff
+        # the customer allowance is counted apart: staff sends did not use it up (busy's own cap was used earlier)
+        class Resp:
+            def raise_for_status(self): pass
+            async def json(self): return [{"lat": "46.1", "lon": "-64.8"}]
+            async def __aenter__(self): return self
+            async def __aexit__(self, *a): return False
+        class Session(Resp):
+            def get(self, *a, **k): return Resp()
+        with umock.patch.object(address_calc.aiohttp, "ClientSession", Session):
+            ok = [asyncio.run(address_calc.geocode_address({"town": "Moncton"})) for _ in range(2)]
+            assert ok == [(46.1, -64.8)] * 2
+            try:
+                asyncio.run(address_calc.geocode_address({"town": "Moncton"}))
+                raise AssertionError("third lookup should be refused")
+            except ValueError as e:
+                assert "limit" in str(e)
+    with tenant_scope(T["calm"]):  # platform default (2000): never reached here
+        with umock.patch.object(address_calc.aiohttp, "ClientSession", Session):
+            assert asyncio.run(address_calc.geocode_address({"town": "Moncton"})) == (46.1, -64.8)
+    print("PASS check_staff_email_and_geocode_caps")
+
+
 def check_tenant_mismatch_alert():
     buffer = captured_metrics()
     stream = io.StringIO()
@@ -237,11 +296,13 @@ if __name__ == "__main__":
     setup()
     logging.getLogger().setLevel(logging.ERROR)  # the JSON request logs would bury the PASS lines
     check_validation()
+    check_default_limits_stored()
     check_logs()
     check_metrics_format()
     check_request_limits()
     check_request_id()
     check_email_cap()
+    check_staff_email_and_geocode_caps()
     check_tenant_mismatch_alert()
     check_alarm_template()
     print("\nAll observability checks passed.")

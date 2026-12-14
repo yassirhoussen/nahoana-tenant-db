@@ -4,8 +4,9 @@ Per-tenant limits so one tenant can't crowd out the others (Phase 6, owner answe
 - Requests: a fixed one-minute window per tenant and key scope (admin, ecom), counted in the
   `AuthAttempts` table (one atomic increment per request, rows expire by TTL). Over the limit: 429
   with `Retry-After`.
-- Emails: a daily cap per tenant on customer and internal emails (staff sign-in emails are exempt,
-  see EmailService.send_email).
+- Emails: a daily cap per tenant on customer and internal emails, and a separate one on staff sign-in
+  emails (see EmailService.send_email).
+- Address lookups: a daily cap per tenant on geocoding calls (Nominatim is shared by the whole platform).
 
 Limits come from the tenant's `limits` settings, else the platform defaults in `config["LIMITS"]`.
 The limiter fails open: if the counter can't be read, the request is allowed (and logged), because a
@@ -41,14 +42,29 @@ def check_request(tenant, scope):
         raise RateLimited("Too many requests", ErrorCode.RATE_LIMITED, retry_after=AuthAttemptDAO.retry_after(MINUTE))
 
 
-def email_allowed(tenant):
-    """Count one email for `tenant`; False once its daily cap is passed."""
-    cap = tenant.settings.limits.emails_per_day_cap()
+def _daily_allowed(tenant, scope, cap):
+    """Count one use of `scope` for `tenant` today; False once `cap` (None = no limit) is passed.
+    Fails open if the counter can't be written."""
     if cap is None:
         return True
     try:
-        count = AuthAttemptDAO.hit("email-day", tenant.tenant_id, DAY)
+        count = AuthAttemptDAO.hit(scope, tenant.tenant_id, DAY)
     except Exception:
-        logger.exception("[email_cap_unavailable] tenant=%s: email allowed", tenant.tenant_id)
+        logger.exception("[%s_unavailable] tenant=%s: allowed", scope, tenant.tenant_id)
         return True
     return count <= cap
+
+
+def email_allowed(tenant):
+    """Count one customer/internal email for `tenant`; False once its daily cap is passed."""
+    return _daily_allowed(tenant, "email-day", tenant.settings.limits.emails_per_day_cap())
+
+
+def staff_email_allowed(tenant):
+    """Count one staff sign-in email (one-time code, reset code, set-password link); False past the daily cap."""
+    return _daily_allowed(tenant, "staff-email-day", tenant.settings.limits.staff_emails_per_day_cap())
+
+
+def geocode_allowed(tenant):
+    """Count one address lookup for `tenant`; False once its daily lookups are used up."""
+    return _daily_allowed(tenant, "geocode-day", tenant.settings.limits.geocodes_per_day_cap())

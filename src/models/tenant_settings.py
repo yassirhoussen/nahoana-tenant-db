@@ -958,42 +958,70 @@ class CacheSettings:
 class LimitSettings:
     """
     This tenant's traffic limits (Phase 6, owner answer 6.Q1), so one tenant can't crowd out the others.
-    Each is a whole number (0 = no limit) or unset for the platform default (config["LIMITS"]):
-    requests per minute for the admin key (and staff sessions) and for the storefront key, and
-    customer/internal emails per day.
+    Each is a whole number (0 = no limit). New tenants get the platform defaults (config["LIMITS"]) stored here
+    at creation (`fill_defaults`); a tenant created before that, with a field unset, is read with the platform
+    default until `scripts/tenant_settings.py fill-defaults` stores it:
+    requests per minute for the admin key (and staff sessions) and for the storefront key,
+    customer/internal emails per day, staff sign-in emails per day (one-time codes, reset codes, set-password
+    links: counted apart so a flood of them can't use up the customer allowance, and never blocked by it),
+    and address lookups (geocoding) per day. Nominatim allows one request a second for the whole platform;
+    a tenant past its daily lookups gets the same fallback as a failed lookup (its default delivery fee).
     """
 
-    RULES = {
-        "admin_requests_per_minute": (check.whole_number(0, 1000000), False),
-        "ecom_requests_per_minute": (check.whole_number(0, 1000000), False),
-        "emails_per_day": (check.whole_number(0, 1000000), False),
+    # field -> key in config["LIMITS"]
+    FIELDS = {
+        "admin_requests_per_minute": "ADMIN_REQUESTS_PER_MINUTE",
+        "ecom_requests_per_minute": "ECOM_REQUESTS_PER_MINUTE",
+        "emails_per_day": "EMAILS_PER_DAY",
+        "staff_emails_per_day": "STAFF_EMAILS_PER_DAY",
+        "geocodes_per_day": "GEOCODES_PER_DAY",
     }
+    RULES = {name: (check.whole_number(0, 1000000), False) for name in FIELDS}
 
-    def __init__(self, admin_requests_per_minute=None, ecom_requests_per_minute=None, emails_per_day=None):
+    def __init__(self, admin_requests_per_minute=None, ecom_requests_per_minute=None, emails_per_day=None,
+                 staff_emails_per_day=None, geocodes_per_day=None):
         self.admin_requests_per_minute = admin_requests_per_minute
         self.ecom_requests_per_minute = ecom_requests_per_minute
         self.emails_per_day = emails_per_day
+        self.staff_emails_per_day = staff_emails_per_day
+        self.geocodes_per_day = geocodes_per_day
 
-    @staticmethod
-    def _effective(own, platform_key):
-        value = own if own is not None else config["LIMITS"][platform_key]
+    @classmethod
+    def platform_defaults(cls):
+        """The platform's default for each field (config["LIMITS"]), as stored values."""
+        return {name: config["LIMITS"][key] for name, key in cls.FIELDS.items()}
+
+    def fill_defaults(self):
+        """Store the platform default in every field not set yet (a value the tenant already has is kept).
+        Returns the names of the fields it filled. Used when a tenant is created and by
+        `scripts/tenant_settings.py fill-defaults`, so a tenant's limits are always readable in its settings."""
+        filled = []
+        for name, value in self.platform_defaults().items():
+            if getattr(self, name) is None:
+                setattr(self, name, value)
+                filled.append(name)
+        return filled
+
+    def _effective(self, name):
+        own = getattr(self, name)
+        value = own if own is not None else config["LIMITS"][self.FIELDS[name]]
         return value or None  # 0 means unlimited
 
     def requests_per_minute(self, scope):
         """The limit for an api scope ("admin" or "ecom"), or None for no limit."""
-        if scope == "ecom":
-            return self._effective(self.ecom_requests_per_minute, "ECOM_REQUESTS_PER_MINUTE")
-        return self._effective(self.admin_requests_per_minute, "ADMIN_REQUESTS_PER_MINUTE")
+        return self._effective("ecom_requests_per_minute" if scope == "ecom" else "admin_requests_per_minute")
 
     def emails_per_day_cap(self):
-        return self._effective(self.emails_per_day, "EMAILS_PER_DAY")
+        return self._effective("emails_per_day")
+
+    def staff_emails_per_day_cap(self):
+        return self._effective("staff_emails_per_day")
+
+    def geocodes_per_day_cap(self):
+        return self._effective("geocodes_per_day")
 
     def to_dict(self):
-        return check.drop_none({
-            "admin_requests_per_minute": self.admin_requests_per_minute,
-            "ecom_requests_per_minute": self.ecom_requests_per_minute,
-            "emails_per_day": self.emails_per_day,
-        })
+        return check.drop_none({name: getattr(self, name) for name in self.FIELDS})
 
     @classmethod
     def from_dict(cls, data):

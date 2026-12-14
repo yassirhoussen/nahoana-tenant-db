@@ -129,7 +129,11 @@ def check_new_tenant():
         assert record.key_hash == TenantApiKey.hash_key(plaintext)
         assert plaintext not in json.dumps(record.to_dict())
     assert "tenant_settings.py --env-file" in out and "validate" in out
-    print("PASS new_tenant (row, settings, 2 keys in a 0600 file, only hashes stored)")
+    # Phase 6: the platform's limits are stored on the tenant from the start
+    stored = TenantDAO.get("alpha").settings.to_dict()["limits"]
+    assert stored == {"admin_requests_per_minute": 600, "ecom_requests_per_minute": 300, "emails_per_day": 500,
+                      "staff_emails_per_day": 100, "geocodes_per_day": 2000}, stored
+    print("PASS new_tenant (row, settings, default limits stored, 2 keys in a 0600 file, only hashes stored)")
 
 
 def check_existing_tenant():

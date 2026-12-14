@@ -51,7 +51,7 @@ class EmailService:
         )
         self.logger = logging.getLogger(__name__)
 
-    def send_email(self, to_address, subject, body_text, body_html=None, capped=True):
+    def send_email(self, to_address, subject, body_text, body_html=None, capped=True, staff=False):
         """Send a transactional email via AWS SES, from the current tenant's sender.
 
         Args:
@@ -60,7 +60,8 @@ class EmailService:
             body_text (str): Plain-text body.
             body_html (str, optional): HTML body; falls back to body_text if omitted.
             capped (bool): count toward the tenant's daily email cap (`limits.emails_per_day`). Staff
-                sign-in emails (OTP, password reset) pass False: a cap must never lock staff out.
+                sign-in emails (OTP, password reset) pass False: the customer cap must never lock staff out.
+            staff (bool): a staff sign-in email: counted against `limits.staff_emails_per_day` instead.
         Returns:
             dict: {"success": True, "message_id": str} or {"success": False, "error": str}.
             Never raises: a missing sender is logged and reported, so the
@@ -81,6 +82,11 @@ class EmailService:
             self.logger.error("[email_capped] tenant=%s to=%s: daily email cap reached", tenant.tenant_id, to_address)
             metrics.emit("EmailsCapped")
             return {"success": False, "error": "Daily email limit reached"}
+
+        if staff and tenant is not None and not rate_limit.staff_email_allowed(tenant):
+            self.logger.error("[staff_email_capped] tenant=%s to=%s: daily staff email cap reached", tenant.tenant_id, to_address)
+            metrics.emit("EmailsCapped")
+            return {"success": False, "error": "Daily staff email limit reached"}
 
         body = {"Text": {"Data": body_text, "Charset": "UTF-8"}}
         if body_html:

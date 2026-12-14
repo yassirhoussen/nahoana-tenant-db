@@ -25,7 +25,15 @@ async def geocode_address(address):
     """
     Geocode an address using the free Nominatim (OpenStreetMap) API.
     Returns (latitude, longitude) as floats.
+    Raises ValueError when the tenant has used up its daily lookups (`limits.geocodes_per_day`); every
+    caller already treats a failed lookup as "no coordinates" and falls back to the default delivery fee.
     """
+    from src.utils import metrics, rate_limit
+    from src.utils.tenant_context import get_current_tenant_or_none
+    tenant = get_current_tenant_or_none()
+    if tenant is not None and not rate_limit.geocode_allowed(tenant):
+        metrics.emit("GeocodesCapped")
+        raise ValueError("Daily address lookup limit reached.")
     query = f"{address.get('civic_number', '')} {address.get('street_name', '')}, {address.get('town', '')}, {address.get('province', '')}, {address.get('postal_code', '')}, {address.get('country', '')}"
     url = "https://nominatim.openstreetmap.org/search"
     params = {

@@ -125,6 +125,11 @@ to widen or narrow what the tenant's `ecom` key may call. Routes on the platform
 **`cache`**: `default_ttl`, `items_ttl`, `categories_ttl`, `markets_ttl`: seconds (0 = off, up to 60 from a file) or
 `"container"`. Longer values need `tenant_settings.py set --accept-cache-risk "<name, email>"`.
 
+**`limits`**: `admin_requests_per_minute` (admin key and staff sessions), `ecom_requests_per_minute` (storefront key),
+`emails_per_day` (customer and internal emails), `staff_emails_per_day` (staff sign-in emails: one-time codes, reset codes, set-password links), `geocodes_per_day` (address lookups for delivery pricing; past it the default delivery fee applies). Whole numbers, `0` = no limit.
+Over the request limit the API answers `429` with `Retry-After`. Leave `limits` out and the script stores the
+platform defaults (600, 300, 500, 100, 2000); put it in to give this tenant its own numbers (the example file lists them).
+
 **`order_number_prefix`**: 2 or 3 uppercase letters, the tenant's prefix on order and invoice numbers (`AL-261213-48213`).
 
 ### `tenants.keys.json`: API keys (secret, git-ignored, mode 0600)
@@ -169,8 +174,9 @@ new link.
 1. Loads and validates all files; checks the tables exist; stops with `nothing was written` on any problem.
 2. Shows the plan; asks for the table prefix.
 3. For each **new** tenant: generates the missing keys and records them in the keys file, then claims the slug,
-   creates the tenant row with its settings, and stores the key hashes (`provision_tenant.py`). Existing tenants
-   are skipped, not changed.
+   creates the tenant row with its settings, and stores the key hashes (`provision_tenant.py`). The platform's
+   default limits (requests per minute for the admin and storefront keys, emails per day) are written into the
+   tenant's `limits` settings unless its settings file sets them. Existing tenants are skipped, not changed.
 4. Creates the users (`tenant_users.py from-files`); existing users are skipped.
 5. Exit code 1 if anything failed; the others still run.
 
@@ -181,6 +187,7 @@ new link.
   `postman/nahoana-tenant-db.categories.collection.json`).
 - Incomplete settings: `python3 scripts/tenant_settings.py --env-file .env.test --tenant alpha validate`.
 - Sender: `... verify-sender` once the tenant's own `email.sender` is verified in SES.
+- Limits: `... show` lists the tenant's `limits`; change them with `set`. A tenant created before limits were stored: `... fill-defaults`.
 - Rotation: `scripts/tenant_keys.py` (`issue`, then `revoke` the old key).
 
 ## Single-purpose scripts

@@ -68,8 +68,10 @@ value (`docs/HOWTO/HOWTO_CREATE_TENANT.md`, "Keys to prepare in advance").
 
 | Variable | Default | Controls |
 |---|---|---|
-| `LIMIT_ADMIN_REQUESTS_PER_MINUTE` / `LIMIT_ECOM_REQUESTS_PER_MINUTE` | 600 / 300 | Per-tenant request limit by key scope (owner to confirm, 6.Q1). `0` = none. A tenant's `limits` settings override it. |
-| `LIMIT_EMAILS_PER_DAY` | 500 | Per-tenant daily cap on customer and internal emails (staff sign-in emails are exempt). |
+| `LIMIT_ADMIN_REQUESTS_PER_MINUTE` / `LIMIT_ECOM_REQUESTS_PER_MINUTE` | 600 / 300 | The **defaults given to a new tenant** (owner to confirm, 6.Q1). The limit itself is stored in each tenant's `limits` settings, where it is read and edited; `0` = none. Set these in the environment of whoever runs `provision_all.py` (the prod `.env`), since that is where the defaults are copied from. |
+| `LIMIT_EMAILS_PER_DAY` | 500 | Same: the default daily cap on customer and internal emails stored on a new tenant (staff sign-in emails are exempt). |
+| `LIMIT_STAFF_EMAILS_PER_DAY` | 100 | The default daily cap on staff sign-in emails (one-time codes, reset codes, set-password links), counted apart from customer emails. |
+| `LIMIT_GEOCODES_PER_DAY` | 2000 | The default daily address lookups per tenant. Nominatim allows 1 request/second for the whole platform; past the cap a tenant gets its default delivery fee, as when a lookup fails. |
 | `JSON_LOGS` | `true` | JSON log lines with `tenant_id`, `api_scope`, `request_id`. |
 | `ECOM_ALLOWED_ROUTES` | built-in list | Platform default for what the storefront key may call; a tenant adds or removes routes in `api_access`. |
 | `STAFF_SESSION_MINUTES` 30, `STAFF_ABSOLUTE_MAX_MINUTES` 240, `STAFF_LOGIN_MAX_FAILURES` 5, `STAFF_LOGIN_LOCK_MINUTES` 15, `STAFF_IP_LIMIT` 50, `STAFF_PASSWORD_MIN_LENGTH` 12, and the other `STAFF_*` | see `src/config/config.py` | Staff session lifetime, lockout, limits and password rules (Phase 4). |
@@ -148,7 +150,7 @@ With the prod env file (`--env-file .env`), after sections 1 to 5:
    - `email`: its own `sender` if any, then `verify-sender`; `send_order_confirmation`, `send_order_update`
    - `urls.shop` when it has its own storefront
    - `delivery` pricing and `partial_payment`, `features`, `payments` (non-secret gateway settings)
-   - `limits` only if the platform defaults do not fit
+   - `limits`: already stored by the provisioning script with the platform defaults (600 / 300 requests a minute, 500 emails a day); edit them in the tenant's settings only if they do not fit. `tenant_settings.py ... show` lists them, and `fill-defaults` fills a tenant that has none
    - `cache` TTLs above 60 s only with `--accept-cache-risk "<name>"`
    - gateway credentials (Helcim, Square) go in SSM Parameter Store, one SecureString per tenant and gateway, never in
      settings or env (Phase 2 answer 2.15); the role then needs `ssm:GetParameter` on that path if the storefront

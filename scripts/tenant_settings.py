@@ -17,9 +17,13 @@ without it, the process env vars are used (plus .env in development):
     python3 scripts/tenant_settings.py --tenant acme set --file cache.json --accept-cache-risk "Jane Doe, jane@acme.test"
     python3 scripts/tenant_settings.py --tenant acme validate
     python3 scripts/tenant_settings.py --tenant acme verify-sender
+    python3 scripts/tenant_settings.py --tenant acme fill-defaults
 
 - show: the tenant's settings with defaults filled in, then any required
   field not set yet.
+- fill-defaults: stores the platform default (config["LIMITS"]) in every `limits` field the tenant doesn't
+  have yet, e.g. for a tenant created before limits were stored on it. Never changes a value already set.
+  New tenants get them from provision_tenant.py.
 - set: deep-merges the JSON file into the stored settings (or replaces them
   with --replace), validates, and writes. Invalid values or unknown keys
   abort without writing. Missing required keys are reported but allowed, so
@@ -179,6 +183,16 @@ def cmd_set(tenant, args):
         print(f"email.sender changed to {new_sender!r}: run verify-sender before emails can go out.")
 
 
+def cmd_fill_defaults(tenant, _args):
+    filled = tenant.settings.limits.fill_defaults()
+    if not filled:
+        print(f"Tenant {tenant.tenant_id!r} already has every limit stored: {_json(tenant.settings.limits.to_dict())}")
+        return
+    _save(tenant, tenant.settings)
+    print(f"Stored the platform defaults for {', '.join(filled)} on tenant {tenant.tenant_id!r}:")
+    print(_json(tenant.settings.limits.to_dict()))
+
+
 def cmd_validate(tenant, _args):
     errors = TenantSettings.validate(tenant.settings.to_dict())
     if errors:
@@ -226,11 +240,12 @@ def main():
                             "of cache TTLs over 60 s")
     sub.add_parser("validate")
     sub.add_parser("verify-sender")
+    sub.add_parser("fill-defaults")
     args = parser.parse_args()
 
     tenant = _load_tenant(args.tenant)
     {"show": cmd_show, "set": cmd_set, "validate": cmd_validate,
-     "verify-sender": cmd_verify_sender}[args.command](tenant, args)
+     "verify-sender": cmd_verify_sender, "fill-defaults": cmd_fill_defaults}[args.command](tenant, args)
 
 
 if __name__ == "__main__":

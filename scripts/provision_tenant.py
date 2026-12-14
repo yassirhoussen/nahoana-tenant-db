@@ -303,6 +303,7 @@ def run(args):
     if not args.name:
         raise ProvisionError("--name is required for a new tenant.")
     settings = load_settings(args.settings) if args.settings else TenantSettings.from_dict({})
+    settings.limits.fill_defaults()  # the tenant's request and email limits are stored on it from day one (a value in its settings file wins)
     scopes = _scopes(args.issue_keys) if args.issue_keys else list(DEFAULT_NEW_TENANT_SCOPES)
     supplied = getattr(args, "supplied_keys", None) or {}
     scopes = list(dict.fromkeys([*scopes, *supplied]))

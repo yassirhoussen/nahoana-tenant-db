@@ -173,6 +173,10 @@ config = {
         "ADMIN_REQUESTS_PER_MINUTE": int(os.getenv("LIMIT_ADMIN_REQUESTS_PER_MINUTE", 600)),
         "ECOM_REQUESTS_PER_MINUTE": int(os.getenv("LIMIT_ECOM_REQUESTS_PER_MINUTE", 300)),
         "EMAILS_PER_DAY": int(os.getenv("LIMIT_EMAILS_PER_DAY", 500)),
+        # Staff sign-in emails (one-time codes, reset codes, set-password links), counted apart from the above
+        "STAFF_EMAILS_PER_DAY": int(os.getenv("LIMIT_STAFF_EMAILS_PER_DAY", 100)),
+        # Address lookups (Nominatim, 1 request/second for the whole platform); past it, the default fee applies
+        "GEOCODES_PER_DAY": int(os.getenv("LIMIT_GEOCODES_PER_DAY", 2000)),
     },
     # Log lines as JSON objects tagged with tenant_id, api_scope and request_id (Phase 6). "false" keeps plain text.
     "JSON_LOGS": os.getenv("JSON_LOGS", "true").strip().lower() in ("1", "true", "yes"),
