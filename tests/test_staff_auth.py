@@ -733,7 +733,11 @@ def check_audit_log():
     assert any(e["attempted_username"] == "ghost-user" for e in unknown)
     typed = [e for e in unknown if e["attempted_username"] and e["attempted_username"].startswith("sha256:")]
     assert typed and not any("Correct horse" in str(e) for e in events(super_t)), "a typed password is never stored"
-    status, body = call("GET", f"/api/platform/audit/events?{window()}", "platform-test-key")
+    # a platform read needs the platform key and a Nahoana operator's token: here tenant "a" plays the operator tenant
+    config["PLATFORM"]["OPERATOR_TENANT_ID"] = "a"
+    assert call("GET", f"/api/platform/audit/events?{window()}", "platform-test-key")[0] == 401, "no operator token"
+    status, body = call("GET", f"/api/platform/audit/events?{window()}", "platform-test-key", token=super_t)
+    config["PLATFORM"]["OPERATOR_TENANT_ID"] = "nahoana"
     assert status == 200 and any(e["attempted_workspace"] == "nope-workspace" and e["failure_reason"] == "unknown_or_unavailable_workspace"
                                  for e in body["data"]), body
     assert call("GET", f"/api/platform/audit/events?{window()}", KEYS["a"])[0] == 403, "a tenant key never reads platform events"

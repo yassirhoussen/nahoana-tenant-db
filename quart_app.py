@@ -38,7 +38,8 @@ from src.exceptions import AuthError
 from src.models.constants import ErrorCode
 from src.utils.response import auth_error_response, error_response, success_response
 from src.utils.api_lifecycle import ApiLifecycle
-from src.utils import metrics, rate_limit, structured_logging
+from src.business_logic import platform_access
+from src.utils import audit, metrics, rate_limit, structured_logging
 from src.utils.error_mapper import install_error_mapper
 from src.utils.route_registry import RouteRegistry
 from src.utils.tenant_context import clear_current_tenant, get_current_tenant_or_none, set_current_tenant
@@ -98,6 +99,33 @@ async def _forbidden(error_code=None):
     return await error_response("Forbidden", 403)
 
 
+READ_METHODS = ("GET", "HEAD", "OPTIONS")
+# The one platform route that takes the platform key and a typed operator name: the tables (and so any operator) do
+# not exist yet when it runs.
+PLATFORM_BOOTSTRAP_ROUTES = frozenset({("POST", "/api/platform/setup-db")})
+# Platform routes the console may call (its key plus the signed-in operator's bearer token): the tenant picker.
+CONSOLE_OPERATOR_ROUTES = frozenset({
+    ("GET", "/api/platform/tenants"),
+    ("GET", "/api/platform/tenants/<tenant_id>"),
+    ("POST", "/api/platform/tenants/<tenant_id>/enter"),
+})
+# What an operator inside a tenant (suspended or offboarding: read-only) may still do: end or extend the session.
+READ_ONLY_EXEMPT_ROUTES = frozenset({("POST", "/api/users/logout"), ("POST", "/api/users/token/refresh")})
+# An entered session has no account in the tenant: routes about one's own account make no sense.
+ENTERED_FORBIDDEN_ROUTES = frozenset({("POST", "/api/users/update-password")})
+
+
+async def _authenticate_operator():
+    """The caller must carry the bearer token of a signed-in Nahoana operator; sets `g.operator`. Returns an
+    error response, or None when allowed."""
+    try:
+        g.operator = platform_access.validate_operator(_bearer_token())
+    except AuthError as e:
+        return await auth_error_response(e)
+    g.api_scope = "platform"
+    return None
+
+
 def _bearer_token():
     header = request.headers.get("Authorization", "")
     scheme, _, token = header.partition(" ")
@@ -139,6 +167,7 @@ async def check_api_key():
     g.user = None
     g.role = None
     g.session = None
+    g.operator = None
 
     if request.path in EXEMPT_PATHS:
         return
@@ -151,17 +180,27 @@ async def check_api_key():
     rule = RouteRegistry.normalize(request.url_rule.rule) if request.url_rule else None
     is_platform_route = RouteRegistry.normalize(request.path).startswith(PLATFORM_ROUTE_PREFIX)
 
+    method = request.method
+
     if PLATFORM_API_KEY and hmac.compare_digest(api_key, PLATFORM_API_KEY):
         if not is_platform_route:
             logger.warning(f"Platform key denied for {request.method} {request.path}")
             return await _forbidden()
-        g.api_scope = "platform"
-        return
-
-    method = request.method
+        if (method, rule) in PLATFORM_BOOTSTRAP_ROUTES:
+            # No operator can exist before the tables do: this one route takes the key and a named operator.
+            if audit.platform_operator() is None:
+                return await error_response(
+                    f"This call must name who is acting: send the {audit.OPERATOR_HEADER} header (2-100 characters)",
+                    400, error_code=ErrorCode.OPERATOR_REQUIRED)
+            g.api_scope = "platform"
+            return
+        # Every other platform call: the platform key AND the bearer token of a signed-in Nahoana operator.
+        return await _authenticate_operator()
 
     if CONSOLE_API_KEY and hmac.compare_digest(api_key, CONSOLE_API_KEY):
         if is_platform_route:
+            if (method, rule) in CONSOLE_OPERATOR_ROUTES:   # the console's tenant picker, for a signed-in operator
+                return await _authenticate_operator()
             return await _forbidden()
         if (method, rule) in CONSOLE_PUBLIC_ROUTES or (method, rule) == VERSIONS_ROUTE:
             g.api_scope = "console_public"  # the handler resolves the tenant from tenant_slug
@@ -173,6 +212,11 @@ async def check_api_key():
                 g.api_scope = "console_public"
                 return
             return await auth_error_response(e)
+        if session.read_only and method not in READ_METHODS and (method, rule) not in READ_ONLY_EXEMPT_ROUTES:
+            logger.warning(f"Write refused in a read-only tenant ({tenant.status}): {method} {request.path}")
+            return await _forbidden(ErrorCode.TENANT_READ_ONLY)
+        if session.operator and (method, rule) in ENTERED_FORBIDDEN_ROUTES:
+            return await _forbidden(ErrorCode.ROLE_FORBIDDEN)
         # A route an NhBlueprint declares names its own minimum role; every other route is in route_roles.py.
         spec = RouteRegistry.spec_for(method, rule, RouteRegistry.version_of(request.path))
         declared_role = spec.role if spec is not None else None

@@ -1,8 +1,10 @@
 """
-Tenant lifecycle, platform key only (Phase 7, docs/multi-tenancy/PHASE_07_TENANT_LIFECYCLE.md):
+Tenant lifecycle and operator entry, for Nahoana operators only (Phase 7, docs/multi-tenancy/TENANT_LIFECYCLE_DESIGN.md):
 
     GET  /api/platform/tenants                              every tenant, with its keys (?rotation_due=true: only those with a key due)
     GET  /api/platform/tenants/<tenant_id>                  one tenant, with its keys (never a key's secret)
+    POST /api/platform/tenants/<tenant_id>/enter            body {"entry": "nahoana-support"} (optional): a staff session in the
+                                                            tenant, as that support entry, SUPER_ADMIN; read-only unless active
     POST /api/platform/tenants/<tenant_id>/suspend          body {"reason": "..."} (optional)
     POST /api/platform/tenants/<tenant_id>/reactivate       from suspended or offboarding (not once deleted)
     POST /api/platform/tenants/<tenant_id>/keys             body {"scope": "admin"|"ecom", "label": "..."}:
@@ -12,11 +14,11 @@ Tenant lifecycle, platform key only (Phase 7, docs/multi-tenancy/PHASE_07_TENANT
     POST /api/platform/tenants/<tenant_id>/offboard         export, then stop the tenant; delete allowed after 90 days
     POST /api/platform/tenants/<tenant_id>/delete           body {"confirm": "<tenant_id>"}: after retention only
 
-Who called: only the platform key reaches these routes (check_api_key). Every change must also carry
-`X-Platform-Operator: <name>` (the person acting; 400 OPERATOR_REQUIRED otherwise), and every call, read or change,
-is recorded with the caller kind, that name, the client IP, user agent and request id (owner answer 7.Q4):
-changes in the tenant's own audit log (until the tenant is deleted) and in the platform audit log (kept), reads in
-the platform audit log.
+Who may call: a signed-in Nahoana operator (a SUPER_ADMIN user of the operator tenant), proven by their bearer token
+(check_api_key). `list`, `get` and `enter` may come through the console (console key); everything else needs the
+platform key as well. The operator's username is recorded on every call, read or change, with the caller kind, client
+IP, user agent and request id: changes in the tenant's own audit log (until the tenant is deleted) and in the platform
+audit log (kept), reads in the platform audit log. The operator tenant itself cannot be suspended, offboarded or deleted.
 
 Timing: a suspension, an offboarding and a revocation apply at once in the container that handled the call; another
 warm container keeps its cached copy for up to the cache TTL (60 s). Staff calls read the tenant fresh, so they stop
@@ -25,9 +27,9 @@ at once.
 import logging
 from datetime import datetime, timezone
 
-from quart import Blueprint, request
+from quart import Blueprint, g, request
 
-from src.business_logic import tenant_lifecycle
+from src.business_logic import platform_access, tenant_lifecycle
 from src.config.config import config
 from src.dao.tenant_api_key_dao import TenantApiKeyDAO
 from src.dao.tenant_dao import TenantDAO
@@ -89,16 +91,6 @@ async def _body():
     return data if isinstance(data, dict) else {}
 
 
-def _require_operator():
-    """The operator named in X-Platform-Operator; a change without one is refused (7.Q4)."""
-    operator = audit.platform_operator()
-    if operator is None:
-        raise ValidationFailed(
-            f"A platform change must name who is acting: send the {audit.OPERATOR_HEADER} header (2-100 characters)",
-            error_code=ErrorCode.OPERATOR_REQUIRED)
-    return operator
-
-
 def _platform_record(event_type, tenant_id, changes=None, outcome=Outcome.SUCCESS):
     """The platform-log copy of a lifecycle change (the tenant's own log is deleted with the tenant)."""
     audit.record_quietly(audit.build_platform(
@@ -115,6 +107,12 @@ def _load(tenant_id):
     if tenant is None:
         raise NotFound(NOT_FOUND)
     return tenant
+
+
+def _not_operator_tenant(tenant, action):
+    if tenant.tenant_id == platform_access.operator_tenant_id():
+        raise Conflict(f"The operator tenant cannot be {action}: every Nahoana operator signs in there",
+                       error_code=ErrorCode.TENANT_STATE)
 
 
 def _not_deleted(tenant, action):
@@ -145,13 +143,43 @@ async def get_tenant(tenant_id):
     return await success_response("Tenant", _tenant_view(tenant, TenantApiKeyDAO.list_for_tenant(tenant_id)))
 
 
+# --- enter ----------------------------------------------------------------------------------
+
+
+@platform_tenants.route("/<tenant_id>/enter", methods=["POST"])
+async def enter(tenant_id):
+    """Open a staff session in the tenant for the signed-in operator, as a support entry with role SUPER_ADMIN.
+    The tenant gets no user record. A tenant that is suspended or offboarding can be entered, read-only."""
+    tenant = _load(tenant_id)
+    if tenant.tenant_id == platform_access.operator_tenant_id():
+        raise ValidationFailed("This is the operator tenant: sign in to it normally")
+    _not_deleted(tenant, "entered")
+    entry_id = (await _body()).get("entry")
+    if platform_access.support_entry(entry_id) is None:
+        raise ValidationFailed("entry must be one of: " + ", ".join(e["id"] for e in platform_access.support_entries()))
+    token, session, read_only = platform_access.enter_tenant(g.operator, tenant, entry_id)
+    changes = [audit.change("entry", None, session.entry), audit.change("read_only", None, str(read_only).lower())]
+    with tenant_scope(tenant):
+        audit.record(audit.build(AuditType.PLATFORM_OPERATOR_ENTERED, target_type="tenant", target_id=tenant_id,
+                                 changes=changes))
+        user = platform_access.entered_user(session, tenant).to_public_dict()
+    _platform_record(AuditType.PLATFORM_OPERATOR_ENTERED, tenant_id, changes)
+    return await success_response("Entered tenant", {
+        "mfa_required": False, "access_token": token, "expires_at": session.expires_at, "read_only": read_only,
+        "user": user,
+        "tenant": {"tenant_id": tenant.tenant_id, "slug": tenant.slug, "status": tenant.status,
+                   "config_version": tenant.config_version},
+    })
+
+
 # --- suspend, reactivate ------------------------------------------------------------------
 
 
 async def _set_status(tenant_id, status, event_type):
-    _require_operator()
     tenant = _load(tenant_id)
     _not_deleted(tenant, "suspended" if status == TenantStatus.SUSPENDED else "reactivated")
+    if status == TenantStatus.SUSPENDED:
+        _not_operator_tenant(tenant, "suspended")
     if tenant.status == status:  # idempotent: nothing to write, nothing to audit
         return await success_response(f"Tenant already {status}", {**_tenant_view(tenant), "changed": False})
     if status == TenantStatus.SUSPENDED and tenant.status == TenantStatus.OFFBOARDING:
@@ -187,7 +215,6 @@ async def reactivate(tenant_id):
 
 @platform_tenants.route("/<tenant_id>/keys", methods=["POST"])
 async def issue_key(tenant_id):
-    _require_operator()
     tenant = _load(tenant_id)
     _not_deleted(tenant, "given a key")
     body = await _body()
@@ -209,7 +236,6 @@ async def issue_key(tenant_id):
 
 @platform_tenants.route("/<tenant_id>/keys/<key_id>/revoke", methods=["POST"])
 async def revoke_key(tenant_id, key_id):
-    _require_operator()
     tenant = _load(tenant_id)
     keys = TenantApiKeyDAO.list_for_tenant(tenant_id)
     matches = [k for k in keys if len(key_id) >= 8 and k.key_id.startswith(key_id[:12])]
@@ -242,7 +268,6 @@ def _export_changes(result):
 @platform_tenants.route("/<tenant_id>/export", methods=["POST"])
 async def export(tenant_id):
     """A copy of the tenant's records in the offboarding bucket; the tenant keeps running."""
-    _require_operator()
     tenant = _load(tenant_id)
     _not_deleted(tenant, "exported")
     result = tenant_lifecycle.export_tenant(tenant)
@@ -256,9 +281,9 @@ async def export(tenant_id):
 @platform_tenants.route("/<tenant_id>/offboard", methods=["POST"])
 async def offboard(tenant_id):
     """Export, then stop the tenant (its keys and staff sessions stop) and start the retention period."""
-    _require_operator()
     tenant = _load(tenant_id)
     _not_deleted(tenant, "offboarded")
+    _not_operator_tenant(tenant, "offboarded")
     if tenant.status == TenantStatus.OFFBOARDING:
         return await success_response("Tenant already offboarding", {**_tenant_view(tenant), "changed": False})
     reason = str((await _body()).get("reason") or "").strip()[:MAX_REASON_LENGTH]
@@ -285,8 +310,8 @@ async def offboard(tenant_id):
 async def delete(tenant_id):
     """Delete an offboarded tenant's records and keys once the retention period has ended and its export is
     still in the bucket. The registry row stays, as `deleted`, with its settings cleared."""
-    _require_operator()
     tenant = _load(tenant_id)
+    _not_operator_tenant(tenant, "deleted")
     if tenant.status == TenantStatus.DELETED:
         return await success_response("Tenant already deleted", {**_tenant_view(tenant), "changed": False})
     if (await _body()).get("confirm") != tenant_id:

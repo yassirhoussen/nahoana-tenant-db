@@ -17,7 +17,7 @@ Re-running is safe: a tenant or user that already exists is skipped, a key alrea
 
 1. **Provision the environment secrets in advance** (see "Keys to prepare" below) and put them in the env file
    and on the Lambda (`./build_lambda.sh --build false --env_action push ...`).
-2. **Create the tables**: `POST {{base_url}}/api/platform/setup-db` with the platform key
+2. **Create the tables**: `POST {{base_url}}/api/platform/setup-db` with the platform key and an `X-Platform-Operator: <your name>` header (the one platform call that takes the header instead of an operator bearer; every other `/api/platform` call needs an operator, see `HOWTO_PLATFORM_OPERATORS.md`)
    (`X-API-KEY: <X_API_KEY_PLATFORM>`). Idempotent. 21 tables (6 platform, 15 per tenant). The scripts refuse to
    run when a table is missing.
 3. Make sure the Lambda's env has the same `TABLE_PREFIX` as the env file you pass to the script

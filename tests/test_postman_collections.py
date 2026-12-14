@@ -88,7 +88,7 @@ def last_code(pattern):
 
 def setup():
     assert not setup_all_tables()["errors"]
-    for tid in ("a", "b"):
+    for tid in ("a", "b", "ops"):
         TenantDAO.create(Tenant(tenant_id=tid, name=f"Tenant {tid.upper()}", settings=TenantSettings.from_dict({"store": {
             "name": f"Tenant {tid.upper()}", "email": f"hello@{tid}.example.test", "phone": "+1-506-555-0100",
             "address": {"street_name": "1 Test St", "city": "Moncton", "state": "NB", "postal_code": "E1C 0A1",
@@ -107,6 +107,9 @@ def session_for(tenant, username, role):
     assert status == 200
     status, body = call("POST", "/api/users/login", CONSOLE, {"tenant_slug": tenant, "username": username, "password": PASSWORD})
     assert status == 200, body
+    if "access_token" not in body["data"]:       # SUPER_ADMIN always signs in with an emailed code
+        status, body = call("POST", "/api/users/verify-otp", CONSOLE, {"challenge_token": body["data"]["challenge_token"], "otp": last_code(r"\b(\d{6})\b")})
+        assert status == 200, body
     return body["data"]["access_token"]
 
 
@@ -210,9 +213,14 @@ def run(name, environment):
     ran = 0
     for item in walk(collection["item"]):
         request = item["request"]
+        optional = item["name"].startswith("(optional)")      # a human reads the emailed code; here the fake mailbox does
+        if optional and not variables.get("challenge_token"):
+            continue
         url = sub(request["url"]["raw"].replace("{{base_url}}", ""))
         headers = {h["key"]: sub(h["value"]) for h in request["header"]}
         body = json.loads(sub(request["body"]["raw"])) if request.get("body") else None
+        if optional:
+            body["otp"] = last_code(r"\b(\d{6})\b")
         headers.pop("Content-Type", None)
         _ip[0] += 1
         headers["X-Client-IP"] = f"10.9.{_ip[0] // 250}.{_ip[0] % 250}"
@@ -278,7 +286,11 @@ if __name__ == "__main__":
     order_id, order_token = seed_alpha_staff()
     environment = {"admin_key": KEYS["a"], "ecom_key": ECOM["a"], "other_admin_key": KEYS["b"], "console_key": CONSOLE,
                    "staff_username": "pmstaff", "staff_password": PASSWORD, "order_id": order_id, "order_token": order_token}
-    for name in (sys.argv[1:] or ["discounts", "markets", "delivery", "tracking", "clients", "invoices", "payments", "orders", "preorders", "items", "stats", "notifications", "pay-link"]):
+    session_for("ops", "pmoperator", "SUPER_ADMIN")
+    config["PLATFORM"]["OPERATOR_TENANT_ID"] = "ops"
+    environment.update(platform_key="platform-test-key", operator_tenant_slug="ops", operator_username="pmoperator", operator_password=PASSWORD,
+                       target_tenant_id="a", operator_tenant_id="ops")
+    for name in (sys.argv[1:] or ["discounts", "markets", "delivery", "tracking", "clients", "invoices", "payments", "orders", "preorders", "items", "stats", "notifications", "pay-link", "platform"]):
         run(name, {**environment, **(seed_money_orders() if name in ("invoices", "payments", "pay-link") else {})})
     assert not FAILS, "\n" + "\n".join(FAILS)
     print("\nAll Postman collection checks passed.")

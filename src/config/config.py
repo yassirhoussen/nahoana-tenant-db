@@ -1,4 +1,5 @@
 import json
+import re
 import os
 
 
@@ -71,6 +72,28 @@ def ecom_route_never_allowed(method, rule):
     return (method, rule) in ECOM_NEVER_ALLOWED_ROUTES or any(
         (rule or "").startswith(p) for p in ECOM_NEVER_ALLOWED_PREFIXES
     )
+
+
+_DEFAULT_SUPPORT_ENTRIES = [{"id": "nahoana-support", "name": "Nahoana Support"}]
+_SUPPORT_ENTRY_ID = re.compile(r"^[a-z][a-z0-9-]{2,39}$")
+
+
+def _load_support_entries():
+    """PLATFORM_SUPPORT_ENTRIES: a JSON list of {"id", "name"}, the names a Nahoana operator can act under inside a
+    tenant. Falls back to the built-in single entry when unset or not valid (fail-safe, never empty)."""
+    raw = os.getenv("PLATFORM_SUPPORT_ENTRIES", "").strip()
+    if not raw:
+        return list(_DEFAULT_SUPPORT_ENTRIES)
+    try:
+        entries = json.loads(raw)
+        ok = (isinstance(entries, list) and entries and all(
+            isinstance(e, dict) and _SUPPORT_ENTRY_ID.match(str(e.get("id", ""))) and str(e.get("name", "")).strip()
+            for e in entries) and len({e["id"] for e in entries}) == len(entries))
+        if ok:
+            return [{"id": e["id"], "name": str(e["name"]).strip()[:60]} for e in entries]
+    except ValueError:
+        pass
+    return list(_DEFAULT_SUPPORT_ENTRIES)
 
 
 def _load_ecom_allowed_routes():
@@ -189,6 +212,12 @@ config = {
         "OFFBOARDING_RETENTION_DAYS": int(os.getenv("OFFBOARDING_RETENTION_DAYS", 90)),
         # A tenant API key older than this is due for rotation (owner answer 7.Q3).
         "KEY_ROTATION_DAYS": int(os.getenv("KEY_ROTATION_DAYS", 90)),
+    },
+    # Nahoana operators (docs/multi-tenancy/TENANT_LIFECYCLE_DESIGN.md, Option B). An operator is a SUPER_ADMIN user
+    # of the operator tenant; signed in, they can call the platform API and enter any tenant as a support entry.
+    "PLATFORM": {
+        "OPERATOR_TENANT_ID": os.getenv("PLATFORM_OPERATOR_TENANT_ID", "nahoana").strip(),
+        "SUPPORT_ENTRIES": _load_support_entries(),
     },
     # Log lines as JSON objects tagged with tenant_id, api_scope and request_id (Phase 6). "false" keeps plain text.
     "JSON_LOGS": os.getenv("JSON_LOGS", "true").strip().lower() in ("1", "true", "yes"),

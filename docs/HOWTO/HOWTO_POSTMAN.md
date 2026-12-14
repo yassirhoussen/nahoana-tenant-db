@@ -24,6 +24,7 @@ to the test Lambda's URL with an API key.
 | `nahoana-tenant-db.stats.collection.json` | Analytics (generated): dashboard, revenue, the order statistics. |
 | `nahoana-tenant-db.notifications.collection.json` | Inquiries (generated): storefront submit, staff inbox, status. |
 | `nahoana-tenant-db.pay-link.collection.json` | Pay links (generated): mint, payer's page, pay once. Needs an order (section 6). |
+| `nahoana-tenant-db.platform.collection.json` | Platform operators (generated): **get the operator bearer token**, list tenants, enter a tenant, suspend / read-only / reactivate. Section 10. |
 
 Every handler that is ported gets a collection (see [HOWTO_CREATE_HANDLER.md](HOWTO_CREATE_HANDLER.md)).
 
@@ -115,7 +116,7 @@ time zone).
 | `ecom_key` | `X-API-KEY` | the storefront's allow-list only (e.g. `GET /api/markets/list`, `GET /api/discounts/lookup`); anything else is `403` |
 | `other_admin_key` | `X-API-KEY` | the second tenant: the isolation folders prove you cannot see or change alpha's records with it |
 | `console_key` + `access_token` | `X-API-KEY` + `Authorization: Bearer` | a staff session: log in first (the **Login** request saves `access_token`), then call as a user with a role |
-| `platform_key` | `X-API-KEY` | `/api/platform/*` only (create tables, platform audit) |
+| `platform_key` | `X-API-KEY` | `/api/platform/*` only (create tables, platform audit); every such call also needs an operator's `Authorization: Bearer` token (`setup-db` alone takes an `X-Platform-Operator: <your name>` header instead); see `HOWTO_PLATFORM_OPERATORS.md` |
 
 Each request's tests (the *Test Results* tab) check the status it is meant to answer, so a red test is a real
 difference between the API and its documentation: a `400` request that answers `200` is a bug worth a ticket.
@@ -176,3 +177,16 @@ categories collection predates the generator).
 | `412 VERSION_CONFLICT` on a request with `If-Match` | someone updated the record since you read it: that is the feature; read it again to refresh `etag` |
 | `429` | too many login or password-reset attempts; wait the `Retry-After` seconds |
 | Examples differ from what your Lambda answers | the Lambda has not been deployed with the latest code (`./build_lambda.sh`), or a different `TABLE_PREFIX` / tenant |
+
+## 10. Platform operators: get the bearer token and call `/api/platform`
+
+For Nahoana operators only (a SUPER_ADMIN user of the `nahoana` tenant; see [HOWTO_PLATFORM_OPERATORS.md](HOWTO_PLATFORM_OPERATORS.md)).
+
+1. Run `python3 scripts/postman_env.py --env-file <env file>`: it fills `console_key`, `platform_key`, `operator_tenant_slug` and `operator_username` (the SUPER_ADMIN of `nahoana` in the tenant files, else `yha`). Import the environment and the **platform** collection.
+2. In the environment fill **`operator_password`** (the password chosen with the set-password link).
+3. Run **1. Operator sign-in > Login**. A SUPER_ADMIN always gets a code by email: the answer says `mfa_required` and saves `challenge_token`.
+4. Open **(optional) Verify the emailed code**, put the 6-digit code in `otp`, send. The collection variable **`operator_token`** now holds the bearer token. It is short-lived: **Refresh the token** renews it.
+5. Every request in folders 2 to 5 sends `platform_key` plus `Authorization: Bearer {{operator_token}}`. Set the collection variable `target_tenant_id` (default `alpha`) to pick the tenant; `support_entry` (default `nahoana-support`) is the entry you enter under.
+
+Folder 4 **suspends the target tenant and reactivates it at the end**: do not run it against a tenant that is serving customers. To use the bearer token in another collection, copy `operator_token` into its `access_token` variable only for a call that really is the operator's own (the operator tenant); to act inside another tenant use **3. Enter a tenant** and the `entered_token` it saves.
+

@@ -76,6 +76,12 @@ def main(argv=None):
     users = tenant.get("users") or []
     staff = next((u for u in users if u.get("role") == "SUPER_ADMIN"), users[0] if users else None)
     put("staff_username", staff["username"] if staff else "")
+    operator_tenant = entries.get("nahoana")
+    if operator_tenant:
+        put("operator_tenant_slug", operator_tenant.get("slug") or "nahoana")
+        ops = operator_tenant.get("users") or []
+        op = next((u for u in ops if u.get("role") == "SUPER_ADMIN"), ops[0] if ops else {"username": "yha"})
+        put("operator_username", op["username"])
     if args.base_url:
         put("base_url", args.base_url)
     template["name"] = args.name or f"nahoana-tenant-db ({args.tenant})"
@@ -91,7 +97,7 @@ def main(argv=None):
     missing = [k for k, ok in found.items() if not ok]
     if missing:
         print("left empty (provision them, see docs/HOWTO/HOWTO_POSTMAN.md): " + ", ".join(missing))
-    print("left for you: staff_password (the password the staff user set through the reset email)")
+    print("left for you: staff_password (the password the staff user set through the reset email), and operator_password for the platform collection")
 
 
 if __name__ == "__main__":

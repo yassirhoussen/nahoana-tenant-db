@@ -76,6 +76,8 @@ value (`docs/HOWTO/HOWTO_CREATE_TENANT.md`, "Keys to prepare in advance").
 | `OFFBOARDING_KMS_KEY_ID` | _(empty)_ | Empty = the bucket's default encryption (SSE-S3, already set on the bucket). A KMS key id or ARN makes every export object `aws:kms` (the role then also needs `kms:GenerateDataKey` and `kms:Decrypt` on that key). |
 | `OFFBOARDING_RETENTION_DAYS` | 90 | Days between offboarding a tenant and the earliest day its records may be deleted (owner answer 7.Q1). |
 | `KEY_ROTATION_DAYS` | 90 | A tenant API key at least this old is flagged `rotation_due` (owner answer 7.Q3); nothing is forced. |
+| `PLATFORM_OPERATOR_TENANT_ID` | `nahoana` | Tenant whose SUPER_ADMIN users are platform operators. Provision it and create the first operator before using any `/api/platform` route except `setup-db`. See `docs/HOWTO/HOWTO_PLATFORM_OPERATORS.md`. |
+| `PLATFORM_SUPPORT_ENTRIES` | one `nahoana-support` entry | JSON list of `{"id","name"}` support entries an operator can enter a tenant under. |
 | `JSON_LOGS` | `true` | JSON log lines with `tenant_id`, `api_scope`, `request_id`. |
 | `ECOM_ALLOWED_ROUTES` | built-in list | Platform default for what the storefront key may call; a tenant adds or removes routes in `api_access`. |
 | `STAFF_SESSION_MINUTES` 30, `STAFF_ABSOLUTE_MAX_MINUTES` 240, `STAFF_LOGIN_MAX_FAILURES` 5, `STAFF_LOGIN_LOCK_MINUTES` 15, `STAFF_IP_LIMIT` 50, `STAFF_PASSWORD_MIN_LENGTH` 12, and the other `STAFF_*` | see `src/config/config.py` | Staff session lifetime, lockout, limits and password rules (Phase 4). |
@@ -101,7 +103,7 @@ applies them (`deploy/iam/README.md`).
 
 ## 4. DynamoDB
 
-- **Create the tables once**: `POST <function URL>/api/platform/setup-db` with `X-API-KEY: <X_API_KEY_PLATFORM>`.
+- **Create the tables once**: `POST <function URL>/api/platform/setup-db` with `X-API-KEY: <X_API_KEY_PLATFORM>` and `X-Platform-Operator: <your name>`.
   About 80 seconds, so give the client a long timeout. Idempotent. Creates 21 tables under `nh_`, billing mode
   `PAY_PER_REQUEST` (on demand, so no capacity to size, but it shares the account's on-demand limits with Sweet
   Vanilla), and enables TTL on `StaffSessions`, `AuthAttempts`, `AuditEvents`, `PlatformAuditEvents`. Verify TTL
@@ -181,7 +183,7 @@ With the prod env file (`--env-file .env`), after sections 1 to 5:
 5. `GET /api/health`; `POST /api/platform/setup-db` (long timeout); verify TTL; enable PITR and deletion protection.
 6. Apply the alarm stack with the SNS topic.
 7. Apply the offboarding bucket policy (section 3), and have the front end and the admin console confirm key rotation
-   (checklist in `docs/multi-tenancy/PHASE_07_TENANT_LIFECYCLE.md`). Platform calls need `X-Platform-Operator`.
+   (checklist in `docs/multi-tenancy/PHASE_07_TENANT_LIFECYCLE.md`). Every platform call (including `setup-db`) needs `X-Platform-Operator: <name>`.
 8. Provision the tenant (section 7) and its settings; give the console and storefront their values (section 8).
 9. Smoke test by hand: staff login with OTP, create and read a category, create an order and a payment on a test
    order, a pay-link and an order-view link, an order confirmation email, a `429` on a deliberately low limit, and

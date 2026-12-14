@@ -38,7 +38,8 @@ class StaffSession(BaseModel):
     ttl_attribute = "ttl"
 
     def __init__(self, token_hash, tenant_id, user_id, kind, login_at, expires_at, revoked_at=None,
-                 attempts=0, resends=0, user_key=None, ttl=None):
+                 attempts=0, resends=0, user_key=None, ttl=None,
+                 operator=None, operator_user_id=None, entry=None):
         self.token_hash = token_hash
         self.tenant_id = tenant_id
         self.user_id = user_id
@@ -48,6 +49,13 @@ class StaffSession(BaseModel):
         self.revoked_at = revoked_at
         self.attempts = int(attempts or 0)
         self.resends = int(resends or 0)
+        # A Nahoana operator who entered this tenant (docs/multi-tenancy/TENANT_LIFECYCLE_DESIGN.md): the operator's
+        # username and user id in the operator tenant, and the support entry they act as. user_id is then
+        # "platform:<entry>", a name with no record in this tenant.
+        self.operator = operator
+        self.read_only = False   # set per call for an entered session (the tenant is not active); never stored
+        self.operator_user_id = operator_user_id
+        self.entry = entry
         self.user_key = user_key or self.make_user_key(tenant_id, user_id)
         # Kept a day past expiry so an expired token is reported as expired, not unknown.
         self.ttl = int(ttl) if ttl else int(datetime.fromisoformat(expires_at).timestamp()) + 86400
@@ -84,6 +92,9 @@ class StaffSession(BaseModel):
             "resends": self.resends,
             "user_key": self.user_key,
             "ttl": self.ttl,
+            "operator": self.operator,
+            "operator_user_id": self.operator_user_id,
+            "entry": self.entry,
         }
 
     @classmethod
@@ -100,4 +111,7 @@ class StaffSession(BaseModel):
             resends=data.get("resends", 0),
             user_key=data.get("user_key"),
             ttl=data.get("ttl"),
+            operator=data.get("operator"),
+            operator_user_id=data.get("operator_user_id"),
+            entry=data.get("entry"),
         )

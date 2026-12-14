@@ -46,6 +46,7 @@ NON_STAFF_ROUTES = frozenset({
     ("POST", "/api/platform/tenants/<tenant_id>/reactivate"),
     ("POST", "/api/platform/tenants/<tenant_id>/keys"),
     ("POST", "/api/platform/tenants/<tenant_id>/keys/<key_id>/revoke"),
+    ("POST", "/api/platform/tenants/<tenant_id>/enter"),
     ("POST", "/api/platform/tenants/<tenant_id>/export"),
     ("POST", "/api/platform/tenants/<tenant_id>/offboard"),
     ("POST", "/api/platform/tenants/<tenant_id>/delete"),

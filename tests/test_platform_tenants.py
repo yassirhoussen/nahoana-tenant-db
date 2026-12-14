@@ -39,11 +39,23 @@ SETTINGS = {"store": {"name": "T", "email": "hi@t.test", "address": {
     "street_name": "1 Main St", "city": "Moncton", "state": "NB", "postal_code": "E1C 1A1", "country": "Canada",
     "latitude": "46.0878", "longitude": "-64.7782"}}, "tax": {"rate": "0.15"}}
 KEYS = {}
+OPS_USERS = {}
 
 
-def call(method, path, key, body=None, operator="ops-alice"):
+TOKENS = {}   # operator username -> bearer token of a signed-in Nahoana operator
+OPS_TENANT = "nahoana"
+
+
+def call(method, path, key, body=None, operator="ops-alice", named=None, token=None):
+    """`operator` picks the signed-in operator whose bearer token is sent (None: no token); `token` overrides it;
+    `named` sends the X-Platform-Operator header (only the setup-db bootstrap reads it)."""
     async def go():
-        headers = {"X-API-KEY": key, **({"X-Platform-Operator": operator} if operator else {})}
+        headers = {"X-API-KEY": key}
+        bearer = token or TOKENS.get(operator)
+        if bearer:
+            headers["Authorization"] = f"Bearer {bearer}"
+        if named:
+            headers["X-Platform-Operator"] = named
         r = await getattr(app.test_client(), method.lower())(
             path, headers=headers, **({"json": body} if body is not None else {}))
         return r.status_code, json.loads(await r.get_data() or b"{}")
@@ -54,7 +66,21 @@ def setup():
     assert not setup_all_tables()["errors"]
     boto3.client("s3", region_name="ca-central-1").create_bucket(
         Bucket="test-offboarding", CreateBucketConfiguration={"LocationConstraint": "ca-central-1"})
-    for tid in ("alpha", "beta"):
+    from werkzeug.security import generate_password_hash
+    from src.business_logic import auth_logic
+    from src.dao.user_dao import UserDAO
+    from src.models.staff_session import SessionKind
+    from src.models.user import User
+    TenantDAO.create(Tenant(tenant_id=OPS_TENANT, name="Nahoana", settings=SETTINGS))
+    with tenant_scope(TenantDAO.get_fresh(OPS_TENANT)):
+        for name, role in (("ops-alice", "SUPER_ADMIN"), ("ops-bob", "SUPER_ADMIN"), ("ops-carol", "SUPER_ADMIN"),
+                           ("ops-dave", "SUPER_ADMIN"), ("ops-admin", "ADMIN")):
+            user = User(username=name, email=f"{name}@nahoana.test", password_hash=generate_password_hash("x"), role=role)
+            UserDAO.create(user)
+            TOKENS[name], _ = auth_logic._issue(user, SessionKind.ACCESS, 30)
+            if name == "ops-dave":
+                OPS_USERS["dave"] = user
+    for tid in ("alpha", "beta", "gamma"):
         TenantDAO.create(Tenant(tenant_id=tid, name=tid.title(), settings=SETTINGS))
         KEYS[(tid, "admin")], _ = TenantApiKeyDAO.issue(tid, "admin", label="test")
         KEYS[(tid, "ecom")], _ = TenantApiKeyDAO.issue(tid, "ecom", label="test")
@@ -67,11 +93,146 @@ def events(tenant_id, event_type):
     return found
 
 
+def check_operator_proof():
+    """A platform call needs the platform key AND the bearer token of a signed-in Nahoana operator. Only the
+    setup-db bootstrap (no operator can exist before the tables) takes a typed name instead."""
+    routes = (("GET", "/api/platform/tenants"), ("GET", "/api/platform/tenants/alpha"),
+              ("GET", "/api/platform/audit/events?from=2026-01-01&to=2026-01-02"),
+              ("POST", "/api/platform/tenants/alpha/suspend"), ("POST", "/api/platform/tenants/alpha/enter"))
+    for method, path in routes:
+        status, body = call(method, path, PLATFORM, operator=None, named="ops-alice")
+        assert status == 401 and body["error_code"] == "SESSION_REQUIRED", (path, status, body)   # a typed name is no proof
+        assert call(method, path, PLATFORM, token="not-a-token")[0] == 401, path
+        # signed in, but not a Nahoana operator: an ADMIN of the operator tenant, and a staff member of a tenant
+        status, body = call(method, path, PLATFORM, operator="ops-admin")
+        assert status == 403 and body["error_code"] == "OPERATOR_FORBIDDEN", (path, status, body)
+    assert TenantDAO.get_fresh("alpha").status == "active", "nothing changed"
+    assert call("POST", "/api/platform/setup-db", PLATFORM, operator=None)[0] == 400
+    assert call("POST", "/api/platform/setup-db", PLATFORM, operator=None, named="x")[0] == 400
+    assert call("POST", "/api/platform/setup-db", PLATFORM, operator=None, named="ops-alice")[0] == 200
+    assert call("GET", "/api/categories/list", PLATFORM)[0] == 403, "the platform key still reaches only /api/platform"
+    assert call("GET", "/api/categories/list", KEYS[("alpha", "admin")], operator=None)[0] == 200
+    # an operator's token is not a platform credential by itself: the platform key is needed too
+    assert call("GET", "/api/platform/tenants", "wrong-key")[0] == 401
+    print("PASS check_operator_proof")
+
+
+def console(method, path, token, body=None):
+    """A console call: the console key plus a bearer token (an operator's, or one from `enter`)."""
+    return call(method, path, "console-test-key", body, operator=None, token=token)
+
+
+def check_operator_entry():
+    from src.config.config import config as live_config
+    from src.dao.user_dao import UserDAO
+    # the platform door and the console door both open a session in a tenant, as the support entry, SUPER_ADMIN
+    status, body = call("POST", "/api/platform/tenants/gamma/enter", PLATFORM)
+    assert status == 200 and body["data"]["read_only"] is False, body
+    user = body["data"]["user"]
+    assert user["role"] == "SUPER_ADMIN" and user["username"] == "nahoana-support" and user["firstname"] == "Nahoana Support", user
+    assert "password_hash" not in json.dumps(body)
+    status, body = console("GET", "/api/platform/tenants", TOKENS["ops-alice"])
+    assert status == 200 and {t["tenant_id"] for t in body["data"]} == {"alpha", "beta", "gamma", "nahoana"}
+    assert console("GET", "/api/platform/tenants", TOKENS["ops-admin"])[0] == 403
+    assert console("POST", "/api/platform/tenants/gamma/suspend", TOKENS["ops-alice"])[0] == 403, "lifecycle changes need the platform key"
+    status, body = console("POST", "/api/platform/tenants/gamma/enter", TOKENS["ops-alice"])
+    assert status == 200
+    entered = body["data"]["access_token"]
+    # inside the tenant it is a normal SUPER_ADMIN staff session
+    assert console("GET", "/api/categories/list", entered)[0] == 200
+    assert console("GET", "/api/users/list", entered)[0] == 200
+    status, body = console("POST", "/api/categories/create", entered, {"name": "Made by support", "description": "x", "status": "active"})
+    assert status in (200, 201), body
+    cid = body["data"]["category_id"]
+    own = console("GET", "/api/categories/list", TOKENS["ops-alice"])
+    assert own[0] == 200 and "Made by support" not in json.dumps(own[1]), "the operator's own token is a session in the operator tenant only"
+    assert console("POST", "/api/users/update-password", entered, {"current_password": "x", "new_password": "y"})[0] == 403
+    # nothing was created in the tenant: it has no record of the entry or the operator
+    with tenant_scope(TenantDAO.get_fresh("gamma")):
+        names = {u.username for u in UserDAO.scan()}
+    assert "nahoana-support" not in names and "ops-alice" not in names, names
+    # the audit trail names the operator, the support entry and the caller kind, in both logs
+    entered_event = events("gamma", "platform_operator_entered")[-1]
+    assert entered_event.operator == "ops-alice" and entered_event.actor_kind == "PLATFORM_KEY"
+    created = [e for e in events("gamma", "record_created") if e.target_id == cid][0]
+    assert created.operator == "ops-alice" and created.actor_kind == "PLATFORM_OPERATOR", vars(created)
+    assert created.actor_username == "nahoana-support" and created.platform_staff is True
+    assert any(e.target_id == "gamma" and e.operator == "ops-alice" for e in platform_events("platform_operator_entered"))
+    # the tenant can see who has access
+    status, body = call("GET", "/api/tenants/current", KEYS[("gamma", "admin")], operator=None)
+    assert body["data"]["support_access"] == [{"id": "nahoana-support", "name": "Nahoana Support"}], body
+    # a suspended tenant: still enterable, read-only; a session opened while active drops to read-only at once
+    assert call("POST", "/api/platform/tenants/gamma/suspend", PLATFORM)[0] == 200
+    assert console("GET", "/api/categories/list", entered)[0] == 200
+    status, body = console("POST", "/api/categories/create", entered, {"name": "Refused", "description": "x", "status": "active"})
+    assert status == 403 and body["error_code"] == "TENANT_READ_ONLY", (status, body)
+    status, body = console("POST", "/api/platform/tenants/gamma/enter", TOKENS["ops-alice"])
+    assert status == 200 and body["data"]["read_only"] is True
+    ro = body["data"]["access_token"]
+    assert console("POST", "/api/categories/create", ro, {"name": "Refused", "description": "x", "status": "active"})[0] == 403
+    assert console("POST", "/api/users/token/refresh", ro)[0] == 200, "ending or extending the session is still allowed"
+    assert console("POST", "/api/users/logout", ro)[0] == 200
+    assert console("GET", "/api/categories/list", ro)[0] == 401
+    assert call("POST", "/api/platform/tenants/gamma/reactivate", PLATFORM)[0] == 200
+    assert console("POST", "/api/categories/create", entered, {"name": "Allowed again", "description": "x", "status": "active"})[0] in (200, 201)
+    # support entries: more than one, chosen at entry; an unknown one is refused; removing one ends its sessions
+    original = list(live_config["PLATFORM"]["SUPPORT_ENTRIES"])
+    live_config["PLATFORM"]["SUPPORT_ENTRIES"] = original + [{"id": "nahoana-billing", "name": "Nahoana Billing"}]
+    try:
+        status, body = call("POST", "/api/platform/tenants/gamma/enter", PLATFORM, {"entry": "nahoana-billing"})
+        assert status == 200 and body["data"]["user"]["firstname"] == "Nahoana Billing"
+        billing = body["data"]["access_token"]
+        assert console("GET", "/api/categories/list", billing)[0] == 200
+        assert call("GET", "/api/tenants/current", KEYS[("gamma", "admin")], operator=None)[1]["data"]["support_access"] == [
+            {"id": "nahoana-support", "name": "Nahoana Support"}, {"id": "nahoana-billing", "name": "Nahoana Billing"}]
+        assert call("POST", "/api/platform/tenants/gamma/enter", PLATFORM, {"entry": "nope"})[0] == 400
+    finally:
+        live_config["PLATFORM"]["SUPPORT_ENTRIES"] = original
+    assert console("GET", "/api/categories/list", billing)[0] == 401, "an entry removed from the list ends its sessions"
+    # an operator who is disabled loses every session they opened, and their own platform access, at once
+    status, body = call("POST", "/api/platform/tenants/gamma/enter", PLATFORM, operator="ops-dave")
+    dave = body["data"]["access_token"]
+    assert console("GET", "/api/categories/list", dave)[0] == 200
+    with tenant_scope(TenantDAO.get_fresh(OPS_TENANT)):
+        user = UserDAO.get({"user_id": OPS_USERS["dave"].user_id}, consistent=True)
+        user.status = "inactive"
+        UserDAO.save(user)
+    assert console("GET", "/api/categories/list", dave)[0] == 401
+    assert call("GET", "/api/platform/tenants", PLATFORM, operator="ops-dave")[0] == 401
+    # the operator tenant is protected, and cannot be entered
+    for path in ("suspend", "offboard"):
+        status, body = call("POST", f"/api/platform/tenants/{OPS_TENANT}/{path}", PLATFORM)
+        assert status == 409 and body["error_code"] == "TENANT_STATE", (path, status, body)
+    assert call("POST", f"/api/platform/tenants/{OPS_TENANT}/delete", PLATFORM, {"confirm": OPS_TENANT})[0] == 409
+    assert call("POST", f"/api/platform/tenants/{OPS_TENANT}/enter", PLATFORM)[0] == 400
+    assert call("POST", "/api/platform/tenants/ghost/enter", PLATFORM)[0] == 404
+    print("PASS check_operator_entry")
+
+
+def check_support_entry_config():
+    import importlib
+    from src.config import config as config_module
+    good = '[{"id": "acme-ops", "name": "Acme Ops"}, {"id": "acme-billing", "name": "Acme Billing"}]'
+    for raw, expected in ((None, ["nahoana-support"]), ("", ["nahoana-support"]), (good, ["acme-ops", "acme-billing"]),
+                          ("not json", ["nahoana-support"]), ("[]", ["nahoana-support"]),
+                          ('[{"id": "X", "name": "bad id"}]', ["nahoana-support"]),
+                          ('[{"id": "dup-one", "name": "a"}, {"id": "dup-one", "name": "b"}]', ["nahoana-support"]),
+                          ('[{"id": "no-name", "name": " "}]', ["nahoana-support"])):
+        if raw is None:
+            os.environ.pop("PLATFORM_SUPPORT_ENTRIES", None)
+        else:
+            os.environ["PLATFORM_SUPPORT_ENTRIES"] = raw
+        assert [e["id"] for e in config_module._load_support_entries()] == expected, raw
+    os.environ.pop("PLATFORM_SUPPORT_ENTRIES", None)
+    print("PASS check_support_entry_config")
+
+
 def check_access():
     base = "/api/platform/tenants"
     assert call("GET", base, PLATFORM)[0] == 200
-    for key in (KEYS[("alpha", "admin")], KEYS[("alpha", "ecom")], "console-test-key"):
-        assert call("GET", base, key)[0] == 403, "only the platform key reaches the tenant lifecycle routes"
+    for key in (KEYS[("alpha", "admin")], KEYS[("alpha", "ecom")]):
+        assert call("GET", base, key)[0] == 403, "only the platform key (or the console's operator routes) reach these routes"
+    assert call("POST", base + "/alpha/suspend", "console-test-key")[0] == 403, "the console key reaches only list, get and enter"
     assert call("GET", base, "nope")[0] == 401
     print("PASS check_access")
 
@@ -79,7 +240,7 @@ def check_access():
 def check_list_and_get():
     status, body = call("GET", "/api/platform/tenants", PLATFORM)
     rows = {t["tenant_id"]: t for t in body["data"]}
-    assert set(rows) == {"alpha", "beta"} and rows["alpha"]["active_keys"] == {"admin": 1, "ecom": 1}, rows
+    assert set(rows) == {"alpha", "beta", "gamma", "nahoana"} and rows["alpha"]["active_keys"] == {"admin": 1, "ecom": 1}, rows
     assert rows["alpha"]["status"] == "active"
     status, body = call("GET", "/api/platform/tenants/alpha", PLATFORM)
     assert status == 200 and len(body["data"]["keys"]) == 2
@@ -140,13 +301,7 @@ def platform_events(event_type):
 
 
 def check_caller_recorded():
-    # a change without an operator is refused and changes nothing
-    status, body = call("POST", "/api/platform/tenants/alpha/suspend", PLATFORM, operator=None)
-    assert status == 400 and body["error_code"] == "OPERATOR_REQUIRED", body
-    assert call("POST", "/api/platform/tenants/alpha/suspend", PLATFORM, operator="x")[0] == 400, "too short"
-    assert call("POST", "/api/platform/tenants/alpha/suspend", PLATFORM, operator="<script>")[0] == 400, "odd characters"
-    assert TenantDAO.get_fresh("alpha").status == "active"
-    # a change names the caller in the tenant's log and in the platform log
+    # a change names the verified operator in the tenant's log and in the platform log
     assert call("POST", "/api/platform/tenants/alpha/suspend", PLATFORM, {"reason": "caller test"}, operator="ops-alice")[0] == 200
     tenant_event = events("alpha", "tenant_suspended")[-1]
     assert tenant_event.actor_kind == "PLATFORM_KEY" and tenant_event.operator == "ops-alice", vars(tenant_event)
@@ -154,12 +309,12 @@ def check_caller_recorded():
     platform_event = [e for e in platform_events("tenant_suspended") if e.target_id == "alpha"][-1]
     assert platform_event.actor_kind == "PLATFORM_KEY" and platform_event.operator == "ops-alice"
     assert call("POST", "/api/platform/tenants/alpha/reactivate", PLATFORM, operator="ops-alice")[0] == 200
-    # a read is recorded too, with or without a named operator
+    # a read is recorded too
     before = len(platform_events("platform_read"))
     call("GET", "/api/platform/tenants", PLATFORM, operator="ops-bob")
-    call("GET", "/api/platform/tenants/beta", PLATFORM, operator=None)
+    call("GET", "/api/platform/tenants/beta", PLATFORM, operator="ops-dave")
     reads = platform_events("platform_read")
-    assert len(reads) == before + 2 and {r.operator for r in reads[:2]} == {"ops-bob", None}, [vars(r) for r in reads[:2]]
+    assert len(reads) == before + 2 and {r.operator for r in reads[:2]} == {"ops-bob", "ops-dave"}, [vars(r) for r in reads[:2]]
     assert all(r.actor_kind == "PLATFORM_KEY" for r in reads)
     # reading the platform audit log is recorded (the answer then contains the read itself)
     now = datetime.now(timezone.utc)
@@ -233,6 +388,12 @@ def check_offboarding():
     # the tenant is stopped; others are not
     assert call("GET", "/api/categories/list", KEYS[("alpha", "admin")])[0] == 401
     assert call("GET", "/api/categories/list", KEYS[("beta", "admin")])[0] == 200
+    status, body = call("POST", "/api/platform/tenants/alpha/enter", PLATFORM)   # Nahoana can still look, read-only
+    assert status == 200 and body["data"]["read_only"] is True and body["data"]["tenant"]["status"] == "offboarding"
+    during_offboarding = body["data"]["access_token"]
+    assert call("GET", "/api/categories/list", "console-test-key", operator=None, token=during_offboarding)[0] == 200
+    assert call("POST", "/api/categories/create", "console-test-key", {"name": "no", "description": "x", "status": "active"},
+                operator=None, token=during_offboarding)[0] == 403
     assert call("POST", "/api/platform/tenants/alpha/offboard", PLATFORM)[1]["data"]["changed"] is False
     assert call("POST", "/api/platform/tenants/alpha/suspend", PLATFORM)[0] == 409, "an offboarding tenant is not suspended"
     event = events("alpha", "tenant_offboarding")[0]
@@ -283,6 +444,7 @@ def check_offboarding():
     assert row.status == "deleted" and row.deleted_at and not row.settings.to_dict()["store"].get("name") and not row.settings.to_dict()["store"].get("email"), row.to_dict()
     assert call("GET", "/api/categories/list", KEYS[("alpha", "admin")])[0] == 401
     assert call("POST", "/api/platform/tenants/alpha/reactivate", PLATFORM)[0] == 409
+    assert call("POST", "/api/platform/tenants/alpha/enter", PLATFORM)[0] == 409, "nothing left to enter"
     assert call("POST", "/api/platform/tenants/alpha/keys", PLATFORM, {"scope": "admin"})[0] == 409
     assert call("POST", "/api/platform/tenants/alpha/delete", PLATFORM, {"confirm": "alpha"})[1]["data"]["changed"] is False
     deleted = [e for e in platform_events("tenant_deleted") if e.target_id == "alpha"][0]
@@ -294,10 +456,13 @@ def check_offboarding():
 if __name__ == "__main__":
     setup()
     check_access()
+    check_operator_proof()
+    check_support_entry_config()
     check_list_and_get()
     check_suspend_and_reactivate()
     check_key_rotation()
     check_caller_recorded()
     check_rotation_due()
     check_offboarding()
+    check_operator_entry()
     print("\nAll platform tenant checks passed.")

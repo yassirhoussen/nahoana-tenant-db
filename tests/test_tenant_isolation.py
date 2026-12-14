@@ -99,6 +99,8 @@ def setup():
 async def call(method, path, key=None, json=None):
     client = app.test_client()
     headers = {"X-API-KEY": key} if key else {}
+    if key == "platform-test-key":
+        headers["X-Platform-Operator"] = "test-operator"
     response = await client.open(path, method=method, headers=headers, json=json)
     return response.status_code, await response.get_json()
 

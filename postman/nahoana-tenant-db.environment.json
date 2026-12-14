@@ -49,6 +49,22 @@
       "enabled": true
     },
     {
+      "key": "operator_tenant_slug",
+      "value": "nahoana",
+      "enabled": true
+    },
+    {
+      "key": "operator_username",
+      "value": "",
+      "enabled": true
+    },
+    {
+      "key": "operator_password",
+      "value": "",
+      "type": "secret",
+      "enabled": true
+    },
+    {
       "key": "staff_password",
       "value": "",
       "type": "secret",

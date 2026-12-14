@@ -18,7 +18,7 @@ here says **what happened**:
 | 4B | [Audit log](PHASE_04B_AUDIT_LOG.md) | Built and tested offline, not deployed; some events wait for the handler pass | 5 |
 | 5 | [Localization](PHASE_05_LOCALIZATION.md) | Built and tested offline 2026-12-14 (time zone and distance units left) | 0 |
 | 6 | [Observability and limits](PHASE_06_OBSERVABILITY_AND_LIMITS.md) | Built and tested offline 2026-12-14 (alarms and dashboards not deployed; defaults to confirm) | 4 |
-| 7 | [Tenant lifecycle](PHASE_07_TENANT_LIFECYCLE.md) | Not started | 4 |
+| 7 | [Tenant lifecycle](PHASE_07_TENANT_LIFECYCLE.md) ([design: Nahoana as super-admin on every tenant](TENANT_LIFECYCLE_DESIGN.md)) | First part built (platform API, offboarding, caller recording); operator identity awaiting owner decisions | 4 |
 | 8 | [Usage metering](PHASE_08_USAGE_METERING.md) | Not started | 3 |
 | 9 | [First production tenant](PHASE_09_FIRST_PRODUCTION_TENANT.md) | Not started | 4 |
 | 10 | [Sweet Vanilla migration](PHASE_10_SWEET_VANILLA_MIGRATION.md) | Not started | 4 |

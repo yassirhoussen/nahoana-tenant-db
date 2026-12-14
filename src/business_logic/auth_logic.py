@@ -329,6 +329,11 @@ def validate_access_token(token):
     if session.is_expired():
         ActiveSessions.forget(session.tenant_id, session.token_hash)
         raise AuthError("Session expired", 401, ErrorCode.SESSION_EXPIRED)
+    if session.operator:  # a Nahoana operator who entered this tenant: checked against the operator and the tenant
+        from src.business_logic import platform_access
+        user, tenant, read_only = platform_access.validate_entered_session(session)
+        session.read_only = read_only   # not stored: the tenant's status now decides it
+        return session, user, tenant
     tenant = TenantDAO.get_fresh(session.tenant_id)
     if tenant is None or not tenant.is_active:
         ActiveSessions.forget(session.tenant_id, session.token_hash)

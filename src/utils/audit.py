@@ -79,6 +79,7 @@ class AuditType:
     TENANT_EXPORTED = "tenant_exported"          # the tenant's records were written to the offboarding bucket
     TENANT_OFFBOARDING = "tenant_offboarding"    # offboarding started (export done, tenant stopped, retention running)
     TENANT_DELETED = "tenant_deleted"            # the tenant's records and keys were deleted after retention
+    PLATFORM_OPERATOR_ENTERED = "platform_operator_entered"   # a Nahoana operator opened a session in the tenant
     PLATFORM_READ = "platform_read"              # the platform key read tenant data or the platform audit log
 
     ALL = tuple(v for k, v in vars().items() if k.isupper() and isinstance(v, str))
@@ -127,13 +128,35 @@ def platform_operator():
     return value if OPERATOR_LIKE.match(value) else None
 
 
+def verified_operator():
+    """The Nahoana operator's username when the caller proved it: a platform call carrying an operator's bearer
+    token (`g.operator`), or a session an operator opened in a tenant (`g.session.operator`). Else None."""
+    try:
+        from quart import g, has_request_context
+    except ImportError:  # pragma: no cover
+        return None
+    if not has_request_context():
+        return None
+    operator = g.get("operator")
+    if operator is not None:
+        return operator.username
+    session = g.get("session")
+    return getattr(session, "operator", None) or None
+
+
 def _caller_fields():
-    """`actor_kind` (what Caller says: STAFF, PLATFORM_KEY, ...) and, for the platform key, `operator`."""
+    """`actor_kind` (what Caller says: STAFF, PLATFORM_KEY, ...; `PLATFORM_OPERATOR` inside an entered tenant) and
+    `operator`: the verified Nahoana operator, else (platform key, the setup-db bootstrap) the typed header."""
     from src.utils.caller import Caller, CallerKind
     kind = Caller.current().kind
     if kind == CallerKind.NONE:
         return {}
-    return {"actor_kind": kind, "operator": platform_operator() if kind == CallerKind.PLATFORM_KEY else None}
+    operator = verified_operator()
+    if kind == CallerKind.STAFF and operator:
+        kind = "PLATFORM_OPERATOR"
+    if operator is None and kind == CallerKind.PLATFORM_KEY:
+        operator = platform_operator()
+    return {"actor_kind": kind, "operator": operator}
 
 
 def _current_user():

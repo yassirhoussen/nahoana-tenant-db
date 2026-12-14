@@ -67,6 +67,8 @@ def check_source():
 
 async def _call(method, path, key=None, json=None):
     headers = {"X-API-KEY": key} if key else {}
+    if key == "platform-test-key":
+        headers["X-Platform-Operator"] = "test-operator"
     response = await app.test_client().open(path, method=method, headers=headers, json=json)
     return response.status_code, await response.get_json()
 

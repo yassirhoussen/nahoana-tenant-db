@@ -8,7 +8,7 @@ instead of 1000 lines of nested JSON. Used by scripts/build_postman.py. Not impo
 `save`    {collection_variable: "dot.path.in.response.json"}: stored for the requests after it; `etag: True` also
           keeps the ETag header in `etag`.
 `key`     which environment variable carries the X-API-KEY (admin_key, ecom_key, other_admin_key, console_key,
-          platform_key), or None for no key; `bearer=True` adds the staff session token instead.
+          platform_key), or None for no key; `bearer=True` adds the staff session token (`access_token`) instead; `bearer="operator_token"` names another variable.
 """
 import json
 import re
@@ -55,7 +55,7 @@ def req(name, method, path, *, key="admin_key", bearer=False, body=None, query=N
     if key:
         header.append({"key": "X-API-KEY", "value": "{{" + key + "}}"})
     if bearer:
-        header.append({"key": "Authorization", "value": "Bearer {{access_token}}"})
+        header.append({"key": "Authorization", "value": "Bearer {{" + (bearer if isinstance(bearer, str) else "access_token") + "}}"})
     for k, v in (headers or {}).items():
         header.append({"key": k, "value": v})
     request = {"method": method, "header": header, "url": _url(path, query)}
