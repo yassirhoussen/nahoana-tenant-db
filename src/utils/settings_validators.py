@@ -40,6 +40,11 @@ def url(v):
     return v.rstrip("/")
 
 
+def truthy(v):
+    """True for True or "true" (what `boolean` accepts), False for anything else."""
+    return v is True or (isinstance(v, str) and v.strip().lower() == "true")
+
+
 def boolean(v):
     if isinstance(v, bool):
         return v
@@ -129,6 +134,14 @@ def locale_tag(v):
     if not isinstance(v, str) or not re.match(r"^[a-z]{2,3}(-[A-Z]{2})?$", v):
         raise TenantSettingsError("must be a language tag like en-CA or fr-CA")
     return v
+
+
+def supported_locale(v):
+    """A language tag in a language the emails are written in: French or English (owner answer 5.Q3)."""
+    tag = locale_tag(v)
+    if tag.split("-")[0] not in ("fr", "en"):
+        raise TenantSettingsError("must be French or English: fr-CA, en-CA, ...")
+    return tag
 
 
 def currency(v):
@@ -234,6 +247,38 @@ def grantable_ecom_route(v):
     if ecom_route_never_allowed(route["method"], route["rule"]):
         raise TenantSettingsError(f"{route['method']} {route['rule']} can never be opened to a storefront key")
     return route
+
+
+def tax_component(v):
+    """{"name": "GST", "rate": "0.05"}: one named tax and its rate (0.05 = 5%)."""
+    if not isinstance(v, dict) or set(v) - {"name", "rate"}:
+        raise TenantSettingsError('must be an object {"name": ..., "rate": ...}')
+    try:
+        return {"name": text(v.get("name")), "rate": decimal(0, "0.99")(v.get("rate"))}
+    except TenantSettingsError as e:
+        raise TenantSettingsError(f"tax component: {e}")
+
+
+def tax_region(v):
+    """{"region": "QC", "components": [{"name": "GST", "rate": "0.05"}, ...]}: the taxes charged on
+    deliveries to one province or state of the store's own country."""
+    if not isinstance(v, dict) or set(v) - {"region", "components"}:
+        raise TenantSettingsError('must be an object {"region": ..., "components": [...]}')
+    region = text(v.get("region"))
+    components = list_of(tax_component)(v.get("components"))
+    if not components:
+        raise TenantSettingsError("tax region needs at least one component")
+    return {"region": region, "components": components}
+
+
+def tax_regions(v):
+    """A list of tax_region entries with no region listed twice."""
+    from src.utils.tax_regions import region_code
+    regions = list_of(tax_region)(v)
+    codes = [region_code(r["region"]) for r in regions]
+    if len(codes) != len(set(codes)):
+        raise TenantSettingsError("a region is listed twice")
+    return regions
 
 
 CACHE_FOR_CONTAINER = "container"

@@ -65,7 +65,7 @@ side:
 | `store.phone` | invoice and balance-reminder emails (`TENANT_PHONE`) |
 | `store.website` | footer link, fallback domain (`TENANT_DOMAIN`) |
 | `store.address.*` | invoice preview address (hard-coded today) |
-| `tax.rate` | estimated tax in the create-order preview (`STORE_TAX_RATE`). Phase 5's `taxes[]` replaces this later. |
+| `tax.rate` | estimated tax in the create-order preview (`STORE_TAX_RATE`). Since Phase 5 the order summary carries `taxes[]` (one entry per tax, by delivery destination) and `currency`, so the console should show those instead. `tax.components`, `tax.regions`, `tax.ships_internationally` and `tax.international_no_tax_confirmed` are the new settings (see API_CONTRACT.md 7.22). |
 | `email.sender`, `email.sender_verified` | sender for the emails the console sends itself (`MAIL_FROM`), with the shared platform sender when unset (decision 2.2) |
 | `urls.shop` | base for balance-reminder pay links and order-view links (`CANONICAL_ORIGIN`) |
 | `branding.logo_url`, `branding.*_color` | console header logo and optional console theme |

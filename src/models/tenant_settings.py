@@ -191,31 +191,102 @@ class StoreSettings:
         return check.validate_fields(cls, data, prefix, require_complete)
 
 
+class TaxComponent:
+    """One named tax and its rate: GST 0.05, QST 0.09975."""
+
+    def __init__(self, name, rate):
+        self.name = name
+        self.rate = Decimal(str(rate))
+
+    def to_dict(self):
+        return {"name": self.name, "rate": self.rate}
+
+    @classmethod
+    def from_dict(cls, data):
+        return cls(name=data.get("name"), rate=data.get("rate"))
+
+
+class TaxRegion:
+    """The taxes charged on deliveries to one province or state of the store's own country."""
+
+    def __init__(self, region, components=None):
+        self.region = region
+        self.components = typed_list(TaxComponent, components)
+
+    def to_dict(self):
+        return {"region": self.region, "components": [c.to_dict() for c in self.components]}
+
+    @classmethod
+    def from_dict(cls, data):
+        return cls(region=data.get("region"), components=data.get("components"))
+
+
 class TaxSettings:
-    """Tax on taxable lines; whether delivery and tip lines are taxable."""
+    """
+    Tax on taxable lines; whether delivery and tip lines are taxable.
+
+    Phase 5 model (owner answers 5.Q1, 5.Q4):
+    - The store's own region is taxed with `components` (several named taxes, e.g. GST + QST),
+      or with the single tax `name`/`rate` when `components` is empty.
+    - `regions` lists the other provinces or states of the store's country that the tenant ships
+      to, each with its own components. Once any is listed, a delivery to an unlisted region is
+      refused. A tenant with no `regions` taxes every in-country delivery at the home rate.
+    - A delivery to another country carries no tax. A tenant ships abroad only with
+      `ships_internationally`, and that needs `international_no_tax_confirmed`: the tenant's
+      written confirmation that it charges no tax on exports.
+    """
 
     RULES = {
         "rate": (check.decimal(0, "0.99"), True),
+        "name": (check.text, False),
+        "components": (check.list_of(check.tax_component), False),
+        "regions": (check.tax_regions, False),
         "delivery_taxable": (check.boolean, False),
         "tip_taxable": (check.boolean, False),
+        "ships_internationally": (check.boolean, False),
+        "international_no_tax_confirmed": (check.boolean, False),
     }
 
-    def __init__(self, rate=None, delivery_taxable=False, tip_taxable=False):
-        self._rate = rate                          # required, Decimal (0.15 = 15%)
+    def __init__(self, rate=None, delivery_taxable=False, tip_taxable=False, name="Tax", components=None,
+                 regions=None, ships_internationally=False, international_no_tax_confirmed=False):
+        self._rate = rate                          # required unless components are set, Decimal (0.15 = 15%)
+        self.name = name
+        self.components = typed_list(TaxComponent, components)
+        self.regions = typed_list(TaxRegion, regions)
         self.delivery_taxable = delivery_taxable
         self.tip_taxable = tip_taxable
+        self.ships_internationally = ships_internationally
+        self.international_no_tax_confirmed = international_no_tax_confirmed
 
     @property
     def rate(self):
-        """Required."""
+        """Total rate of the store's own region: the sum of `components`, else the required `rate`."""
+        if self.components:
+            return sum((c.rate for c in self.components), Decimal("0"))
         return check.required(self._rate, "tax.rate")
 
+    def home_components(self):
+        """The taxes of the store's own region, as TaxComponent objects."""
+        return list(self.components) or [TaxComponent(self.name, self.rate)]
+
+    def region_components(self, region_code):
+        """The listed components for a region code (see src/utils/tax_regions.py), or None."""
+        from src.utils.tax_regions import region_code as normalise
+        for entry in self.regions:
+            if normalise(entry.region) == region_code:
+                return list(entry.components)
+        return None
 
     def to_dict(self):
         return check.drop_none({
             "rate": self._rate,
+            "name": self.name,
+            "components": [c.to_dict() for c in self.components],
+            "regions": [r.to_dict() for r in self.regions],
             "delivery_taxable": self.delivery_taxable,
             "tip_taxable": self.tip_taxable,
+            "ships_internationally": self.ships_internationally,
+            "international_no_tax_confirmed": self.international_no_tax_confirmed,
         })
 
     @classmethod
@@ -223,13 +294,25 @@ class TaxSettings:
         data = data or {}
         return cls(
             rate=check.convert_field(cls.RULES, data, "rate"),
+            name=check.convert_field(cls.RULES, data, "name") or "Tax",
+            components=data.get("components") or [],
+            regions=data.get("regions") or [],
             delivery_taxable=check.convert_field(cls.RULES, data, "delivery_taxable") or False,
             tip_taxable=check.convert_field(cls.RULES, data, "tip_taxable") or False,
+            ships_internationally=check.convert_field(cls.RULES, data, "ships_internationally") or False,
+            international_no_tax_confirmed=check.convert_field(cls.RULES, data, "international_no_tax_confirmed") or False,
         )
 
     @classmethod
     def validate(cls, data, prefix="tax.", require_complete=True):
-        return check.validate_fields(cls, data, prefix, require_complete)
+        errors = check.validate_fields(cls, data, prefix, require_complete)
+        if isinstance(data, dict):
+            if data.get("components"):  # the rate is derived from the components
+                errors = [e for e in errors if e != f"{prefix}rate: required"]
+            if check.truthy(data.get("ships_internationally")) and not check.truthy(data.get("international_no_tax_confirmed")):
+                errors.append(f"{prefix}international_no_tax_confirmed: required (true) when ships_internationally is set: "
+                              "the tenant must confirm that international orders carry no tax")
+        return errors
 
 
 class DeliverySettings:
@@ -399,7 +482,7 @@ class LocaleSettings:
 
     RULES = {
         "timezone": (check.timezone, False),             # IANA, e.g. America/Moncton; "today" on boards and reports
-        "locales": (check.list_of(check.locale_tag), False),  # BCP 47, first one is the default
+        "locales": (check.list_of(check.supported_locale), False),  # fr-* / en-* only; first one is the default and the first language of emails
         "currency": (check.currency, False),             # ISO 4217
         "country": (check.country, False),               # ISO 3166-1 alpha-2, phone parsing default
         "default_region": (check.optional(check.text), False),  # pre-filled region in address forms
@@ -917,6 +1000,33 @@ class TenantSettings:
         self.api_access = api_access or ApiAccessSettings()
         self.cache = cache or CacheSettings()
         self.order_number_prefix = order_number_prefix
+
+    def tax_for_destination(self, country=None, region=None):
+        """
+        The taxes (list of TaxComponent) on a sale delivered to `country`/`region`; an empty list
+        means no tax, and None means the store's own region (pickup, an unknown destination, or the
+        home region itself), read from `tax.home_components()` only when a tax is actually
+        charged, so an order with nothing taxable doesn't need `tax.rate`. Raises TaxRegionError
+        when the tenant doesn't ship to the destination.
+        """
+        from src.exceptions import TaxRegionError
+        from src.utils.tax_regions import country_code, region_code
+        home_country = country_code(self.store.address.country)
+        home_region = region_code(self.store.address.state)
+        dest_country = country_code(country) or home_country
+        dest_region = region_code(region)
+        if dest_country != home_country:
+            if not (self.tax.ships_internationally and self.tax.international_no_tax_confirmed):
+                raise TaxRegionError(f"This store does not ship to {country}.")
+            return []
+        if not dest_region or dest_region == home_region:
+            return None
+        listed = self.tax.region_components(dest_region)
+        if listed is not None:
+            return listed
+        if not self.tax.regions:
+            return None  # no regional table: every in-country delivery at the home rate
+        raise TaxRegionError(f"This store does not ship to {region}.")
 
     def internal_orders_email(self):
         """Where internal order notifications go: email.orders_group, else store.email."""

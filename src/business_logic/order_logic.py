@@ -14,7 +14,9 @@ from src.config.tenant_settings import (
     current_settings,
     store_coordinates,
 )
+from src.exceptions import TaxRegionError
 from src.models.constants import OrderStatus, DeliveryMethod
+from src.utils.money import format_money
 from src.dao.discount_dao import DiscountDAO
 from src.dao.item_dao import ItemDAO
 from src.dao.client_dao import ClientDAO
@@ -38,12 +40,34 @@ class TaxRate:
 
 class OrderLogic:
     @staticmethod
-    def calculate_tax(total):
+    def tax_components(order):
         """
-        Calculate tax based on the total amount.
+        The taxes that apply to `order`: a TaxComponent list (empty = untaxed), or None for the store's
+        own region (resolved when a tax is charged). The delivery address's region for a delivery
+        order, the store's own region for pickup. Raises TaxRegionError when the tenant doesn't ship there.
         """
-        tax = Decimal(total) * TaxRate.current()
-        return decimal_2_places(tax)
+        address = getattr(order, "delivery_address", None)
+        if address is not None and str(getattr(order, "delivery_method", "")).upper() == str(DeliveryMethod.DELIVERY).upper():
+            return current_settings().tax_for_destination(address.country, address.province)
+        return current_settings().tax_for_destination()
+
+    @staticmethod
+    def tax_breakdown(total, components=None):
+        """
+        [{"name", "rate", "amount"}] for `total`, one entry per tax component, each amount rounded to
+        cents. components=None means the store's own region.
+        """
+        if components is None:
+            components = current_settings().tax.home_components()
+        total = Decimal(str(total))
+        return [{"name": c.name, "rate": c.rate, "amount": decimal_2_places(total * c.rate)} for c in components]
+
+    @classmethod
+    def calculate_tax(cls, total, components=None):
+        """
+        Calculate tax based on the total amount: the sum of the per-component amounts.
+        """
+        return decimal_2_places(sum((t["amount"] for t in cls.tax_breakdown(total, components)), Decimal("0")))
 
     @staticmethod
     def calculate_total(item_ids):
@@ -157,7 +181,7 @@ class OrderLogic:
                 if Decimal(str(balance_due)) > 0:
                     raise ValueError(
                         f"Cannot advance from Deposit Received. "
-                        f"Order has outstanding balance of ${balance_due}. "
+                        f"Order has outstanding balance of {format_money(balance_due)}. "
                         f"Payment must be completed first."
                     )
             raise ValueError(f"Cannot transition from {order.status} to {new_status}")
@@ -252,6 +276,7 @@ class OrderLogic:
             if line.get("item_id") == cls.TIP_SENTINEL
         )
         total = discounted_subtotal + tax
+        taxes = cls.sum_taxes(lines)
         payments = PaymentDAO.get_by_secondary_key(
             "OrderIdIndex", "order_id", order.order_id
         )
@@ -296,6 +321,8 @@ class OrderLogic:
             "taxable_subtotal": decimal_2_places(taxable_subtotal),
             "non_taxable_subtotal": decimal_2_places(non_taxable_subtotal),
             "tax": decimal_2_places(tax),
+            "taxes": taxes,
+            "currency": current_settings().locale.currency,
             "total_before_charge": decimal_2_places(total),
             "total_after_charge": decimal_2_places(total_after_charge),
             "charge_type": charge_type,
@@ -307,6 +334,16 @@ class OrderLogic:
             "payment_total": decimal_2_places(payment_total),
             "balance_due": decimal_2_places(balance_due),
         }
+
+    @staticmethod
+    def sum_taxes(lines):
+        """[{"name", "rate", "amount"}] totals per tax name over all lines, in first-seen order."""
+        totals = {}
+        for line in lines:
+            for t in line.get("taxes") or []:
+                entry = totals.setdefault(t["name"], {"name": t["name"], "rate": t["rate"], "amount": Decimal("0.00")})
+                entry["amount"] += Decimal(str(t["amount"]))
+        return [{**e, "amount": decimal_2_places(e["amount"])} for e in totals.values()]
 
     # ----- Discount Logic -----
     @classmethod
@@ -448,6 +485,7 @@ class OrderLogic:
 
     @classmethod
     async def itemized_lines(cls, order):
+        tax_components = cls.tax_components(order)  # before the try: a destination we don't ship to must fail loudly
         """
         Returns a list of dicts, each representing an item line with discount info,
         using the order's discount list and calculate_discounted_total.
@@ -530,17 +568,13 @@ class OrderLogic:
                 }
                 line = cls.apply_line_discount(order, line, discounts, order_subtotal=catalogue_subtotal)
                 line["is_taxable"] = normalize_bool(line["is_taxable"], default=False)
-                line["tax"] = (
-                    cls.calculate_tax(line["discounted_subtotal"])
-                    if line["is_taxable"]
-                    else Decimal("0.00")
-                )
+                cls.apply_tax(line, tax_components)
                 lines.append(line)
 
             items_discounted_subtotal = sum(
                 Decimal(line["discounted_subtotal"]) for line in lines
             )
-            delivery_line = await cls.build_delivery_line(order, items_discounted_subtotal)
+            delivery_line = await cls.build_delivery_line(order, items_discounted_subtotal, tax_components)
             if delivery_line:
                 lines.append(delivery_line)
 
@@ -548,9 +582,8 @@ class OrderLogic:
             tip_is_taxable = current_settings().tax.tip_taxable
             for oi in tip_ois:
                 tip_price = decimal_2_places(Decimal(str(oi.price or "0.00")))
-                tip_tax = (
-                    cls.calculate_tax(tip_price) if tip_is_taxable else Decimal("0.00")
-                )
+                tip_taxes = cls.tax_breakdown(tip_price, tax_components) if tip_is_taxable else []
+                tip_tax = sum((t["amount"] for t in tip_taxes), Decimal("0.00"))
                 lines.append({
                     "item_id": cls.TIP_SENTINEL,
                     "category_id": cls.TIP_SENTINEL,
@@ -564,6 +597,7 @@ class OrderLogic:
                     "discounted_subtotal": tip_price,
                     "is_taxable": tip_is_taxable,
                     "tax": tip_tax,
+                    "taxes": tip_taxes,
                 })
 
             # Discount-sentinel lines — no catalogue lookup, no discount logic,
@@ -585,6 +619,7 @@ class OrderLogic:
                     "discounted_subtotal": amount,
                     "is_taxable": False,
                     "tax": Decimal("0.00"),
+                    "taxes": [],
                 })
 
             return lines
@@ -593,10 +628,18 @@ class OrderLogic:
             logger.error(f"Line: {e.__traceback__.tb_lineno}")
             return []
 
+    @classmethod
+    def apply_tax(cls, line, components):
+        """Sets line["tax"] (total) and line["taxes"] (per component) from the line's discounted subtotal."""
+        taxes = cls.tax_breakdown(line["discounted_subtotal"], components) if line["is_taxable"] else []
+        line["taxes"] = taxes
+        line["tax"] = sum((t["amount"] for t in taxes), Decimal("0.00"))
+        return line
+
     # ------ Delivery Price Calculation ------
 
     @classmethod
-    async def build_delivery_line(cls, order, order_subtotal=Decimal("0.00")):
+    async def build_delivery_line(cls, order, order_subtotal=Decimal("0.00"), tax_components=None):
         """
         Builds delivery line item if applicable.
         - Returns None for pickup orders.
@@ -615,6 +658,8 @@ class OrderLogic:
             if not delivery_address:
                 return None
 
+            if tax_components is None:
+                tax_components = cls.tax_components(order)
             free_threshold = current_settings().delivery.free_delivery_threshold
             is_taxable = current_settings().tax.delivery_taxable
 
@@ -622,7 +667,7 @@ class OrderLogic:
             if order_subtotal >= free_threshold:
                 return {
                     "item_id": "delivery",
-                    "name": f"Free Delivery (orders ${free_threshold} and above)",
+                    "name": f"Free Delivery (orders {format_money(free_threshold)} and above)",
                     "category_id": "delivery",
                     "option_id": "",
                     "option_name": "",
@@ -633,6 +678,7 @@ class OrderLogic:
                     "discounted_subtotal": decimal_2_places(Decimal("0.00")),
                     "is_taxable": False,
                     "tax": Decimal("0.00"),
+                    "taxes": [],
                 }
 
             delivery_line = await cls.create_delivery_line_item(delivery_address)
@@ -642,15 +688,11 @@ class OrderLogic:
             delivery_line["category_id"] = "delivery"
             # Delivery lines are excluded from discount logic intentionally
             delivery_line["is_taxable"] = is_taxable
-            delivery_line["tax"] = (
-                cls.calculate_tax(delivery_line["discounted_subtotal"])
-                if is_taxable
-                else Decimal("0.00")
-            )
+            cls.apply_tax(delivery_line, tax_components)
 
             return delivery_line
 
-        except TenantSettingsError:
+        except (TenantSettingsError, TaxRegionError):
             # A misconfigured tenant must fail the request, not silently drop
             # the delivery charge.
             raise

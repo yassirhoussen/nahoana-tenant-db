@@ -1,5 +1,6 @@
 from src.config.tenant_settings import get_branding
 from src.utils.html_text import escape_html as h
+from src.utils.money import format_money
 from datetime import datetime
 
 
@@ -28,6 +29,14 @@ def generate_customer_payment_receipt_email(data: dict) -> tuple[str, str]:
     website_href = b["website"] or f"mailto:{contact}"
     website_label = b["website"].split("://", 1)[-1] if b["website"] else contact
     contact_line = "  |  ".join(x for x in (contact, phone) if x)
+
+    currency = (data.get("invoice") or {}).get("currency")  # frozen on the invoice; the tenant's currency when absent
+
+    def money(amount):
+        return format_money(amount, currency) if currency else format_money(amount)
+
+    tax_names = [t["name"] for t in ((data.get("invoice") or {}).get("taxes") or []) if t.get("name")]
+    tax_label = f"Tax ({', '.join(tax_names)})" if tax_names else "Tax"
     order     = data.get("order", {})
     invoice   = data.get("invoice", {})
     payment   = data.get("payment", {})
@@ -104,13 +113,13 @@ def generate_customer_payment_receipt_email(data: dict) -> tuple[str, str]:
                 custom_text += f"\n      {group_name}: {parts}"
                 custom_html += f'<div style="font-size:11px;color:#888;margin-top:2px;padding-left:4px;">{h(group_name)}: {h(parts)}</div>'
 
-        items_text_lines.append(f"  {label}  ×{qty}  @ ${unit}  =  ${sub}{custom_text}")
+        items_text_lines.append(f"  {label}  ×{qty}  @ {money(unit)}  =  {money(sub)}{custom_text}")
         items_html_rows.append(f"""
           <tr>
             <td style="padding:8px 10px;border-bottom:1px solid {light};">{h(label)}{custom_html}</td>
             <td style="padding:8px 10px;border-bottom:1px solid {light};text-align:center;">{h(qty)}</td>
-            <td style="padding:8px 10px;border-bottom:1px solid {light};text-align:right;">${h(unit)}</td>
-            <td style="padding:8px 10px;border-bottom:1px solid {light};text-align:right;font-weight:600;">${h(sub)}</td>
+            <td style="padding:8px 10px;border-bottom:1px solid {light};text-align:right;">{h(money(unit))}</td>
+            <td style="padding:8px 10px;border-bottom:1px solid {light};text-align:right;font-weight:600;">{h(money(sub))}</td>
           </tr>""")
 
     items_text = "\n".join(items_text_lines) if items_text_lines else "  (no items)"
@@ -126,9 +135,9 @@ def generate_customer_payment_receipt_email(data: dict) -> tuple[str, str]:
     # ══════════════════════════════════════════════════════════════════════════
     # PLAIN TEXT
     # ══════════════════════════════════════════════════════════════════════════
-    discount_line = f"  Discount savings    : -${discount_total}\n" if show_discount else ""
-    charge_line   = f"  {charge_type} fee   : ${charge_amount}\n" if show_charge else ""
-    tip_line      = f"  Tip                 : ${tip_amount}\n" if show_tip else ""
+    discount_line = f"  Discount savings    : -{money(discount_total)}\n" if show_discount else ""
+    charge_line   = f"  {charge_type} fee   : {money(charge_amount)}\n" if show_charge else ""
+    tip_line      = f"  Tip                 : {money(tip_amount)}\n" if show_tip else ""
     address_block = f"  Delivery address    : {address_line}\n" if address_line else ""
     note_block    = f"  Note                : {delivery_note}\n" if delivery_note else ""
     txn_block     = f"  Transaction #       : {transaction_no}\n" if transaction_no else ""
@@ -144,9 +153,9 @@ We've received your deposit payment. Your order is confirmed and we'll contact y
         payment_section = f"""━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 PAYMENT RECEIVED
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  Amount paid today   : ${payment_total}
-  Invoice total       : ${invoice_total}
-  Balance due         : ${balance_due}
+  Amount paid today   : {money(payment_total)}
+  Invoice total       : {money(invoice_total)}
+  Balance due         : {money(balance_due)}
   Payment method      : {payment_type}
   Date                : {payment_dt}
 {txn_block}
@@ -160,7 +169,7 @@ Thank you for your order! We've received your payment and your order is confirme
         payment_section = f"""━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 PAYMENT CONFIRMATION
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  Amount              : ${payment_total}
+  Amount              : {money(payment_total)}
   Payment method      : {payment_type}
   Date                : {payment_dt}
 {txn_block}
@@ -180,10 +189,10 @@ INVOICE  {invoice_number}
 {items_text}
 
   ─────────────────────────────────────
-  Subtotal            : ${subtotal}
-{discount_line}  Tax (HST)           : ${tax}
-  Total before charge : ${total_before}
-{charge_line}{tip_line}  TOTAL AMOUNT DUE    : ${invoice_total}
+  Subtotal            : {money(subtotal)}
+{discount_line}  {tax_label:<20}: {money(tax)}
+  Total before charge : {money(total_before)}
+{charge_line}{tip_line}  TOTAL AMOUNT DUE    : {money(invoice_total)}
 
 {payment_section}
 
@@ -228,19 +237,19 @@ Thank you for choosing {brand}!
     discount_row_html = f"""
               <tr>
                 <td style="padding:4px 0;color:#666;">Discount savings</td>
-                <td style="text-align:right;color:#c0392b;">− ${discount_total}</td>
+                <td style="text-align:right;color:#c0392b;">− {money(discount_total)}</td>
               </tr>""" if show_discount else ""
 
     charge_row_html = f"""
               <tr>
                 <td style="padding:4px 0;color:#666;">{charge_type} fee</td>
-                <td style="text-align:right;">${charge_amount}</td>
+                <td style="text-align:right;">{money(charge_amount)}</td>
               </tr>""" if show_charge else ""
 
     tip_row_html = f"""
               <tr>
                 <td style="padding:4px 0;color:#666;">Tip</td>
-                <td style="text-align:right;">${tip_amount}</td>
+                <td style="text-align:right;">{money(tip_amount)}</td>
               </tr>""" if show_tip else ""
 
     address_row_html = f"""
@@ -328,22 +337,22 @@ Thank you for choosing {brand}!
             <table width="100%" cellpadding="0" cellspacing="0" style="font-size:14px;font-family:Arial,sans-serif;max-width:280px;margin-left:auto;">
               <tr>
                 <td style="padding:4px 0;color:#666;">Subtotal</td>
-                <td style="text-align:right;">${subtotal}</td>
+                <td style="text-align:right;">{money(subtotal)}</td>
               </tr>
               {discount_row_html}
               <tr>
-                <td style="padding:4px 0;color:#666;">Tax (HST)</td>
-                <td style="text-align:right;">${tax}</td>
+                <td style="padding:4px 0;color:#666;">{tax_label}</td>
+                <td style="text-align:right;">{money(tax)}</td>
               </tr>
               <tr>
                 <td style="padding:4px 0;color:#666;">Total before charge</td>
-                <td style="text-align:right;">${total_before}</td>
+                <td style="text-align:right;">{money(total_before)}</td>
               </tr>
               {charge_row_html}
               {tip_row_html}
               <tr style="border-top:2px solid {primary};">
                 <td style="padding:10px 0 4px;font-size:16px;font-weight:bold;">Total Paid</td>
-                <td style="text-align:right;font-size:16px;font-weight:bold;color:{primary};padding:10px 0 4px;">${invoice_total}</td>
+                <td style="text-align:right;font-size:16px;font-weight:bold;color:{primary};padding:10px 0 4px;">{money(invoice_total)}</td>
               </tr>
             </table>
           </td>
@@ -354,9 +363,9 @@ Thank you for choosing {brand}!
           <td style="padding:24px 40px 0;">
             <h2 style="margin:0 0 14px;font-size:13px;font-family:Arial,sans-serif;letter-spacing:1.5px;text-transform:uppercase;color:#555555;border-bottom:1px solid {light};padding-bottom:8px;">{payment_confirm_title}</h2>
             <table width="100%" cellpadding="0" cellspacing="0" style="font-size:14px;font-family:Arial,sans-serif;">
-              <tr><td style="width:160px;color:#888;padding:4px 0;">Amount paid today</td><td><strong style="color:{primary};">${payment_total}</strong></td></tr>
-              <tr><td style="color:#888;padding:4px 0;">Invoice total</td><td><strong style="color:{primary};">${invoice_total}</strong></td></tr>
-              {f'<tr><td style="color:#888;padding:4px 0;">Balance due</td><td><strong style="color:#c0392b;">${balance_due}</strong></td></tr>' if is_partial else ''}
+              <tr><td style="width:160px;color:#888;padding:4px 0;">Amount paid today</td><td><strong style="color:{primary};">{money(payment_total)}</strong></td></tr>
+              <tr><td style="color:#888;padding:4px 0;">Invoice total</td><td><strong style="color:{primary};">{money(invoice_total)}</strong></td></tr>
+              {f'<tr><td style="color:#888;padding:4px 0;">Balance due</td><td><strong style="color:#c0392b;">{money(balance_due)}</strong></td></tr>' if is_partial else ''}
               <tr><td style="color:#888;padding:4px 0;">Payment method</td><td>{payment_type}</td></tr>
               <tr><td style="color:#888;padding:4px 0;">Date</td><td>{payment_dt}</td></tr>
               {txn_row_html}

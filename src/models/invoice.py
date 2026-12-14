@@ -35,6 +35,22 @@ class InvoiceLineDiscount:
         )
 
 
+class InvoiceTax:
+    """One named tax and the amount charged: {"name": "GST", "rate": "0.05", "amount": "4.00"}."""
+
+    def __init__(self, name="", rate=None, amount=None):
+        self.name = name or ""
+        self.rate = rate
+        self.amount = amount
+
+    def to_dict(self):
+        return {"name": self.name, "rate": to_str(self.rate), "amount": to_str(self.amount)}
+
+    @classmethod
+    def from_dict(cls, data):
+        return cls(name=data.get("name", ""), rate=data.get("rate"), amount=data.get("amount"))
+
+
 class InvoiceItemCustomization:
     """A customization group as printed on an invoice line: name plus "Choice A ×1, Choice B ×2"."""
 
@@ -66,6 +82,7 @@ class InvoiceItem:
         discounted_subtotal=None,
         tax=None,
         customizations=None,
+        taxes=None,
     ):
         self.item_id = item_id
         self.name = name
@@ -77,6 +94,7 @@ class InvoiceItem:
         self.discounts = typed_list(InvoiceLineDiscount, discounts)
         self.discounted_subtotal = discounted_subtotal
         self.tax = tax
+        self.taxes = typed_list(InvoiceTax, taxes)
         self.customizations = typed_list(InvoiceItemCustomization, customizations)
 
     @property
@@ -98,6 +116,7 @@ class InvoiceItem:
             "discounts": [d.to_dict() for d in self.discounts],
             "discounted_subtotal": to_str(self.discounted_subtotal),
             "tax": to_str(self.tax),
+            "taxes": [t.to_dict() for t in self.taxes],
             "total": self.total,
             "customizations": [c.to_dict() for c in self.customizations],
         }
@@ -117,6 +136,7 @@ class InvoiceItem:
             discounts=data.get("discounts") or [],
             discounted_subtotal=data.get("discounted_subtotal"),
             tax=data.get("tax"),
+            taxes=data.get("taxes") or [],
             customizations=data.get("customizations") or [],
         )
 
@@ -202,6 +222,8 @@ class Invoice(BaseModel):
         charge_amount=None,
         credit_entry_id=None,
         active_pay_link_exp=None,
+        taxes=None,
+        currency=None,
     ):
         # Owning tenant: always the request's tenant, never a payload value.
         # Set once; see BaseModel.current_tenant_id() / __setattr__.
@@ -224,6 +246,8 @@ class Invoice(BaseModel):
         self.taxable_subtotal = taxable_subtotal
         self.non_taxable_subtotal = non_taxable_subtotal
         self.tax = tax
+        self.taxes = typed_list(InvoiceTax, taxes)  # per-tax totals; `tax` is their sum
+        self.currency = currency or None            # ISO 4217, frozen when the invoice is made; None on older invoices
         self.total_before_charge = total_before_charge
         self.charge_type = charge_type
         self.charge_amount = charge_amount
@@ -289,6 +313,8 @@ class Invoice(BaseModel):
             "taxable_subtotal": to_str(self.taxable_subtotal),
             "non_taxable_subtotal": to_str(self.non_taxable_subtotal),
             "tax": to_str(self.tax),
+            "taxes": [t.to_dict() for t in self.taxes],
+            "currency": self.currency,
             "total_before_charge": to_str(self.total_before_charge),
             "charge_type": self.charge_type,
             "charge_amount": to_str(charge_amount),
@@ -320,6 +346,8 @@ class Invoice(BaseModel):
             taxable_subtotal=data.get("taxable_subtotal"),
             non_taxable_subtotal=data.get("non_taxable_subtotal"),
             tax=data.get("tax"),
+            taxes=data.get("taxes") or [],
+            currency=data.get("currency"),
             total_before_charge=data.get("total_before_charge"),
             charge_type=data.get("charge_type"),
             charge_amount=data.get("charge_amount"),

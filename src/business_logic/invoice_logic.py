@@ -12,7 +12,8 @@ from src.dao.discount_dao import DiscountDAO
 from src.business_logic.order_logic import OrderLogic
 from src.exceptions import Conflict, NotFound, ValidationFailed
 from src.models.constants import InvoiceStatus, OrderStatus, PaymentStage, PaymentStatus
-from src.models.invoice import Invoice, InvoiceItem
+from src.models.invoice import Invoice, InvoiceItem, InvoiceTax
+from src.utils.model_fields import typed_list
 from src.utils import audit
 from src.utils.audit import AuditType
 from src.utils.utils import decimal_2_places
@@ -66,6 +67,8 @@ class InvoiceLogic:
             "taxable_subtotal": summary["taxable_subtotal"],
             "non_taxable_subtotal": summary["non_taxable_subtotal"],
             "tax": summary["tax"],
+            "taxes": summary["taxes"],
+            "currency": summary["currency"],
             "total_before_charge": summary["total_before_charge"],
             "charge_type": summary["charge_type"],
             "charge_amount": summary["charge_amount"],
@@ -97,6 +100,7 @@ class InvoiceLogic:
             "taxable_subtotal": invoice_data["taxable_subtotal"],
             "non_taxable_subtotal": invoice_data["non_taxable_subtotal"],
             "tax": invoice_data["tax"],
+            "taxes": invoice_data["taxes"],
             "total_before_charge": invoice_data["total_before_charge"],
             "total": invoice_data["total"],
         }
@@ -143,6 +147,17 @@ class InvoiceLogic:
             logger.error("Error enriching invoice item customizations", exc_info=True)
         return invoice_dict
 
+    @staticmethod
+    def apply_resync(invoice, fields):
+        """Copy the fields from resync_invoice_fields onto the invoice, as typed values."""
+        for key, value in fields.items():
+            if key == "items":
+                invoice.items = [InvoiceItem.from_dict(item) for item in value]
+            elif key == "taxes":
+                invoice.taxes = typed_list(InvoiceTax, value)
+            else:
+                setattr(invoice, key, value)
+
     @classmethod
     async def resync(cls, invoice):
         """Re-derive items and totals from the order's current lines. Only a Draft order with no payment recorded."""
@@ -154,11 +169,7 @@ class InvoiceLogic:
         was_total = invoice.total
         if PaymentDAO.get_by_secondary_key("InvoiceIdIndex", "invoice_id", invoice.invoice_id):
             raise Conflict("Invoice has payments recorded and cannot be resynced")
-        for key, value in (await cls.resync_invoice_fields(invoice.order_id)).items():
-            if key == "items":
-                invoice.items = [InvoiceItem.from_dict(item) for item in value]
-            else:
-                setattr(invoice, key, value)
+        cls.apply_resync(invoice, await cls.resync_invoice_fields(invoice.order_id))
         invoice.updated_at = datetime.now()
         return audit.save(InvoiceDAO, invoice, AuditType.RECORD_UPDATED, "invoice", invoice.invoice_id,
                           [audit.change("total", was_total, invoice.total), audit.change("items", None, "re-derived from the order")])

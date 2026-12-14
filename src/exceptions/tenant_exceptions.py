@@ -1,4 +1,5 @@
 """Exceptions for tenant resolution, isolation and settings."""
+from src.exceptions.app_exceptions import RuleViolation
 
 
 class TenantContextError(RuntimeError):
@@ -19,3 +20,9 @@ class TenantIdError(ValueError):
 
 class TenantSettingsError(ValueError):
     """A tenant setting is missing or invalid."""
+
+
+class TaxRegionError(RuleViolation, ValueError):
+    """The tenant doesn't ship to the order's destination (no tax rate set for that region, or
+    international shipping isn't enabled). A 422; also a ValueError so code that treats
+    "address not serviceable" as a ValueError keeps working."""

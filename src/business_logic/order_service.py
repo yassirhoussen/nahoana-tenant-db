@@ -27,6 +27,7 @@ from src.utils import audit
 from src.utils.audit import AuditType
 from src.utils.features import SELF_SERVICE_SCOPE_CEILING
 from src.utils.geocoding import resolve_delivery_address
+from src.utils.money import format_money
 from src.utils.tenant_context import get_current_tenant
 
 logger = logging.getLogger(__name__)
@@ -309,11 +310,7 @@ async def resync_invoice_if_exists(order):
     if not invoices:
         return
     invoice = invoices[0]
-    for key, value in (await InvoiceLogic.resync_invoice_fields(order.order_id)).items():
-        if key == "items":
-            invoice.items = [InvoiceItem.from_dict(item) for item in value]
-        else:
-            setattr(invoice, key, value)
+    InvoiceLogic.apply_resync(invoice, await InvoiceLogic.resync_invoice_fields(order.order_id))
     invoice.updated_at = datetime.now()
     InvoiceDAO.save(invoice)
 
@@ -357,7 +354,7 @@ def change_status(order, new_status, role=None):
             balance_due = invoices[0].to_dict().get("balance_due", "0")
     if not OrderLogic.can_transition_status(order.status, new_status, balance_due=balance_due):
         if order.status == OrderStatus.DEPOSIT_RECEIVED and balance_due and Decimal(str(balance_due)) > 0:
-            raise ValidationFailed(f"Cannot advance from Deposit Received. Order has outstanding balance of ${balance_due}. "
+            raise ValidationFailed(f"Cannot advance from Deposit Received. Order has outstanding balance of {format_money(balance_due)}. "
                                    "Payment must be completed first.")
         raise ValidationFailed(f"Cannot transition from {order.status} to {new_status}")
     before = audit_snapshot(order)
@@ -421,6 +418,11 @@ SUMMARY_FIELDS = ("pre_discount_total", "discounted_subtotal", "discount_total",
                   "total_before_tip", "payment_total", "balance_due")
 
 
+def tax_lines(summary) -> list:
+    """The summary's per-tax totals as strings: [{"name": "GST", "rate": "0.05", "amount": "4.00"}]."""
+    return [{"name": t["name"], "rate": str(t["rate"]), "amount": str(t["amount"])} for t in summary.get("taxes", [])]
+
+
 async def full_payload(order):
     client = ClientDAO.get({"client_id": order.client_id})
     summary = await OrderLogic.calculate_order_summary(order)
@@ -428,7 +430,8 @@ async def full_payload(order):
     return {
         "order": order.to_dict(), "client": client.to_dict() if client else {}, "items": summary["items"],
         "invoices": [i.to_dict() for i in invoices] or None,
-        "summary": {name: str(summary[name]) for name in SUMMARY_FIELDS},
+        "summary": {**{name: str(summary[name]) for name in SUMMARY_FIELDS}, "taxes": tax_lines(summary),
+                    "currency": summary["currency"]},
         "payments": summary.get("payments", []),
     }
 
@@ -460,8 +463,9 @@ async def edit_result(order, **extra):
     summary = await OrderLogic.calculate_order_summary(order)
     return {"order_id": order.order_id, "order_total": str(summary["total_after_charge"]),
             "balance_due": str(summary["balance_due"]), **extra, "summary": {
-                name: str(summary[name]) for name in ("pre_discount_total", "discounted_subtotal", "discount_total", "tax",
-                                                      "total_before_charge", "total_after_charge", "balance_due")}}
+                **{name: str(summary[name]) for name in ("pre_discount_total", "discounted_subtotal", "discount_total", "tax",
+                                                         "total_before_charge", "total_after_charge", "balance_due")},
+                "taxes": tax_lines(summary), "currency": summary["currency"]}}
 
 
 def revoke_invoice_links(order):

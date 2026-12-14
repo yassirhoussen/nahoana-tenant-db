@@ -212,7 +212,7 @@ Record: `docs/multi-tenancy/PHASE_02_SETTINGS_AND_BRANDING.md`.
 - Helpers in `src/config/tenant_settings.py`: `current_settings()`, `get_branding()` (dict for the templates), `delivery_pricing()` / `store_coordinates()` (floats for the delivery maths).
 - **Edit** with `scripts/tenant_settings.py [--env-file .env.test] --tenant <id> show|set --file x.json [--accept-cache-risk "<who>"]|validate|verify-sender` (2.5). `set` deep-merges and validates before writing; changing `email.sender` resets `email.sender_verified`, which only `verify-sender` (checks SES) can set.
 - **Email sender** (`resolve_sender()` in `src/services/email_service.py`, 2.2): the tenant's own `email.sender` if set **and** verified; else the shared `SES_SHARED_SENDER`. Display name = `store.name`, Reply-To = `store.email`. An own sender that isn't verified fails the send (logged `[email_sender_unavailable]`), never falls back. `EmailService.send_email()` never raises for this, so the triggering request is unaffected.
-- **Branding** (2.3): every template in `src/email_template/` reads `data.get("branding") or get_branding()` — name, contact email, phone, website, footer address, logo URL, `primary_color` / `light_color` / `background_color`. Values that reach HTML are validated free of `<`, `>`, `"`, and escaped again when rendered (2.D20). FR/EN wording is still hard-coded (Phase 5).
+- **Branding** (2.3): every template in `src/email_template/` reads `data.get("branding") or get_branding()` — name, contact email, phone, website, footer address, logo URL, `primary_color` / `light_color` / `background_color`. Values that reach HTML are validated free of `<`, `>`, `"`, and escaped again when rendered (2.D20). The customer order emails follow `locale.locales` (French and English only; both = bilingual, first one primary) via `src/email_template/language.py`, and every amount uses the tenant's currency (`src/utils/money.py`) (Phase 5).
 - Tests: `tests/test_tenant_settings.py` (offline, moto). Typed models and the DAO guard: `tests/test_typed_models_and_dao.py`.
 
 **Order capability token**: order/invoice/payment endpoints that resolve to a specific order and are reachable by the ecom key also require an `X-Order-Token` header, checked via `order_access_allowed()` in `src/utils/access_control.py` against `Order.access_token_hash` (SHA-256; the plaintext token is never persisted). The admin key bypasses this check entirely. New order-scoped endpoints exposed to the ecom key must call `order_access_allowed(order, g.get("api_scope"), request)` themselves — it is not a decorator, there's no automatic enforcement. The plaintext token exists only in the `POST /api/orders/create` / `POST /api/preorders/create` response (`access_token` field, shown once) — it cannot be recovered later, so any later flow needing a working order link (e.g. a new email template, a resend action) must either be issued during that same creation request or go through the admin key.
@@ -284,7 +284,7 @@ The store address (tenant setting `store.address`, required, with coordinates) i
 
 ### Order Flow
 
-Orders go through status transitions defined in `src/models/constants.py` (`OrderStatus` enum). Pricing is assembled in `order_logic.py`: item subtotal → delivery cost (distance-based via geocoding) → tax (tenant setting `tax.rate`) → final total. Invoice generation is triggered separately via `invoice_logic.py`.
+Orders go through status transitions defined in `src/models/constants.py` (`OrderStatus` enum). Pricing is assembled in `order_logic.py`: item subtotal → delivery cost (distance-based via geocoding) → tax (by destination, see Order Summary) → final total. Invoice generation is triggered separately via `invoice_logic.py`.
 
 **Terminal statuses**: `Delivered` and `Completed` are both terminal, flow-specific, and never both applicable to the same order. `Delivered` is reached only from `In Transit` (delivery flow). `Completed` is reached only from `Ready for pick-up` (pickup flow) — it does not alias `Delivered`. Both block further item updates and order cancellation, and both are included in the refund-eligible order-status set on `DELETE /payments/refund/<id>` and `POST /payments/refund/manual/<id>` (alongside `Deposit Received`, `Payment Received`). See [spec](docs/FIX_COMPLETED_STATUS_DOCS_GAP.md) for why this note was added after the fact.
 
@@ -483,7 +483,9 @@ DynamoDB primary keys) use a shared human-readable, collision-checked format:
 - `discounted_subtotal` — sum after best-match discount per line
 - `discount_total` — amount saved
 - `taxable_subtotal` / `non_taxable_subtotal` — split by `is_taxable` flag per line
-- `tax` — applied only to taxable lines at the tenant's `tax.rate`
+- `tax` — applied only to taxable lines; the sum of `taxes[].amount`
+- `taxes` — `[{name, rate, amount}]`, one entry per tax charged (Phase 5). Which taxes apply depends on the delivery destination: pickup and the store's own region use `tax.components` (or one tax `tax.name` at `tax.rate`); another province or state of the store's country uses `tax.regions` (once any is listed, an unlisted region is refused, `TaxRegionError` 422); another country is untaxed and only allowed with `tax.ships_internationally` + `tax.international_no_tax_confirmed`. Per line and per component, each rounded to the cent. Resolved by `OrderLogic.tax_components(order)` / `TenantSettings.tax_for_destination()`. Invoices carry `taxes[]` (and `currency`, frozen at creation) the same way (`InvoiceTax`)
+- `currency` — the tenant's `locale.currency` (default CAD)
 - `total_before_charge` — discounted subtotal + tax
 - `charge_amount` / `charge_type` — aggregated from payments (e.g. credit card surcharge)
 - `total_after_charge` — final amount owed

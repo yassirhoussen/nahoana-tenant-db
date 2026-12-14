@@ -16,7 +16,7 @@ here says **what happened**:
 | 3 | [Provisioning and test environment](PHASE_03_PROVISIONING_AND_TEST_ENV.md) | Done 2026-12-08 (prod role policy before first prod deploy) | 0 |
 | 4 | [Staff auth for the shared admin console](PHASE_04_STAFF_AUTH_SHARED_CONSOLE.md) | Built and tested offline 2026-12-09 (not deployed; 4 open questions) | 4 |
 | 4B | [Audit log](PHASE_04B_AUDIT_LOG.md) | Built and tested offline, not deployed; some events wait for the handler pass | 5 |
-| 5 | [Localization](PHASE_05_LOCALIZATION.md) | Not started | 4 |
+| 5 | [Localization](PHASE_05_LOCALIZATION.md) | Built and tested offline 2026-12-14 (time zone and distance units left) | 0 |
 | 6 | [Observability and limits](PHASE_06_OBSERVABILITY_AND_LIMITS.md) | Not started | 4 |
 | 7 | [Tenant lifecycle](PHASE_07_TENANT_LIFECYCLE.md) | Not started | 4 |
 | 8 | [Usage metering](PHASE_08_USAGE_METERING.md) | Not started | 3 |

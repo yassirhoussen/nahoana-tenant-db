@@ -13,6 +13,7 @@ from src.config.tenant_settings import current_settings
 from src.dao.client_dao import ClientDAO
 from src.dao.inquiry_dao import InquiryDAO
 from src.dao.order_dao import OrderDAO
+from src.email_template.language import Language
 from src.email_template.inquiry_confirmation import generate_inquiry_confirmation_email
 from src.email_template.inquiry_internal import generate_inquiry_internal_email
 from src.email_template.order_confirmation import generate_order_confirmation_email
@@ -68,7 +69,7 @@ async def send_order_confirmation(order_id: str, client_id: str, access_token: s
 
     order_number = order.order_number or order_id
     store_name = current_settings().store.name
-    subject = f"Votre commande {store_name} – #{order_number} / Your {store_name} order"
+    subject = Language.current().t(f"Votre commande {store_name} – #{order_number}", f"Your {store_name} order #{order_number}")
 
     result = EmailService().send_email(
         to_address=client.email,
@@ -140,7 +141,8 @@ async def send_order_update_notification(order) -> dict:
 
     order_number = order.order_number or order.order_id
     store_name = current_settings().store.name
-    subject = f"Votre commande {store_name} a été mise à jour – #{order_number} / Your {store_name} order was updated"
+    subject = Language.current().t(f"Votre commande {store_name} a été mise à jour – #{order_number}",
+                                   f"Your {store_name} order #{order_number} was updated")
 
     result = EmailService().send_email(
         to_address=client.email,

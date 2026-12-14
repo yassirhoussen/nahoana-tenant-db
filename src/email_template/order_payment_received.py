@@ -1,5 +1,6 @@
 from src.config.tenant_settings import get_branding
 from src.utils.html_text import escape_html as h
+from src.utils.money import format_money
 from datetime import datetime
 
 
@@ -27,6 +28,14 @@ def generate_order_payment_received_email(data: dict) -> tuple[str, str]:
     website_href = b["website"] or f"mailto:{contact}"
     website_label = b["website"].split("://", 1)[-1] if b["website"] else contact
     contact_line = "  |  ".join(x for x in (contact, phone) if x)
+
+    currency = (data.get("invoice") or {}).get("currency")  # frozen on the invoice; the tenant's currency when absent
+
+    def money(amount):
+        return format_money(amount, currency) if currency else format_money(amount)
+
+    tax_names = [t["name"] for t in ((data.get("invoice") or {}).get("taxes") or []) if t.get("name")]
+    tax_label = f"Tax ({', '.join(tax_names)})" if tax_names else "Tax"
     order   = data.get("order", {})
     invoice = data.get("invoice", {})
     payment = data.get("payment", {})
@@ -96,14 +105,14 @@ def generate_order_payment_received_email(data: dict) -> tuple[str, str]:
                 custom_html += f'<div style="font-size:11px;color:#777;margin-top:2px;padding-left:4px;">{h(group_name)}: {h(parts)}</div>'
 
         items_text_lines.append(
-            f"  • {label}  ×{qty}  @ ${unit}  =  ${subtotal_line}  [{taxable}]{custom_text}"
+            f"  • {label}  ×{qty}  @ {money(unit)}  =  {money(subtotal_line)}  [{taxable}]{custom_text}"
         )
         items_html_rows.append(f"""
           <tr>
             <td style="padding:6px 8px;border-bottom:1px solid #eee;">{h(label)}{custom_html}</td>
             <td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:center;">{h(qty)}</td>
-            <td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right;">${h(unit)}</td>
-            <td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right;">${h(subtotal_line)}</td>
+            <td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right;">{h(money(unit))}</td>
+            <td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right;">{h(money(subtotal_line))}</td>
             <td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:center;color:#888;">{h(taxable)}</td>
           </tr>""")
 
@@ -157,19 +166,19 @@ INVOICE  {invoice_number}
 Items:
 {items_text}
 
-  Subtotal (after discounts) : ${subtotal}
-  Discount savings           : -${discount_total}
-  Tax                        : ${tax}
-  Total before charge        : ${total_before}
-  {charge_type} charge       : ${charge_amount}
+  Subtotal (after discounts) : {money(subtotal)}
+  Discount savings           : -{money(discount_total)}
+  Tax                        : {money(tax)}
+  Total before charge        : {money(total_before)}
+  {charge_type} charge       : {money(charge_amount)}
   ─────────────────────────────
-  TOTAL                      : ${invoice_total}
+  TOTAL                      : {money(invoice_total)}
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 PAYMENT
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   Payment ID     : {payment_id}
-  Amount         : ${payment_total}
+  Amount         : {money(payment_total)}
   Type           : {payment_type}
   Source         : {payment_source}
   Method         : {payment_method}
@@ -296,14 +305,14 @@ This is an automated notification. Do not reply.
 
             <!-- Totals -->
             <table width="100%" cellpadding="0" cellspacing="0" style="font-size:14px;max-width:320px;margin-left:auto;">
-              <tr><td style="padding:3px 0;color:#666;">Subtotal (after discounts)</td><td style="text-align:right;">${subtotal}</td></tr>
-              <tr><td style="padding:3px 0;color:#666;">Discount savings</td><td style="text-align:right;color:#e76f51;">− ${discount_total}</td></tr>
-              <tr><td style="padding:3px 0;color:#666;">Tax (HST)</td><td style="text-align:right;">${tax}</td></tr>
-              <tr><td style="padding:3px 0;color:#666;">Total before charge</td><td style="text-align:right;">${total_before}</td></tr>
-              <tr><td style="padding:3px 0;color:#666;">{charge_type} charge</td><td style="text-align:right;">${charge_amount}</td></tr>
+              <tr><td style="padding:3px 0;color:#666;">Subtotal (after discounts)</td><td style="text-align:right;">{money(subtotal)}</td></tr>
+              <tr><td style="padding:3px 0;color:#666;">Discount savings</td><td style="text-align:right;color:#e76f51;">− {money(discount_total)}</td></tr>
+              <tr><td style="padding:3px 0;color:#666;">{tax_label}</td><td style="text-align:right;">{money(tax)}</td></tr>
+              <tr><td style="padding:3px 0;color:#666;">Total before charge</td><td style="text-align:right;">{money(total_before)}</td></tr>
+              <tr><td style="padding:3px 0;color:#666;">{charge_type} charge</td><td style="text-align:right;">{money(charge_amount)}</td></tr>
               <tr style="border-top:2px solid {primary};">
                 <td style="padding:6px 0;font-weight:bold;font-size:16px;">TOTAL</td>
-                <td style="text-align:right;font-weight:bold;font-size:16px;color:{primary};">${invoice_total}</td>
+                <td style="text-align:right;font-weight:bold;font-size:16px;color:{primary};">{money(invoice_total)}</td>
               </tr>
             </table>
           </td>
@@ -315,7 +324,7 @@ This is an automated notification. Do not reply.
             <h2 style="margin:0 0 12px;font-size:15px;color:{primary};border-bottom:2px solid {light};padding-bottom:6px;">PAYMENT</h2>
             <table width="100%" cellpadding="0" cellspacing="0" style="font-size:14px;">
               <tr><td style="width:160px;color:#666;padding:3px 0;">Payment ID</td><td style="color:#888;font-size:12px;">{payment_id}</td></tr>
-              <tr><td style="color:#666;padding:3px 0;">Amount</td><td><strong style="color:{primary};">${payment_total}</strong></td></tr>
+              <tr><td style="color:#666;padding:3px 0;">Amount</td><td><strong style="color:{primary};">{money(payment_total)}</strong></td></tr>
               <tr><td style="color:#666;padding:3px 0;">Type</td><td>{payment_type}</td></tr>
               <tr><td style="color:#666;padding:3px 0;">Source</td><td>{payment_source}</td></tr>
               <tr><td style="color:#666;padding:3px 0;">Method</td><td>{payment_method}</td></tr>

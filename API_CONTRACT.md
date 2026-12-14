@@ -12,6 +12,7 @@
 
 | Version | Date | Author | Summary |
 |---|---|---|---|
+| 7.22 | 2026-12-14 | Romy Lai (yha) | **Phase 5 localization: `taxes[]`, `currency`, regional tax and email languages (docs/multi-tenancy/PHASE_05_LOCALIZATION.md).** The order summary (`GET /api/orders/full/<id>` `summary`, the item/tip edit answers `summary`) and every invoice gain `taxes: [{"name": "GST", "rate": "0.05", "amount": "5.30"}]` (one entry per tax charged, in first-seen order; `tax` stays and equals the sum of the amounts) and `currency` (ISO 4217, the tenant's; on an invoice it is frozen when the invoice is made and `null` on older invoices). Each order-summary line and each invoice line also carries its own `taxes[]`. **Tax now depends on where the order goes:** pickup uses the store's region; a delivery to another province or state of the store's country uses that region's rates from the tenant's `tax.regions`; once a tenant lists any region, a delivery to an unlisted one is refused (`422`, "This store does not ship to <region>."); a delivery to another country carries no tax and is accepted only if the tenant enabled `tax.ships_internationally` (which requires `tax.international_no_tax_confirmed`), else `422`. A tenant with no regional table is unchanged (every in-country delivery at the home rate). **Settings (`PUT` tenant settings):** `tax.components[]` (several named taxes at home; `rate` becomes their sum and is no longer required), `tax.name`, `tax.regions[]` (`{region, components[]}`), `tax.ships_internationally`, `tax.international_no_tax_confirmed`; `locale.locales` accepts only French and English tags (`fr-*`, `en-*`). **Emails:** the order confirmation and update emails (and their subjects) are written in the tenant's `locale.locales`: both languages (the first one primary) or one; amounts use the tenant's currency (`$ 100.00` / `100,00 €`) in every customer and internal email; a charge of several taxes shows one row per tax. No field was removed or renamed. |
 | 7.21 | 2026-12-14 | Romy Lai (yha) | **Audit events for the business handlers (docs/AUDIT_COVERAGE_REQUEST.md).** Every create, update, soft delete and purge on categories, discounts, markets, clients, invoices, items and inquiries writes `record_created` / `record_updated` / `record_deleted` / `record_purged`; orders, invoices, clients and payments write the business events (`order_edited`, `order_status_advanced`, `order_canceled`, `partial_payment_changed`, `invoice_status_changed`, `invoice_reconciled`, `store_credit_issued`, `store_credit_redeemed`, new `client_merged`). No request or response changes. |
 | 7.20 | 2026-12-14 | Romy Lai (yha) | **Orders, preorders, items, analytics, notifications and pay-link on declared routes (docs/new/ORDER_PREORDER_HANDLERS.md, ITEM_HANDLER.md, ANALYTICS_HANDLER.md, PAY_LINK_NOTIFICATION_HANDLERS.md).** Sections 2, 3, 4, 12, 14 and 16 now have a generated route table. A body field the API does not know is `400 VALIDATION_FAILED`; real catalogue prices are always server-derived (an unknown item is `422`); `item_id` is no longer accepted on item create; the ~45 placeholder stats routes are removed and `/stats/stats/...` now works; `PUT /orders/update/<id>` and the cancel response shape changed as described in each section. |
 | 7.19 | 2026-12-14 | Romy Lai (yha) | **Clients, invoices and payments on declared routes (docs/new/CLIENT_INVOICE_PAYMENT_HANDLERS.md); all three are served again.** URLs and roles are unchanged; sections 1, 7 and 8 now have a generated route table (every method and alias). **Clients:** an unknown body field is `400 VALIDATION_FAILED`; `merged_into` is not writable and `notes` only on create; `status` is `active`, `inactive` or `deleted`; `GET /get/by/<action>/<value>` is deprecated (use `/email/<v>`, `/phone_number/<v>`, `/id/<v>`); `add-note` also answers POST and takes `{"note"}`; `primary_id` in a merge body is optional (must equal the URL); list adds `?status=`, `?client_type=`, `?sort=`. **Invoices:** `PUT /update/<id>` accepts only `charge_type` / `charge_amount`; `DELETE /delete/<id>` is soft (`Cancelled`) and `DELETE /purge/<id>` (ADMIN) is new (`409` while payments exist); `Cash` (any case) carries no charge; `/update/<id>/status/<status>` answers PUT and POST and `/update/status/<id>` is deprecated. **Payments:** `POST /create` refuses an unknown field, an amount `<= 0` and an invoice that is not the order's, and accepts `amount` or `total`; `PUT /cancel/<id>` and `/failed/<id>` work (they answered `500` always) for `Pending` payments (`409` otherwise); `redeem-credit` refuses a dead invoice (`409`) and another order's invoice (`400`) and undoes a half-done write; list adds `?invoice_id=`, `?client_id=`, `?payment_type=`, `?payment_source=`, `?payment_stage=`, `?q=`, `?sort=`; new lookups `/invoice_id/<id>` (`/invoice/<id>` kept), `/transaction_number/<n>`, `/status/<s>`; records drop `tenant_id` and the `PaymentMethod` / `Created_at` / `Updated_at` spellings; refunds are audited. |
@@ -607,6 +608,8 @@ missing/mismatched. Also accepts the derived, read-only order-view link token mi
       "taxable_subtotal": "280.00",
       "non_taxable_subtotal": "100.00",
       "tax": "42.00",
+      "taxes": [{"name": "HST", "rate": "0.15", "amount": "42.00"}],
+      "currency": "CAD",
       "total_before_charge": "422.00",
       "charge_type": "CREDIT_CARD",
       "charge_amount": "12.66",
@@ -874,6 +877,8 @@ outside this list is rejected with `400`, not silently ignored:
       "discounted_subtotal": "400.00",
       "discount_total": "50.00",
       "tax": "34.66",
+      "taxes": [{"name": "HST", "rate": "0.15", "amount": "34.66"}],
+      "currency": "CAD",
       "total_before_charge": "434.66",
       "total_after_charge": "434.66",
       "balance_due": "434.66"
@@ -3898,6 +3903,26 @@ When `status = "merged"`, the record also includes:
 
 ---
 
+### Order summary taxes and currency (7.22)
+
+Every order summary (`summary` in `GET /api/orders/full/<id>` and in the item and tip edit answers) carries:
+
+```json
+"tax": "15.88",
+"taxes": [
+  {"name": "GST", "rate": "0.05",    "amount": "5.30"},
+  {"name": "QST", "rate": "0.09975", "amount": "10.58"}
+],
+"currency": "CAD"
+```
+
+- `tax` is the sum of `taxes[].amount`. Each line (`items[]`) also has `tax` and its own `taxes[]`; the totals are the sums of the per-line amounts, each line rounded to the cent per tax.
+- The taxes come from the tenant's settings and the order's destination:
+  - **Pickup, or a delivery in the store's own region:** the store's taxes (`tax.components`, or one tax of `tax.name` at `tax.rate`).
+  - **A delivery to another province or state of the store's country:** that region's components from `tax.regions`. `region` matches a code or a name (`QC`, `Quebec`, `Québec`). If the tenant lists any region, an unlisted one is refused with `422` ("This store does not ship to BC."). A tenant that lists none charges the home rate everywhere in the country.
+  - **A delivery to another country:** no tax (`taxes` is `[]`, `tax` is `"0.00"`). Only accepted when the tenant set `tax.ships_internationally`, which the settings refuse unless `tax.international_no_tax_confirmed` is also `true`; otherwise `422`.
+- Delivery and tip lines are taxed only when `tax.delivery_taxable` / `tax.tip_taxable` is set, with the same taxes as the rest of the order.
+
 ### Order summary line (items array in `/full`)
 ```json
 {
@@ -4105,6 +4130,8 @@ Tip lines are never discounted. `is_taxable` reflects the tenant's `tax.tip_taxa
   "taxable_subtotal": "150.00",
   "non_taxable_subtotal": "0.00",
   "tax": "22.50",
+  "taxes": [{"name": "HST", "rate": "0.15", "amount": "22.50"}],
+  "currency": "CAD",
   "total_before_charge": "172.50",
   "charge_type": "CREDIT_CARD",
   "charge_amount": "7.76",
@@ -4145,6 +4172,8 @@ Tip lines are never discounted. `is_taxable` reflects the tenant's `tax.tip_taxa
 **`credit_entry_id`:** Optional reference to the `ClientCreditEntry` record when the invoice was settled via store credit. `null` if settled via real payment. Used for audit trail linking.
 
 **`payments`:** Array of Payment objects linked to this invoice. Each includes `status` and `payment_stage` for installment tracking. Always sorted by `created_at` ascending (oldest first). Empty array if no payments yet.
+
+**`taxes` and `currency`** (7.22): `taxes[]` lists each tax charged on the invoice, `{"name", "rate", "amount"}` with the rate as a fraction (`"0.05"` = 5%); `tax` is the sum of the amounts. Each line has its own `taxes[]`. `currency` is the ISO 4217 code frozen when the invoice was made (`null` on invoices made before 7.22). Which taxes apply depends on the order's delivery destination, see "Order summary" below.
 
 > All monetary fields (including per-line `quantity`, `unit_price`, `subtotal`, `tax`) are returned as strings.
 
