@@ -23,12 +23,14 @@ from src.dao.staff_session_dao import StaffSessionDAO
 from src.dao.user_claim_dao import UserClaimDAO
 from src.dao.user_dao import UserDAO
 from src.exceptions import UserRuleError
+from src.models import constants
 from src.models.constants import ErrorCode
 from src.models.user import User, UserMFA, UserRole, UserStatus
 from src.models.user_claim import UserClaim
 from src.services.dynamodb_service import transact_write
 from src.utils import audit
 from src.utils.audit import AuditType
+from src.utils.tenant_context import get_current_tenant_or_none
 from src.utils.utils import timebased_uuid
 
 logger = logging.getLogger(__name__)
@@ -167,6 +169,22 @@ def _check_keeps_an_admin(user, new_role, new_status):
         raise UserRuleError(
             "A workspace must keep at least one active admin", 409, ErrorCode.LAST_ADMIN
         )
+    _check_keeps_an_operator(user, new_role, new_status)
+
+
+def _check_keeps_an_operator(user, new_role, new_status):
+    """The operator tenant must always keep an active SUPER_ADMIN, or nobody can use the platform API."""
+    tenant = get_current_tenant_or_none()
+    if tenant is None or tenant.tenant_id != constants.OPERATOR_TENANT_ID:
+        return
+    was_operator = user.role == UserRole.SUPER_ADMIN and user.status == UserStatus.ACTIVE
+    stays_operator = new_role == UserRole.SUPER_ADMIN and new_status == UserStatus.ACTIVE
+    if was_operator and not stays_operator:
+        others = sum(1 for u in UserDAO.scan()
+                     if u.user_id != user.user_id and u.role == UserRole.SUPER_ADMIN and u.status == UserStatus.ACTIVE)
+        if others == 0:
+            raise UserRuleError("The operator tenant must keep at least one active SUPER_ADMIN",
+                                409, ErrorCode.LAST_OPERATOR)
 
 
 # --- claims ----------------------------------------------------------------------

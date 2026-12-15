@@ -30,6 +30,7 @@ mock.start()
 
 from quart_app import app  # noqa: E402
 from src.config.config import config  # noqa: E402
+from src.models import constants  # noqa: E402
 from src.dao import base_dao  # noqa: E402
 from src.dao.tenant_api_key_dao import TenantApiKeyDAO  # noqa: E402
 from src.dao.tenant_dao import TenantDAO  # noqa: E402
@@ -213,6 +214,8 @@ def run(name, environment):
     ran = 0
     for item in walk(collection["item"]):
         request = item["request"]
+        if item["name"].startswith("(manual)"):
+            continue        # needs a code only a mailbox holds
         optional = item["name"].startswith("(optional)")      # a human reads the emailed code; here the fake mailbox does
         if optional and not variables.get("challenge_token"):
             continue
@@ -287,10 +290,10 @@ if __name__ == "__main__":
     environment = {"admin_key": KEYS["a"], "ecom_key": ECOM["a"], "other_admin_key": KEYS["b"], "console_key": CONSOLE,
                    "staff_username": "pmstaff", "staff_password": PASSWORD, "order_id": order_id, "order_token": order_token}
     session_for("ops", "pmoperator", "SUPER_ADMIN")
-    config["PLATFORM"]["OPERATOR_TENANT_ID"] = "ops"
+    constants.OPERATOR_TENANT_ID = "ops"
     environment.update(platform_key="platform-test-key", operator_tenant_slug="ops", operator_username="pmoperator", operator_password=PASSWORD,
                        target_tenant_id="a", operator_tenant_id="ops")
-    for name in (sys.argv[1:] or ["discounts", "markets", "delivery", "tracking", "clients", "invoices", "payments", "orders", "preorders", "items", "stats", "notifications", "pay-link", "platform"]):
+    for name in (sys.argv[1:] or ["discounts", "markets", "delivery", "tracking", "clients", "invoices", "payments", "orders", "preorders", "items", "stats", "notifications", "pay-link", "platform", "auth"]):
         run(name, {**environment, **(seed_money_orders() if name in ("invoices", "payments", "pay-link") else {})})
     assert not FAILS, "\n" + "\n".join(FAILS)
     print("\nAll Postman collection checks passed.")

@@ -4,10 +4,12 @@ Nahoana staff reach every tenant through **operators** and **support entries**. 
 
 ## The model in one minute
 
-- An **operator** is a person: a `SUPER_ADMIN` user of the **operator tenant** (`nahoana` by default, env `PLATFORM_OPERATOR_TENANT_ID`). They sign in with the normal staff login (password + emailed code).
+- An **operator** is a person: a `SUPER_ADMIN` user of the **operator tenant** (`nahoana`, a fixed constant: it cannot be changed by configuration). They sign in with the normal staff login (password + emailed code).
 - Every `/api/platform/*` call needs the **platform key** and the operator's **bearer token**. Only `POST /api/platform/setup-db` uses the key plus the `X-Platform-Operator: <name>` header, because no operator exists before the tables do.
 - A **support entry** is the name under which an operator appears inside a tenant (`nahoana-support`). It is not a person and not a stored user: it is a label from env `PLATFORM_SUPPORT_ENTRIES`. The tenant sees the list in `GET /api/tenants/current` (`support_access`); the audit log records the entry **and** the operator's real username.
 - `POST /api/platform/tenants/<tenant_id>/enter` with `{"entry": "<id>"}` returns a SUPER_ADMIN session in that tenant. Use it as a normal staff bearer with the console key.
+
+(How any staff user signs in, MFA and token timing: [HOWTO_STAFF_AUTHENTICATION.md](HOWTO_STAFF_AUTHENTICATION.md).)
 
 ## 1. Bootstrap the operator tenant (once per environment)
 
@@ -29,7 +31,7 @@ Role must be `SUPER_ADMIN`. A lower role, or a user of another tenant, gets `403
 
 ## 3. Disable or remove an operator
 
-Set the user's status to inactive (admin console, or `PUT /api/users/...` in the operator tenant). Their sessions end at once, **and every entered-tenant session they opened ends too**. Never delete the last active operator: nothing guards this yet, so keep at least two.
+Set the user's status to inactive (admin console, or `PUT /api/users/...` in the operator tenant). Their sessions end at once, **and every entered-tenant session they opened ends too**. The last active SUPER_ADMIN of `nahoana` can't be disabled, deleted or demoted (`409 LAST_OPERATOR`), whoever asks (a staff member can't change their own role or status anyway, so this guards the tenant admin key and scripts). Keep at least two operators regardless, so one can act on the other.
 
 ## 4. Add, rename or remove a support entry
 
@@ -67,7 +69,6 @@ The entered session cannot change a password. Every action is audited with `acto
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `PLATFORM_OPERATOR_TENANT_ID` | `nahoana` | Tenant whose SUPER_ADMIN users are operators |
 | `PLATFORM_SUPPORT_ENTRIES` | one `nahoana-support` entry | JSON list of `{id, name}` |
 
 ## 7. Postman
@@ -76,4 +77,4 @@ The entered session cannot change a password. Every action is audited with `acto
 
 ## Not built
 
-Service-account operators for CI (use a named operator for now), a last-operator guard, and a `pending` tenant state.
+Service-account operators for CI (use a named operator for now) and a `pending` tenant state. Operator sessions use the normal staff timing (30 minutes, refresh in the last 10, 4 hours at most); no separate operator timing, by decision.

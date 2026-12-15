@@ -76,7 +76,6 @@ value (`docs/HOWTO/HOWTO_CREATE_TENANT.md`, "Keys to prepare in advance").
 | `OFFBOARDING_KMS_KEY_ID` | _(empty)_ | Empty = the bucket's default encryption (SSE-S3, already set on the bucket). A KMS key id or ARN makes every export object `aws:kms` (the role then also needs `kms:GenerateDataKey` and `kms:Decrypt` on that key). |
 | `OFFBOARDING_RETENTION_DAYS` | 90 | Days between offboarding a tenant and the earliest day its records may be deleted (owner answer 7.Q1). |
 | `KEY_ROTATION_DAYS` | 90 | A tenant API key at least this old is flagged `rotation_due` (owner answer 7.Q3); nothing is forced. |
-| `PLATFORM_OPERATOR_TENANT_ID` | `nahoana` | Tenant whose SUPER_ADMIN users are platform operators. Provision it and create the first operator before using any `/api/platform` route except `setup-db`. See `docs/HOWTO/HOWTO_PLATFORM_OPERATORS.md`. |
 | `PLATFORM_SUPPORT_ENTRIES` | one `nahoana-support` entry | JSON list of `{"id","name"}` support entries an operator can enter a tenant under. |
 | `JSON_LOGS` | `true` | JSON log lines with `tenant_id`, `api_scope`, `request_id`. |
 | `ECOM_ALLOWED_ROUTES` | built-in list | Platform default for what the storefront key may call; a tenant adds or removes routes in `api_access`. |

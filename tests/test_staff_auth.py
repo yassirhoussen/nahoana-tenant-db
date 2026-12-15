@@ -51,6 +51,7 @@ from src.dao.tenant_api_key_dao import TenantApiKeyDAO  # noqa: E402
 from src.dao.tenant_dao import TenantDAO  # noqa: E402
 from src.dao.tenant_slug_dao import TenantSlugDAO  # noqa: E402
 from src.dao.user_dao import UserDAO  # noqa: E402
+from src.models import constants  # noqa: E402
 from src.models.constants import OrderStatus  # noqa: E402
 from src.models.order import Order, OrderItem  # noqa: E402
 from src.models.staff_session import StaffSession  # noqa: E402
@@ -734,10 +735,10 @@ def check_audit_log():
     typed = [e for e in unknown if e["attempted_username"] and e["attempted_username"].startswith("sha256:")]
     assert typed and not any("Correct horse" in str(e) for e in events(super_t)), "a typed password is never stored"
     # a platform read needs the platform key and a Nahoana operator's token: here tenant "a" plays the operator tenant
-    config["PLATFORM"]["OPERATOR_TENANT_ID"] = "a"
+    constants.OPERATOR_TENANT_ID = "a"
     assert call("GET", f"/api/platform/audit/events?{window()}", "platform-test-key")[0] == 401, "no operator token"
     status, body = call("GET", f"/api/platform/audit/events?{window()}", "platform-test-key", token=super_t)
-    config["PLATFORM"]["OPERATOR_TENANT_ID"] = "nahoana"
+    constants.OPERATOR_TENANT_ID = "nahoana"
     assert status == 200 and any(e["attempted_workspace"] == "nope-workspace" and e["failure_reason"] == "unknown_or_unavailable_workspace"
                                  for e in body["data"]), body
     assert call("GET", f"/api/platform/audit/events?{window()}", KEYS["a"])[0] == 403, "a tenant key never reads platform events"

@@ -122,6 +122,40 @@ def console(method, path, token, body=None):
     return call(method, path, "console-test-key", body, operator=None, token=token)
 
 
+def check_last_operator():
+    """The operator tenant must keep an active SUPER_ADMIN: the last one can't be disabled, deleted or demoted, and the
+    operator tenant is a fixed constant (not a setting that could move the protection)."""
+    from src.dao.user_dao import UserDAO
+    from src.config.config import config as live_config
+    from src.models import constants
+    assert constants.OPERATOR_TENANT_ID == OPS_TENANT == "nahoana" and "OPERATOR_TENANT_ID" not in live_config["PLATFORM"]
+    with tenant_scope(TenantDAO.get_fresh(OPS_TENANT)):
+        ids = {u.username: u.user_id for u in UserDAO.scan()}
+    # A staff member can't change their own role or status, so the way to remove the last operator is the tenant's own
+    # admin key (or a script): that is the path the guard exists for.
+    key, _ = TenantApiKeyDAO.issue(OPS_TENANT, "admin", label="test")
+
+    def admin(method, path, body=None):
+        return call(method, path, key, body, operator=None)
+
+    # alice, bob and carol are active (dave was disabled earlier): two can go, the last cannot
+    for name in ("ops-bob", "ops-carol"):
+        assert admin("PUT", f"/api/users/{ids[name]}/status", {"status": "inactive"})[0] == 200, name
+    for label, path, body in (("disable", f"/api/users/{ids['ops-alice']}/status", {"status": "inactive"}),
+                              ("demote", f"/api/users/{ids['ops-alice']}/role", {"role": "ADMIN"})):
+        code, answer = admin("PUT", path, body)
+        assert code == 409 and answer["error_code"] == "LAST_OPERATOR", (label, code, answer)
+    code, answer = admin("DELETE", f"/api/users/{ids['ops-alice']}")
+    assert code == 409 and answer["error_code"] == "LAST_OPERATOR", (code, answer)
+    assert call("GET", "/api/platform/tenants", PLATFORM, operator="ops-alice")[0] == 200, "the last operator still works"
+    for name in ("ops-bob", "ops-carol"):       # put them back; reactivation is always allowed
+        assert admin("PUT", f"/api/users/{ids[name]}/status", {"status": "active"})[0] == 200, name
+    # with others active again, any one of them may be disabled
+    assert admin("PUT", f"/api/users/{ids['ops-alice']}/status", {"status": "inactive"})[0] == 200
+    assert admin("PUT", f"/api/users/{ids['ops-alice']}/status", {"status": "active"})[0] == 200
+    print("PASS check_last_operator")
+
+
 def check_operator_entry():
     from src.config.config import config as live_config
     from src.dao.user_dao import UserDAO
@@ -465,4 +499,5 @@ if __name__ == "__main__":
     check_rotation_due()
     check_offboarding()
     check_operator_entry()
+    check_last_operator()
     print("\nAll platform tenant checks passed.")

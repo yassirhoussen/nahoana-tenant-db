@@ -24,6 +24,7 @@ to the test Lambda's URL with an API key.
 | `nahoana-tenant-db.stats.collection.json` | Analytics (generated): dashboard, revenue, the order statistics. |
 | `nahoana-tenant-db.notifications.collection.json` | Inquiries (generated): storefront submit, staff inbox, status. |
 | `nahoana-tenant-db.pay-link.collection.json` | Pay links (generated): mint, payer's page, pay once. Needs an order (section 6). |
+| `nahoana-tenant-db.auth.collection.json` | Staff authentication (generated): sign in (with MFA), refresh, logout, password reset, refused cases. See [HOWTO_STAFF_AUTHENTICATION.md](HOWTO_STAFF_AUTHENTICATION.md). |
 | `nahoana-tenant-db.platform.collection.json` | Platform operators (generated): **get the operator bearer token**, list tenants, enter a tenant, suspend / read-only / reactivate. Section 10. |
 
 Every handler that is ported gets a collection (see [HOWTO_CREATE_HANDLER.md](HOWTO_CREATE_HANDLER.md)).

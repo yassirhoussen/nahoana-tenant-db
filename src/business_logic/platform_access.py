@@ -2,7 +2,7 @@
 Nahoana operators (docs/multi-tenancy/TENANT_LIFECYCLE_DESIGN.md, Option B).
 
 An **operator** is an ordinary SUPER_ADMIN user of one designated tenant, the *operator tenant*
-(`config["PLATFORM"]["OPERATOR_TENANT_ID"]`, default `nahoana`). They sign in with the normal staff login (password,
+(the constant `OPERATOR_TENANT_ID` in `src/models/constants.py`, `nahoana`). They sign in with the normal staff login (password,
 emailed code, lockout, session revocation), so no new credential system exists. Their access token then:
 
   - authorizes platform API calls (together with the platform key) and the console's tenant picker
@@ -25,6 +25,7 @@ from src.dao.staff_session_dao import StaffSessionDAO
 from src.dao.tenant_dao import TenantDAO
 from src.dao.user_dao import UserDAO
 from src.exceptions import AuthError
+from src.models import constants
 from src.models.constants import ErrorCode
 from src.models.staff_session import SessionKind, StaffSession
 from src.models.tenant import TenantStatus
@@ -43,7 +44,7 @@ class Operator:
 
 
 def operator_tenant_id():
-    return config["PLATFORM"]["OPERATOR_TENANT_ID"]
+    return constants.OPERATOR_TENANT_ID
 
 
 def support_entries():

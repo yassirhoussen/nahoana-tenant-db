@@ -244,9 +244,16 @@ class ErrorCode:
     EXPORT_FAILED = "EXPORT_FAILED"                  # the offboarding export could not be written (nothing changed)
     TENANT_STATE = "TENANT_STATE"                    # the tenant's status does not allow that action
     WINDOW_TOO_LARGE = "WINDOW_TOO_LARGE"    # audit read or export over the allowed number of days
+    LAST_OPERATOR = "LAST_OPERATOR"          # the change would leave the operator tenant without an active SUPER_ADMIN
     LAST_ADMIN = "LAST_ADMIN"                # the change would leave the tenant without an active ADMIN
     API_VERSION_SUNSET = "API_VERSION_SUNSET"  # the API version in the URL was retired (410); data names the replacement
     API_ROUTE_RETIRED = "API_ROUTE_RETIRED"    # this route no longer exists in the requested version (410)
     VALIDATION_FAILED = "VALIDATION_FAILED"  # the body or query does not fit the route's schema; data.errors[] says where
     VERSION_CONFLICT = "VERSION_CONFLICT"    # If-Match no longer matches: the record changed since it was read (412); data.current_etag
     IF_MATCH_REQUIRED = "IF_MATCH_REQUIRED"  # this route insists on If-Match (428)
+
+
+# The tenant whose SUPER_ADMIN users are the Nahoana platform operators (docs/HOWTO/HOWTO_PLATFORM_OPERATORS.md).
+# A fixed constant, not a setting: protecting "the master tenant" must not move because an env var changed.
+# Read it as `constants.OPERATOR_TENANT_ID` (tests patch it).
+OPERATOR_TENANT_ID = "nahoana"

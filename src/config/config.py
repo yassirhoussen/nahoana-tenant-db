@@ -214,9 +214,8 @@ config = {
         "KEY_ROTATION_DAYS": int(os.getenv("KEY_ROTATION_DAYS", 90)),
     },
     # Nahoana operators (docs/multi-tenancy/TENANT_LIFECYCLE_DESIGN.md, Option B). An operator is a SUPER_ADMIN user
-    # of the operator tenant; signed in, they can call the platform API and enter any tenant as a support entry.
+    # of the operator tenant (the fixed constant `OPERATOR_TENANT_ID` in src/models/constants.py); signed in, they can call the platform API and enter any tenant as a support entry.
     "PLATFORM": {
-        "OPERATOR_TENANT_ID": os.getenv("PLATFORM_OPERATOR_TENANT_ID", "nahoana").strip(),
         "SUPPORT_ENTRIES": _load_support_entries(),
     },
     # Log lines as JSON objects tagged with tenant_id, api_scope and request_id (Phase 6). "false" keeps plain text.
