@@ -11,6 +11,8 @@
         "dynamodb:Query",
         "dynamodb:Scan",
         "dynamodb:BatchGetItem",
+        "dynamodb:UpdateTable",
+        "dynamodb:CreateTable",
         "dynamodb:DescribeTable"
       ],
       "Resource": [
