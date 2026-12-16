@@ -56,8 +56,7 @@ in each handler.
 | `pay_link_management.py`, `order_management.py` link-token routes | Phase 4 | Mint endpoints are admin-only by being absent from the ecom allowlist; the standard declares the caller kinds per route. |
 
 Ported 2026-12-14 (rows above kept only for what the port did not close): clients, invoices and payments are
-on declared routes (`new/CLIENT_INVOICE_PAYMENT_HANDLERS.md`). Still open for them: Phase 5 (money formats and
-email wording). (The `Caller` type and the atomic audit events are done, see the end of this file.)
+on declared routes (`new/CLIENT_INVOICE_PAYMENT_HANDLERS.md`). Phase 5 for them was closed 2026-12-16 (below). (The `Caller` type and the atomic audit events are done, see the end of this file.)
 
 ## C. Things deliberately left broken or inconsistent now
 
@@ -82,5 +81,7 @@ None yet. Add a line here whenever a phase knowingly leaves a handler failing (s
 
 **Every handler is now ported** (2026-12-14). Audit events for every write are done (`AUDIT_COVERAGE_REQUEST.md`).
 The Phase 4 `Caller` type is done (`src/utils/caller.py`; handlers call `Caller.current()`), and the refund and
-reconcile cascades are one transaction with their events. What stays open from section B: Phase 5 (money formats and
-emails), and the client merge's event (the merge itself can't be one transaction).
+reconcile cascades are one transaction with their events. Closed 2026-12-16: the customer-facing wording left from Phase 5 (the
+inquiry confirmation email is in the tenant's languages; money already goes through `format_money()` everywhere), and the client
+merge's event (marking the secondaries merged and the event are one transaction; the record moves stay separate and are undone on failure).
+Nothing is left open from section B.

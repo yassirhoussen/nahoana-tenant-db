@@ -4,6 +4,7 @@ Client rules that are more than one record: duplicates, merging accounts, store 
 `request` or `g`.
 """
 import logging
+from datetime import datetime
 from decimal import Decimal
 
 from src.dao.client_credit_dao import ClientCreditDAO
@@ -77,12 +78,17 @@ def preview(primary_id, secondary_ids):
     }
 
 
+MAX_MERGE_SECONDARIES = 50   # the commit is one transaction (at most 100 writes: the secondaries plus the audit event)
+
+
 def merge(primary_id, secondary_ids):
     """
     Move every order, invoice and payment of each secondary to the primary and mark the secondary merged (kept
     for audit, never deleted). Every secondary is validated before anything is written; if a write fails the
     records already moved are put back before the error is raised. Returns the counts.
     """
+    if len(secondary_ids) > MAX_MERGE_SECONDARIES:
+        raise ValidationFailed(f"At most {MAX_MERGE_SECONDARIES} accounts can be merged in one call")
     primary = _load(primary_id, "Primary")
     secondaries = []
     for sid in secondary_ids:
@@ -116,16 +122,27 @@ def merge(primary_id, secondary_ids):
                 payment.client_id = primary_id
                 PaymentDAO.save(payment)
                 moved_payments.append((payment, sid))
+        # The commit point: every secondary is marked merged and the audit event is written in ONE transaction, so
+        # a merge is on record exactly when it took effect. (The record moves above cannot be one transaction:
+        # they can be thousands of rows. They are undone below if this step does not complete.)
+        for secondary in secondaries:
             secondary.status, secondary.merged_into = ClientStatus.MERGED, primary_id
-            ClientDAO.save(secondary)
-    except Exception:
+            secondary.updated_at = datetime.now()
+        event = audit.build(
+            AuditType.CLIENT_MERGED, target_type="client", target_id=primary_id,
+            changes=[audit.change("merged_clients", None, ",".join(secondary_ids)), audit.change("orders_moved", None, len(moved_orders)),
+                     audit.change("invoices_moved", None, len(moved_invoices)), audit.change("payments_moved", None, len(moved_payments))])
+        ClientDAO.save_with(secondaries[0], *[("put", ClientDAO.model_cls, other, None) for other in secondaries[1:]], audit.op(event))
+        for other in secondaries[1:]:
+            ClientDAO._after_write(other)
+    except Exception as exc:
         logger.error("Merge write failed: rolling back", exc_info=True)
         _rollback(moved_orders, moved_invoices, moved_payments)
+        audit.record_quietly(audit.build(
+            AuditType.CLIENT_MERGED, outcome=audit.Outcome.FAILURE, failure_reason="write failed, records moved back",
+            target_type="client", target_id=primary_id,
+            changes=[audit.change("merged_clients", None, ",".join(secondary_ids)), audit.change("error", None, type(exc).__name__)]))
         raise
-    audit.record_quietly(audit.build(
-        AuditType.CLIENT_MERGED, target_type="client", target_id=primary_id,
-        changes=[audit.change("merged_clients", None, ",".join(secondary_ids)), audit.change("orders_moved", None, len(moved_orders)),
-                 audit.change("invoices_moved", None, len(moved_invoices)), audit.change("payments_moved", None, len(moved_payments))]))
     return {"primary_id": primary_id, "secondary_ids": list(secondary_ids), "orders_moved": len(moved_orders),
             "invoices_moved": len(moved_invoices), "payments_moved": len(moved_payments)}
 

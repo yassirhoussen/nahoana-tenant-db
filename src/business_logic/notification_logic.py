@@ -187,7 +187,7 @@ def submit_inquiry(data) -> Inquiry:
     try:
         plain, html = generate_inquiry_confirmation_email({"first_name": inquiry.first_name, "message": inquiry.message})
         result = EmailService().send_email(
-            to_address=inquiry.email, subject=f"We received your inquiry — {current_settings().store.name}",
+            to_address=inquiry.email, subject=Language.current().t(f"Nous avons bien reçu votre demande — {current_settings().store.name}", f"We received your inquiry — {current_settings().store.name}"),
             body_text=plain, body_html=html)
         if result.get("success"):
             inquiry.customer_email_status, inquiry.customer_email_sent_at = InquiryEmailStatus.SENT, datetime.now()

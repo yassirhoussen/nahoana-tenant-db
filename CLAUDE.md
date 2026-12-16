@@ -1032,7 +1032,7 @@ No per-route auth beyond the global `X-API-KEY` middleware — this backend has 
 **Key behaviours:**
 - Accepts `secondary_ids: ["id1", "id2", ...]` — any number of duplicates in one call. Legacy `secondary_id` (single string) is still accepted.
 - All secondaries are **validated before any write** — if any fails the email-or-phone check, the whole request is rejected with no DB changes.
-- **Atomic rollback** — if a write fails mid-merge, every already-saved order/invoice/payment has its `client_id` reverted to the original secondary before the 500 is returned.
+- **Atomic rollback** — if a write fails mid-merge, every already-saved order/invoice/payment has its `client_id` reverted to the original secondary before the 500 is returned. The secondaries are marked `merged` only at the end, in **one transaction with the `client_merged` audit event** (so a merge is on record exactly when it took effect); if that step or any earlier write fails the moved records go back, every secondary stays `active` and a failed `client_merged` event (`outcome: failure`) is recorded. At most 50 `secondary_ids` per call.
 - Payments are collected via `OrderIdIndex` (by `order_id`) rather than by `client_id` so old records without `client_id` are not missed. A second pass also catches newer payments that carry `client_id` but have no linked order.
 - Secondary records are **not deleted** — marked `status = "merged"`, `merged_into = primary_id` for audit.
 - `GET /api/clients/list` excludes merged records by default. Pass `?include_merged=true` to include them.

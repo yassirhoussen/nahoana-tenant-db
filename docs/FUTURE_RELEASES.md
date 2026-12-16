@@ -61,7 +61,6 @@ Found by comparing the docs inherited from `sw-db-lambda` with the code. None ha
 
 | Item | Source doc | Note |
 |---|---|---|
-| Handler pass leftovers | `docs/HANDLER_UPDATE_BACKLOG.md` | The pass itself is done (2026-12-14; every handler ported, pagination is shared in `src/utils/list_query.py`, no raw `jsonify` left). Still open: Phase 5 money formats and email wording in the handlers, and the client merge's audit event (the merge cannot be one transaction). |
 | Inventory management | `docs/new/INVENTORY_MANAGEMENT_DESIGN.md` | Design only. No stock tracking; `order_logic.py` still has the availability placeholder. |
 | Item in several categories | `docs/ITEM_MULTI_CATEGORY_REQUEST.md` | No `category_ids`; an item has one `category_id`. |
 | Shared customization group library | `docs/new/CUSTOMIZATION_GROUP_LIBRARY_REQUEST.md` | Groups are still embedded per item. |

@@ -198,7 +198,25 @@ def check_masked_and_clients():
     status, body = call("POST", f"/api/clients/{cid}/merge", A, {"secondary_ids": [other["data"]["client_id"]], "confirm": True})
     assert status == 200, body
     assert len(of("a", "client_merged", cid)) == 1 and changed(of("a", "client_merged", cid)[0])["merged_clients"][1] == other["data"]["client_id"]
-    print("PASS clients: personal data masked, notes hidden, store credit issued, merge")
+    # The merge's commit (secondaries marked merged + the event) is one transaction; if it fails the moved records go
+    # back, the account stays active, no "merged" event exists and the failed attempt is on record.
+    from src.dao.client_dao import ClientDAO
+    primary_email = call("GET", f"/api/clients/id/{cid}", A)[1]["data"]["email"]
+    status, third = call("POST", "/api/clients/create", A, {"first_name": "Tia", "last_name": "Dup", "email": primary_email, "phone_number": "5065550998", "billing_address": address})
+    tid = third["data"]["client_id"]
+    before = len(of("a", "client_merged", cid))
+    real = ClientDAO.save_with
+    ClientDAO.save_with = classmethod(lambda cls, obj, *ops: (_ for _ in ()).throw(RuntimeError("commit failed")))
+    try:
+        status, body = call("POST", f"/api/clients/{cid}/merge", A, {"secondary_ids": [tid], "confirm": True})
+    finally:
+        ClientDAO.save_with = real
+    assert status == 500, body
+    with tenant_scope(TenantDAO.get("a")):
+        assert ClientDAO.get({"client_id": tid}).status == "active", "not marked merged"
+    after = of("a", "client_merged", cid)
+    assert len(after) == before + 1 and [e.outcome for e in after].count("failure") == 1, [(e.outcome) for e in after]
+    print("PASS clients: personal data masked, notes hidden, store credit issued, merge (event atomic with the commit; failure recorded)")
     return cid
 
 

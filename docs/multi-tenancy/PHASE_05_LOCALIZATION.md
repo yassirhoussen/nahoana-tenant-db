@@ -50,6 +50,8 @@ Built 2026-12-14:
 - `src/email_template/language.py`, `order_email.py` (confirmation and update), money and tax names in the receipt and payment emails; subjects in `notification_logic.py`.
 - `API_CONTRACT.md` 7.22.
 
+Added 2026-12-16: the customer's inquiry confirmation email (body and subject) follows the tenant's languages like the order emails (`tests/test_localization.py::check_inquiry_confirmation_language`). Staff, receipt and internal emails stay English (5.D8).
+
 Left from the roadmap scope, not built:
 - The `scripts/tenant_settings.py` help text and the console request do not show the new tax fields beyond one note.
 

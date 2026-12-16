@@ -278,6 +278,23 @@ def check_subjects_and_money():
     print("PASS check_subjects_and_money")
 
 
+def check_inquiry_confirmation_language():
+    from src.email_template.inquiry_confirmation import generate_inquiry_confirmation_email as inquiry
+    data = {"first_name": "Ann", "message": "Bon <i>jour</i>"}
+    with tenant_scope(T["qc"]):                       # bilingual, French first
+        plain, html = inquiry(data)
+        assert "Bonjour Ann," in plain and "Hi Ann," in plain, plain
+        assert plain.index("Bonjour") < plain.index("Hi Ann") and "Nous avons bien reçu votre demande" in html
+        assert "&lt;i&gt;" in html and "<i>jour</i>" not in html, "message stays escaped"
+    with tenant_scope(T["on"]):                       # English only
+        plain, html = inquiry(data)
+        assert "Hi Ann," in plain and "Bonjour" not in plain and "Merci" not in html
+    with tenant_scope(T["fr"]):                       # French only
+        plain, html = inquiry(data)
+        assert "Bonjour Ann," in plain and "Hi Ann" not in plain and "We received" not in html
+    print("PASS check_inquiry_confirmation_language")
+
+
 if __name__ == "__main__":
     setup()
     check_validation()
@@ -286,4 +303,5 @@ if __name__ == "__main__":
     check_invoice()
     check_emails()
     check_subjects_and_money()
+    check_inquiry_confirmation_language()
     print("\nAll localization checks passed.")
