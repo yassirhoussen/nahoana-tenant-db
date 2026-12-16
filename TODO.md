@@ -133,7 +133,7 @@ Payment provider webhooks (Square, Helcim) should live in their own Lambda, isol
 
 ## API Ideas — Operations & Staff-Facing
 
-### [idea] Inventory & Stock Tracking
+### Inventory & Stock Tracking (BUILT 2026-12-16, see `docs/INVENTORY_MANAGEMENT_REQUEST.md`; the text below is the original idea)
 Items currently have no stock count. Add `stock_quantity` to the `Item` model and expose:
 
 - `POST /api/items/<id>/stock/adjust` — adjust stock with a reason (`restock`, `sale`, `waste`, `manual`). Append to an audit log.

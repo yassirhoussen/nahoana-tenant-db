@@ -90,6 +90,7 @@ def tenant_tables() -> list:
     from src.models.user_claim import UserClaim
     from src.models.audit_event import AuditEvent
     from src.models.customization_group import CustomizationGroup
+    from src.models.stock_movement import StockMovement
 
     return [
         Category,
@@ -108,6 +109,7 @@ def tenant_tables() -> list:
         UserClaim,
         AuditEvent,
         CustomizationGroup,
+        StockMovement,
     ]
 
 

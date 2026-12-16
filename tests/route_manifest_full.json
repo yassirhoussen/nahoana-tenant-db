@@ -29,7 +29,8 @@
     "audit_management": "/audit",
     "platform_audit": "/platform/audit",
     "platform_tenants": "/platform/tenants",
-    "customization_group_management": "/customization-groups"
+    "customization_group_management": "/customization-groups",
+    "inventory_management": "/inventory/stock-movements"
   },
   "unmounted": [],
   "routes": {

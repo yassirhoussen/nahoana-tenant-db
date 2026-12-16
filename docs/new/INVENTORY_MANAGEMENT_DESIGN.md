@@ -1,6 +1,6 @@
 # Design: Inventory management (per-option stock ledger, availability toggle, low-stock alerting, and operational report)
 
-**Status:** Design only — no implementation yet. Supersedes/reconciles
+**Status:** Backend built in this repo 2026-12-16 (contract 7.39): see `docs/INVENTORY_MANAGEMENT_REQUEST.md` for what was built and which open items below were decided. The console-side report page and CSV remain console work. (Original status: design only.) Supersedes/reconciles
 `TODO.md` COM3 (`LOW-STOCK-ALERT`), COM4 (unscoped inventory stub), and
 CAT2 (`OPTION-STOCK-LIMITS`) into one coherent model, and adds a new
 `RPT#`-family operational report alongside the existing Revenue/Finance/

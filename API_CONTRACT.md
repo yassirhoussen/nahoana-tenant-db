@@ -12,6 +12,7 @@
 
 | Version | Date | Author | Summary |
 |---|---|---|---|
+| 7.39 | 2026-12-16 | Romy Lai (yha) | **Inventory management** (tenant feature `features.inventory`, off by default; `docs/INVENTORY_MANAGEMENT_REQUEST.md`, guide `docs/INVENTORY_MANAGEMENT_INTEGRATION_GUIDE.md`). Item option fields `track_inventory`, `quantity_on_hand` (read-only), `low_stock_threshold`; `initial_quantity` (input only, the opening count, required when tracking is turned on). Item field `is_available` (not behind the flag) and `?available=true\|false` on item lists. New routes `POST/GET /api/items/<item_id>/options/<option_id>/stock-movements`, `GET /api/items/low-stock`, `GET /api/inventory/stock-movements/list` and `/id/<id>`. Orders now take and return stock (create, edit, cancel); an order line for an `is_available: false` item is `422 ITEM_UNAVAILABLE`; with `inventory.block_on_insufficient_stock` an order asking for more than is on hand is `409 INSUFFICIENT_STOCK`. New tenant section `settings.inventory` (`block_on_insufficient_stock`, `low_stock_alerts`, `alert_email`, `low_stock_threshold_default`). New table `StockMovements` (run setup-db). Additive; with the flag off nothing changes except `is_available`. |
 | 7.38 | 2026-12-16 | Romy Lai (yha) | **Payment intent and payments flagged for review.** New `POST /api/pay-link/<invoice_id>/intent` (storefront key + `X-Pay-Link-Token`): asks whether an amount may be charged, before the gateway charge, and returns a short-lived single-use `intent_token` (`422` `BELOW_MINIMUM_DEPOSIT` / `AMOUNT_NOT_ALLOWED` / `OVER_BALANCE` with the reason in `data`). `POST /pay-link/<invoice_id>/payments` accepts optional `intent_token`; a payment that breaks the tenant's amount rule, or whose intent is missing/invalid/used, is **recorded anyway** and flagged. New `Payment` fields `needs_review`, `review_reason`, `review_note`, `reviewed_at`, `intent_id`. New staff routes `GET /api/payments/review`, `POST /api/payments/review/<payment_id>/resolve`. New tenant setting `partial_payment.intent_rule` (`minimum_deposit` default, or `instalment_or_balance`). Additive. |
 | 7.37 | 2026-12-16 | Romy Lai (yha) | **Instalment due dates and overdue.** New tenant flag `features.payment_due_dates` (off by default; only on when `partial_payment` is on) and setting `partial_payment.due_days_before` (default `["order", 7, 2]`). With the flag on, each instalment of `payment_schedule` (invoice reads, pay-link read) carries `due_date`, `due_basis`, `overdue_from`, `overdue`, `days_overdue`, and the schedule `overdue` / `overdue_amount`; `next` carries `due_date`, `overdue`, `days_overdue`. Additive; absent with the flag off. |
 | 7.36 | 2026-12-16 | Romy Lai (yha) | **Partial-payment instalment schedule.** `payment_schedule` on `GET /invoices/id/<id>`, `GET /invoices/order/<order_id>` and the pay-link read (`GET /pay-link/<invoice_id>`, narrow form); `partial_payment.prep_gate_percent` now enforced on `Deposit Received` to `In Preparation`; `partial_payment.min_order_value` now enforced when partial payment is turned on or an order is created with it. Additive: no existing field changed. |
@@ -1594,6 +1595,8 @@ Customizations are **snapshotted** at order time — `choice_name` and `group_na
 | PUT | `/api/items/<item_id>/customization-groups/<group_id>/choices/bulk-update` | MANAGER | no |  |  |
 | PUT | `/api/items/<item_id>/excluded-customization-groups` | MANAGER | no |  |  |
 | PUT | `/api/items/<item_id>/options/<option_id>/customization-groups` | MANAGER | no |  |  |
+| GET | `/api/items/<item_id>/options/<option_id>/stock-movements` | VIEWER | no |  |  |
+| POST | `/api/items/<item_id>/options/<option_id>/stock-movements` | MANAGER | no |  |  |
 | POST | `/api/items/bulk-create` | MANAGER | no |  |  |
 | POST | `/api/items/bulk-update` | MANAGER | no |  |  |
 | PUT | `/api/items/bulk-update` | MANAGER | no |  |  |
@@ -1610,6 +1613,7 @@ Customizations are **snapshotted** at order time — `choice_name` and `group_na
 | DELETE | `/api/items/delete/<item_id>` | MANAGER | no |  |  |
 | GET | `/api/items/list/<item_id>/associate/available` | VIEWER | no |  |  |
 | GET | `/api/items/list/available` | VIEWER | no |  |  |
+| GET | `/api/items/low-stock` | VIEWER | no |  |  |
 | GET | `/api/items/search` | VIEWER | no |  |  |
 | POST | `/api/items/update-associated-item/<item_id>` | MANAGER | no |  |  |
 | PUT | `/api/items/update-associated-item/<item_id>` | MANAGER | no |  |  |
@@ -1632,6 +1636,8 @@ Customizations are **snapshotted** at order time — `choice_name` and `group_na
 | GET | `/api/items/sku/<value>` | VIEWER | no | `/api/items/<field>/<value>` |  |
 | GET | `/api/items/status/<value>` | VIEWER | no | `/api/items/<field>/<value>` |  |
 <!-- /route-table -->
+
+**Inventory fields (7.39; tenant feature `inventory`).** Each option in `options[]` carries `track_inventory` (default `false`), `quantity_on_hand` (an integer while tracked, else `null`) and `low_stock_threshold` (integer or `null`). `quantity_on_hand` is **read-only**: sending a value different from the stored one on `PUT /update/<id>` is `400`; it changes only through stock movements (manual, or an order). Turning `track_inventory` on (in `POST /create` or `PUT /update/<id>`, inside `options[]`) needs `initial_quantity` (0 or more) on that option, which becomes the opening `adjustment` movement; without it `400`; with the feature off `403 FEATURE_DISABLED`. Turning it off clears `quantity_on_hand` (the history stays). `is_available` (boolean, default `true`, **not** behind the feature) is the instant "out today" switch: `?available=true|false` filters the lists, and adding the item to an order is `422 ITEM_UNAVAILABLE` (a line the order already holds stays). Stock routes are in section 17.
 
 ---
 
@@ -4777,3 +4783,46 @@ omitting them stores the same result as before this was added.
 **Response `403`** — token validation failed, including replay of an already-consumed token (same generic shape as the read endpoint).
 **Response `409`** — invoice not payable (dead order/invoice), no outstanding balance, or a duplicate `transaction_number` already recorded. Only the duplicate case carries `"code": "duplicate_transaction"` (plus `payment_id` when it belongs to this invoice's order), same shape as `POST /api/payments/create`. Replaying an already-consumed pay-link token is still a `403`.
 **Response `500`** — `PAY_LINK_TOKEN_SECRET` not configured server-side.
+
+---
+
+## 17. Inventory (7.39)
+
+**Prefix:** `/api/inventory/stock-movements` (the ledger across items) and `/api/items/...` (per option). Tenant feature `features.inventory` must be on: every route below answers `403 FEATURE_DISABLED` otherwise. Design: `docs/new/INVENTORY_MANAGEMENT_DESIGN.md`; decisions and rules: `docs/INVENTORY_MANAGEMENT_REQUEST.md`; guide for the admin console and storefront: `docs/INVENTORY_MANAGEMENT_INTEGRATION_GUIDE.md`.
+
+**Route table: every method and every URL, aliases included.** A BFF may call any of these, so none is ever left out (`scripts/route_table.py` prints this table; `tests/test_api_contract_routes.py` fails when it is out of date). A row with an *Alias of* is another URL for the same view; a PUT and its POST twin behave identically; *Deprecated* routes still work and answer `Deprecation` / `Link` headers (`GET /api/versions` lists them).
+
+<!-- route-table:stock-movements -->
+| Method | URL | Min. role | Storefront key | Alias of | Deprecated |
+|---|---|---|---|---|---|
+| GET | `/api/inventory/stock-movements/<field>/<value>` | VIEWER | no |  |  |
+| GET | `/api/inventory/stock-movements/id/<value>` | VIEWER | no | `/api/inventory/stock-movements/<field>/<value>` |  |
+| GET | `/api/inventory/stock-movements/list` | VIEWER | no | `/api/inventory/stock-movements/<field>/<value>` |  |
+<!-- /route-table -->
+
+The per-option and low-stock routes belong to the items table above:
+
+| Method | URL | Role | Purpose |
+|---|---|---|---|
+| POST | `/api/items/<item_id>/options/<option_id>/stock-movements` | MANAGER | Record a manual movement |
+| GET | `/api/items/<item_id>/options/<option_id>/stock-movements` | VIEWER | One option's history, newest first, paginated |
+| GET | `/api/items/low-stock` | VIEWER | Tracked options with a threshold whose count is at or below it |
+
+**Movement types:** `sale` (out) and `return` (in) are written by orders only; manual: `restock` (in), `lost`, `damaged`, `expired` (out, reason required), `adjustment` (either way, reason required).
+
+### POST `/api/items/<item_id>/options/<option_id>/stock-movements`
+
+Body `{ "movement_type": "restock|lost|damaged|expired|adjustment", "delta": <signed integer, not 0>, "reason": "<text>" }`. `delta` must be positive for `restock`, negative for `lost` / `damaged` / `expired`, either sign for `adjustment`; `reason` is required for all but `restock`. `sale` and `return` are refused (`400`).
+
+**Response `201`:** `{ "data": { "movement": {...}, "quantity_on_hand": 12, "low_stock_alert_triggered": false } }`. `low_stock_alert_triggered` is `true` only on the move from above the option's threshold to at or below it (edge-triggered; a restock above the threshold re-arms it). When the tenant has `inventory.low_stock_alerts` on, the API has already sent the alert email; the flag is for the caller's own UI.
+**Response `400`:** bad type, delta of the wrong sign or zero, missing reason. **`404`:** item or option unknown. **`422`:** the option does not track stock. **`403`:** feature off.
+
+**Movement object:** `movement_id`, `item_id`, `option_id`, `movement_type`, `delta`, `resulting_balance` (the count right after this row, never recomputed), `reason`, `order_id` (sale / return) or `user_id` (manual: the staff user's id, or `api-key` for a call with the tenant admin key), `created_at`.
+
+### GET `/api/inventory/stock-movements/list`
+
+Filters `?item_id=`, `?option_id=`, `?movement_type=`, `?order_id=`, `?user_id=`, `?q=` (reason, order id), `?from=` / `?to=` (ISO dates, inclusive), `?sort=created_at|delta|movement_type&order=asc|desc`, `?limit=` / `?cursor=`. Newest first by default. `GET /id/<movement_id>` returns one.
+
+### Orders and stock
+
+With the feature on, every order write keeps the ledger equal to what the order holds, for each line whose option is tracked: create = `sale` rows; an edit adds a `sale` or a `return` for the difference; a `Canceled` order (cancel, status change, override, refund) gets everything back, once. Lines without an option, tip and discount lines, and untracked options hold no stock. A stock write that fails never fails the order (it is logged and counted in the `InventorySyncFailed` metric). With `settings.inventory.block_on_insufficient_stock` on, an order create / items edit asking for more than is on hand is `409 INSUFFICIENT_STOCK` with `data.short: [{item_id, option_id, option_name, requested_more, on_hand}]`; off (the default) the count may go negative and the ledger records it. The check is a pre-flight: two simultaneous orders for the last unit can both pass it.

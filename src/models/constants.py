@@ -199,6 +199,24 @@ class ItemStatus:
     DELETED = "deleted"
 
 
+class StockMovementType:
+    """Why an option's stock changed (src/models/stock_movement.py). `sale` and `return` are written by order changes only."""
+    SALE = "sale"              # out, automatic: an order took it
+    RETURN = "return"          # in, automatic: an order change or cancel gave it back
+    RESTOCK = "restock"        # in, manual
+    LOST = "lost"              # out, manual, needs a reason
+    DAMAGED = "damaged"        # out, manual, needs a reason
+    EXPIRED = "expired"        # out, manual, needs a reason
+    ADJUSTMENT = "adjustment"  # either way, manual, needs a reason (stock-take corrections, the opening count)
+
+    AUTOMATIC = (SALE, RETURN)
+    MANUAL = (RESTOCK, LOST, DAMAGED, EXPIRED, ADJUSTMENT)
+    ALL = AUTOMATIC + MANUAL
+    NEEDS_REASON = (LOST, DAMAGED, EXPIRED, ADJUSTMENT)
+    OUT = (SALE, LOST, DAMAGED, EXPIRED)      # delta must be negative
+    IN = (RETURN, RESTOCK)                    # delta must be positive
+
+
 class UserRole:
     SUPER_ADMIN = "SUPER_ADMIN"
     ADMIN = "ADMIN"
@@ -249,6 +267,8 @@ class ErrorCode:
     LAST_ADMIN = "LAST_ADMIN"                # the change would leave the tenant without an active ADMIN
     API_VERSION_SUNSET = "API_VERSION_SUNSET"  # the API version in the URL was retired (410); data names the replacement
     API_ROUTE_RETIRED = "API_ROUTE_RETIRED"    # this route no longer exists in the requested version (410)
+    INSUFFICIENT_STOCK = "INSUFFICIENT_STOCK"        # inventory.block_on_insufficient_stock: an order line asks for more than is on hand (data.short)
+    ITEM_UNAVAILABLE = "ITEM_UNAVAILABLE"            # an item marked is_available=false was added to an order
     BELOW_MINIMUM_DEPOSIT = "BELOW_MINIMUM_DEPOSIT"  # a payment intent for less than the tenant's minimum deposit (data.minimum)
     AMOUNT_NOT_ALLOWED = "AMOUNT_NOT_ALLOWED"        # a payment intent for an amount the tenant's rule does not allow (data.allowed)
     OVER_BALANCE = "OVER_BALANCE"                    # a payment intent for more than the balance due

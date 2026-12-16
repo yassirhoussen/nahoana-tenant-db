@@ -544,12 +544,13 @@ class FeatureSettings:
         "multi_category": (check.boolean, False),
         "shared_customization_groups": (check.boolean, False),
         "payment_due_dates": (check.boolean, False),
+        "inventory": (check.boolean, False),
         "order_self_service_mode": (check.one_of(SelfServiceMode.ALL), False),
     }
 
     def __init__(self, customization=True, partial_payment=False, store_credit=False,
                  order_board=False, prep_sheet=False, order_calendar=False, sort_order=True,
-                 multi_category=False, shared_customization_groups=False, payment_due_dates=False,
+                 multi_category=False, shared_customization_groups=False, payment_due_dates=False, inventory=False,
                  order_self_service_mode=SelfServiceMode.PAY_ONLY):
         self.customization = customization
         self.partial_payment = partial_payment
@@ -561,6 +562,7 @@ class FeatureSettings:
         self.multi_category = multi_category                              # an item may belong to several categories
         self.shared_customization_groups = shared_customization_groups    # one customization group may serve several items / categories
         self.payment_due_dates = payment_due_dates                        # instalments carry due dates and overdue (needs partial_payment)
+        self.inventory = inventory                                        # option stock ledger, low-stock alerts (settings.inventory)
         self.order_self_service_mode = order_self_service_mode
 
     def to_dict(self):
@@ -575,6 +577,7 @@ class FeatureSettings:
             "multi_category": self.multi_category,
             "shared_customization_groups": self.shared_customization_groups,
             "payment_due_dates": self.payment_due_dates,
+            "inventory": self.inventory,
             "order_self_service_mode": self.order_self_service_mode,
         }
 
@@ -651,6 +654,41 @@ class PartialPaymentSettings:
             if len(data["schedule"]) != len(data["due_days_before"]):
                 errors.append(f"{prefix}due_days_before: needs one entry per instalment ({len(data['schedule'])} in schedule)")
         return errors
+
+
+class InventorySettings:
+    """Stock rules, used when features.inventory is on (docs/new/INVENTORY_MANAGEMENT_DESIGN.md, docs/INVENTORY_MANAGEMENT_REQUEST.md)."""
+
+    RULES = {
+        "block_on_insufficient_stock": (check.boolean, False),     # refuse an order line asking for more than is on hand
+        "low_stock_alerts": (check.boolean, False),                # email when an option's stock falls to its threshold
+        "alert_email": (check.email, False),                       # where the alert goes; default email.orders_group, else store.email
+        "low_stock_threshold_default": (check.whole_number(0, 1000000), False),   # pre-fill for the form that turns tracking on; never enforced
+    }
+
+    def __init__(self, block_on_insufficient_stock=False, low_stock_alerts=False, alert_email=None, low_stock_threshold_default=5):
+        self.block_on_insufficient_stock = block_on_insufficient_stock
+        self.low_stock_alerts = low_stock_alerts
+        self.alert_email = alert_email or None
+        self.low_stock_threshold_default = low_stock_threshold_default
+
+    def to_dict(self):
+        return {
+            "block_on_insufficient_stock": self.block_on_insufficient_stock,
+            "low_stock_alerts": self.low_stock_alerts,
+            "alert_email": self.alert_email,
+            "low_stock_threshold_default": self.low_stock_threshold_default,
+        }
+
+    @classmethod
+    def from_dict(cls, data):
+        data = data or {}
+        values = {field: check.convert_field(cls.RULES, data, field) for field in cls.RULES}
+        return cls(**{k: v for k, v in values.items() if v is not None})
+
+    @classmethod
+    def validate(cls, data, prefix="inventory.", require_complete=True):
+        return check.validate_fields(cls, data, prefix, require_complete)
 
 
 class LinkSettings:
@@ -1087,6 +1125,7 @@ class TenantSettings:
         "locale": LocaleSettings,
         "features": FeatureSettings,
         "partial_payment": PartialPaymentSettings,
+        "inventory": InventorySettings,
         "links": LinkSettings,
         "board": BoardSettings,
         "prep_sheet": PrepSheetSettings,
@@ -1098,7 +1137,7 @@ class TenantSettings:
     }
 
     def __init__(self, store=None, tax=None, delivery=None, email=None, urls=None,
-                 branding=None, locale=None, features=None, partial_payment=None, links=None,
+                 branding=None, locale=None, features=None, partial_payment=None, inventory=None, links=None,
                  board=None, prep_sheet=None, markets=None, payments=None,
                  api_access=None, cache=None, limits=None, order_number_prefix="NH"):
         self.store = store or StoreSettings()
@@ -1110,6 +1149,7 @@ class TenantSettings:
         self.locale = locale or LocaleSettings()
         self.features = features or FeatureSettings()
         self.partial_payment = partial_payment or PartialPaymentSettings()
+        self.inventory = inventory or InventorySettings()
         self.links = links or LinkSettings()
         self.board = board or BoardSettings()
         self.prep_sheet = prep_sheet or PrepSheetSettings()
@@ -1162,6 +1202,7 @@ class TenantSettings:
             "locale": self.locale.to_dict(),
             "features": self.features.to_dict(),
             "partial_payment": self.partial_payment.to_dict(),
+            "inventory": self.inventory.to_dict(),
             "links": self.links.to_dict(),
             "board": self.board.to_dict(),
             "prep_sheet": self.prep_sheet.to_dict(),
@@ -1186,6 +1227,7 @@ class TenantSettings:
             locale=LocaleSettings.from_dict(data.get("locale")),
             features=FeatureSettings.from_dict(data.get("features")),
             partial_payment=PartialPaymentSettings.from_dict(data.get("partial_payment")),
+            inventory=InventorySettings.from_dict(data.get("inventory")),
             links=LinkSettings.from_dict(data.get("links")),
             board=BoardSettings.from_dict(data.get("board")),
             prep_sheet=PrepSheetSettings.from_dict(data.get("prep_sheet")),

@@ -3,6 +3,7 @@ import time
 from datetime import datetime
 from decimal import Decimal
 
+from src.business_logic import inventory_logic
 from src.business_logic.order_logic import OrderLogic
 from src.config.tenant_settings import current_settings
 from src.dao.base_dao import transact_save
@@ -338,6 +339,7 @@ class PaymentLogic:
                                   changes=[audit.change("status", order_status, OrderStatus.CANCELED),
                                            audit.change("because", None, f"payment {original.payment_id} refunded")]))
         transact_save(pairs, *[audit.op(e) for e in events])
+        inventory_logic.sync_order(order)         # the order is Canceled: its stock goes back (no-op unless inventory is on)
         return {"payment": original, "refund": refund, "invoice": invoice, "order": order, "amount": amount,
                 "manual_ref": manual_ref or None}
 

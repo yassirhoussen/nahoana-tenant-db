@@ -105,6 +105,9 @@ class ItemOption(BaseModel):
         price_range = "0",
         sort_order=None,
         customization_group_ids=None,
+        track_inventory=False,
+        quantity_on_hand=None,
+        low_stock_threshold=None,
     ):
         self.option_id = self.generate_object_id() if not option_id else option_id
         self.name = name
@@ -117,10 +120,17 @@ class ItemOption(BaseModel):
         self.sort_order = int(sort_order) if sort_order not in (None, "") else None
         # Library groups offered only when this option is selected (src/models/customization_group.py).
         self.customization_group_ids = list(dict.fromkeys(customization_group_ids or []))
-
+        # Stock (features.inventory). `quantity_on_hand` is a cache of the option's StockMovement ledger, changed only by
+        # business_logic/inventory_logic.py: null while the option is not tracked.
+        self.track_inventory = normalize_bool(track_inventory, False)
+        self.quantity_on_hand = safe_int(quantity_on_hand) if quantity_on_hand not in (None, "") else None
+        self.low_stock_threshold = safe_int(low_stock_threshold) if low_stock_threshold not in (None, "") else None
 
     def to_dict(self):
         return {
+            "track_inventory": self.track_inventory,
+            "quantity_on_hand": self.quantity_on_hand,
+            "low_stock_threshold": self.low_stock_threshold,
             "option_id": self.option_id,
             "customization_group_ids": list(self.customization_group_ids),
             "name": self.name,
@@ -146,6 +156,9 @@ class ItemOption(BaseModel):
             price_range=data.get("price_range", "0"),
             sort_order=data.get("sort_order"),
             customization_group_ids=data.get("customization_group_ids") or [],
+            track_inventory=data.get("track_inventory", False),
+            quantity_on_hand=data.get("quantity_on_hand"),
+            low_stock_threshold=data.get("low_stock_threshold"),
         )
 
 
@@ -212,6 +225,7 @@ class Item(BaseModel):
         combo_items=None,
         is_taxable=True,
         is_front_visible=True,
+        is_available=True,
         sort_order=None,
         customization_group_ids=None,
         customization_groups: list = None,      # input only, never stored: groups sent inline become library groups (ItemHandler)
@@ -243,6 +257,8 @@ class Item(BaseModel):
         self.combo_items = combo_items or []
         self.is_taxable = normalize_bool(is_taxable, True)
         self.is_front_visible = normalize_bool(is_front_visible, True)
+        # Orderable now? Independent of is_front_visible (shown) and of the stock ledger: staff flip it for "out today".
+        self.is_available = normalize_bool(is_available, True)
         self.sort_order = sort_order
         # Library groups (CustomizationGroups table) offered whatever the option; set through the association routes.
         self.customization_group_ids = list(dict.fromkeys(customization_group_ids or []))
@@ -386,6 +402,7 @@ class Item(BaseModel):
             "combo_items": self.serialize_list(self.combo_items),
             "is_taxable": self.is_taxable,
             "is_front_visible": self.is_front_visible,
+            "is_available": self.is_available,
             "customization_group_ids": list(self.customization_group_ids),
             "sort_order": self.sort_order,
         }
@@ -423,6 +440,7 @@ class Item(BaseModel):
             # (not visible on front end until explicitly set). New items created via
             # the constructor still default to True (see __init__).
             is_front_visible=data["is_front_visible"] if "is_front_visible" in data else False,
+            is_available=data.get("is_available", True),
             customization_group_ids=data.get("customization_group_ids") or [],
             extra_categories=data.get("extra_categories") or [],
             category_ids=data.get("category_ids") or None,

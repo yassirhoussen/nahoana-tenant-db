@@ -29,7 +29,8 @@
     "item_management": "/items",
     "analytics": "/stats",
     "platform_tenants": "/platform/tenants",
-    "customization_group_management": "/customization-groups"
+    "customization_group_management": "/customization-groups",
+    "inventory_management": "/inventory/stock-movements"
   },
   "unmounted": [],
   "routes": {

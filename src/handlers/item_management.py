@@ -20,14 +20,15 @@ import copy as _copy
 
 from quart import g, request
 
-from src.business_logic import customization_library, item_logic
+from src.business_logic import customization_library, inventory_logic, item_logic
 from src.dao.category_dao import CategoryDAO
 from src.dao.item_dao import ItemDAO
 from src.exceptions import FieldValueError, NotFound, ValidationFailed
 from src.handlers.base_handler import DEFAULT_PATHS, BaseHandler, endpoint
-from src.models.constants import ItemStatus
+from src.models.constants import ItemStatus, StockMovementType
 from src.models.item import Item
-from src.utils.features import require_feature
+from src.utils.caller import Caller
+from src.utils.features import ensure_feature, require_feature
 from src.utils.list_query import ListQuery
 from src.utils.lookup import Lookup
 from src.utils.nh_blueprint import Alias
@@ -52,6 +53,12 @@ class FlexBool(Field):
         if text in self.FALSE:
             return False
         raise FieldValueError(FieldCode.INVALID_TYPE, "must be true or false")
+
+
+class StockMovementBody(Schema):
+    movement_type = Enum(StockMovementType.MANUAL, required=True)   # sale / return are written by orders only
+    delta = Int(required=True, coerce=True)                          # signed: negative for lost / damaged / expired, positive for restock
+    reason = Str(max_length=500, nullable=True)                      # required for lost / damaged / expired / adjustment
 
 
 class MoveItems(Schema):
@@ -159,6 +166,7 @@ class ItemHandler(BaseHandler):
         "item_type": Enum(("single", "combo", "trio")),
         "is_taxable": FlexBool(),
         "is_front_visible": FlexBool(),
+        "is_available": FlexBool(),          # orderable now (independent of the stock ledger and of is_front_visible)
         # ignored (dropped) when the tenant has the sort_order feature off
         "sort_order": Int(min=0, coerce=True, feature="sort_order", when_disabled="ignore", nullable=True),
         "images": ListOf(Raw()), "options": ListOf(Raw()), "sizes": ListOf(Raw()),
@@ -169,7 +177,7 @@ class ItemHandler(BaseHandler):
     filters = ("status", "category_id")
     sortable = ("sort_order", "name", "price", "status", "created_at")
     default_sort = ("sort_order", "name")
-    list_params = ("front_visible",)
+    list_params = ("front_visible", "available")
     exposes = ("list", "get", "create", "update", "delete", "bulk_create", "bulk_update")
     paths = {**DEFAULT_PATHS, "bulk_update": (("PUT", "POST"), "/bulk-update")}
     lookups = {
@@ -188,7 +196,10 @@ class ItemHandler(BaseHandler):
     def build(self, data):
         inline = (data or {}).pop("customization_groups", None)
         item_logic.check_categories((data or {}).get("category_ids"))
+        seeds = inventory_logic.prepare_options([], (data or {}).get("options"))
         item = super().build(data)
+        inventory_logic.finish_options(item, [])
+        self._seed_later(item.item_id, seeds)
         item_logic.ensure_multi_category([], item.category_ids)
         if inline:
             item.customization_group_ids = customization_library.create_inline(inline)
@@ -203,7 +214,12 @@ class ItemHandler(BaseHandler):
         inline = data.pop("customization_groups", None)     # older consoles post groups inline: each becomes a library group
         item_logic.check_categories(data.get("category_ids"))
         categories_before = list(item.category_ids)
+        options_before = list(item.options)
+        seeds = inventory_logic.prepare_options(options_before, data.get("options")) if "options" in data else {}
         super().apply(item, data)
+        if "options" in data:
+            inventory_logic.finish_options(item, options_before)
+            self._seed_later(item.item_id, seeds)
         item_logic.ensure_multi_category(categories_before, item.category_ids)
         item_logic.fill_positions(item, g.get("bulk_scope"))
         if inline:
@@ -213,6 +229,33 @@ class ItemHandler(BaseHandler):
             for option in item.options:
                 option.customization_group_ids = kept.get(option.option_id, option.customization_group_ids)
             item_logic.append_option_sort_order(item.options)
+
+    @staticmethod
+    def _seed_later(item_id, seeds):
+        """Opening-count movements wait until the item is saved (save_audited below writes them)."""
+        if seeds:
+            if g.get("stock_seeds") is None:
+                g.stock_seeds = {}
+            g.stock_seeds[item_id] = seeds
+
+    def save_audited(self, record, verb, before=None, expected_stored=None):
+        saved = super().save_audited(record, verb, before, expected_stored)
+        seeds = (g.get("stock_seeds") or {}).pop(record.item_id, None)
+        if saved is not None and seeds:
+            inventory_logic.flush_seeds(record.item_id, seeds, self._actor())
+            fresh = self.dao.get({"item_id": record.item_id}, consistent=True)      # the answer shows the opening counts just written
+            if fresh is not None:
+                counts = {o.option_id: o.quantity_on_hand for o in fresh.options}
+                for option in record.options:
+                    option.quantity_on_hand = counts.get(option.option_id, option.quantity_on_hand)
+                record.updated_at = fresh.updated_at
+        return saved
+
+    @staticmethod
+    def _actor():
+        """Who is recording a manual stock movement: the staff user's id, else a marker for the tenant's admin key."""
+        user = Caller.current().user
+        return getattr(user, "user_id", None) or "api-key"
 
     def _find_aliases(self):
         aliases = [a for a in super()._find_aliases()]
@@ -226,6 +269,10 @@ class ItemHandler(BaseHandler):
         if raw is not None:
             wanted = normalize_bool(raw, True)
             records = [i for i in records if i.is_front_visible == wanted]
+        raw = request.args.get("available")
+        if raw is not None:
+            wanted = normalize_bool(raw, True)
+            records = [i for i in records if i.is_available == wanted]
         return await super()._page(records, query)
 
     def find_by(self, field, value, exact=False):
@@ -267,6 +314,39 @@ class ItemHandler(BaseHandler):
     @endpoint("/list/available", methods=["GET"], operation="items.list_available")
     async def list_available(self):
         return await self._page([i for i in self.records() if i.status == ItemStatus.ACTIVE], self._query())
+
+    # ----- stock (feature: inventory) -----------------------------------------------------------------------------------
+
+    @endpoint("/low-stock", methods=["GET"], operation="items.low_stock")
+    async def low_stock(self):
+        """Every tracked option with a threshold whose count is at or below it (the dashboard card and the items-list badge)."""
+        ensure_feature("inventory", "Inventory management is not enabled for this workspace")
+        return await ok(inventory_logic.low_stock(), "Low-stock options retrieved")
+
+    @endpoint("/<item_id>/options/<option_id>/stock-movements", methods=["POST"], operation="items.create_stock_movement")
+    async def create_stock_movement(self, item_id, option_id):
+        """Record a manual movement (restock, lost, damaged, expired, adjustment); returns the row, the new count and whether it crossed the low-stock level."""
+        ensure_feature("inventory", "Inventory management is not enabled for this workspace")
+        data = await parse_body(StockMovementBody)
+        movement, on_hand, triggered = inventory_logic.record(item_id, option_id, data["movement_type"], data["delta"],
+                                                              reason=data.get("reason"), user_id=self._actor())
+        return await created({"movement": movement.to_dict(), "quantity_on_hand": on_hand, "low_stock_alert_triggered": triggered},
+                              "Stock movement recorded")
+
+    @endpoint("/<item_id>/options/<option_id>/stock-movements", methods=["GET"], operation="items.list_stock_movements")
+    async def list_stock_movements(self, item_id, option_id):
+        """One option's history, newest first (the item view's Stock History table)."""
+        from src.dao.stock_movement_dao import StockMovementDAO
+        ensure_feature("inventory", "Inventory management is not enabled for this workspace")
+        item = self._item(item_id)
+        if not any(o.option_id == option_id for o in item.options):
+            raise NotFound("Option not found")
+        query = ListQuery.parse(request.args, sortable=("created_at", "delta"), default_sort=())
+        if query.errors:
+            raise ValidationFailed("The request does not fit this resource", data={"errors": [e.to_dict() for e in query.errors]})
+        page, next_cursor = query.apply(list(reversed(StockMovementDAO.by_option(option_id))))
+        return await ok([m.to_dict() for m in page], "Stock movements retrieved",
+                        pagination=build_pagination(query.limit, query.cursor, next_cursor))
 
     @endpoint("/list/<item_id>/associate/available", methods=["GET"], operation="items.associated_available")
     async def associated_available(self, item_id):

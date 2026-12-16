@@ -8,7 +8,7 @@ import time
 from datetime import datetime
 from decimal import Decimal
 
-from src.business_logic import payment_schedule
+from src.business_logic import inventory_logic, payment_schedule
 from src.business_logic.invoice_logic import InvoiceLogic
 from src.business_logic.order_logic import OrderLogic
 from src.config.config import config
@@ -114,11 +114,12 @@ def _require_feature(name):
         raise Forbidden(f"The {name.replace('_', ' ')} feature is not enabled for this workspace", error_code=ErrorCode.FEATURE_DISABLED)
 
 
-def build_items(raw_items, *, allow_discount_sentinel=False, carry=None):
+def build_items(raw_items, *, allow_discount_sentinel=False, carry=None, existing=None):
     """
     OrderItems from payload lines. Every line needs an item_id and a positive quantity (400); a line that doesn't fit
     the catalogue is a 422. `carry` is the order's current lines: a re-sent line without customizations keeps the
-    snapshot it already had.
+    snapshot it already had. An item marked `is_available: false` can't be added (422 ITEM_UNAVAILABLE), but a line the order
+    already holds (in `carry` or `existing`) stays.
     """
     saved = {(oi.item_id, oi.option_id or ""): getattr(oi, "customizations", None) for oi in carry or []}
     for index, line in enumerate(raw_items):
@@ -132,6 +133,11 @@ def build_items(raw_items, *, allow_discount_sentinel=False, carry=None):
     ids = [oi["item_id"] for oi in raw_items if oi["item_id"] not in SENTINELS]
     masters = {item.item_id: item for item in ItemDAO.batch_get(ids)}
     tip_taxable = current_settings().tax.tip_taxable
+    held = {(oi.item_id, oi.option_id or "") for oi in [*(carry or []), *(existing or [])]}
+    for oi in raw_items:
+        master = masters.get(oi["item_id"])
+        if master is not None and not master.is_available and (oi["item_id"], oi.get("option_id") or "") not in held:
+            raise RuleViolation(f"{master.name} is not available right now", error_code=ErrorCode.ITEM_UNAVAILABLE)
     built = []
     for oi in raw_items:
         if oi.get("customizations") and not saved.get((oi.get("item_id"), oi.get("option_id") or "")):
@@ -199,7 +205,9 @@ def save_audited(order, event_type, before):
                 old, new = (None if old is None else "[hidden]"), (None if new is None else "[hidden]")
             changes.append(audit.change(name, old, new))
     event = audit.build(event_type, target_type="order", target_id=order.order_id, changes=changes)
-    return OrderDAO.save_with(order, audit.op(event))
+    saved = OrderDAO.save_with(order, audit.op(event))
+    inventory_logic.sync_order(order)        # stock follows the order (no-op unless the tenant has inventory on); never fails the write
+    return saved
 
 
 # ----- create and edit -------------------------------------------------------------------------------------------
@@ -213,6 +221,7 @@ async def create(data, *, is_admin):
     if data.get("allow_partial_payment"):
         _require_feature("partial_payment")
     items = build_items(data["orderItems"], allow_discount_sentinel=is_admin)
+    inventory_logic.check_stock(None, items)
     token = generate_access_token()
     order = Order(
         client_id=data["client_id"],
@@ -254,6 +263,7 @@ async def update_order(order, data, *, is_admin):
         raise ValidationFailed("orderItems cannot be empty")
     before = audit_snapshot(order)
     order.orderItems = build_items(data["orderItems"], allow_discount_sentinel=is_admin, carry=order.orderItems)
+    inventory_logic.check_stock(order.order_id, order.orderItems)
     await _apply_delivery(order, data)
     order.updated_at = datetime.now()
     save_audited(order, AuditType.ORDER_EDITED, before)
@@ -277,7 +287,8 @@ async def update_items(order, data, *, is_admin):
             raise ValidationFailed("Tip cannot be set via this endpoint")
         if not is_admin and any(isinstance(oi, dict) and oi.get("item_id") == OrderLogic.DISCOUNT_SENTINEL for oi in lines):
             raise ValidationFailed("Unsupported item in orderItems")
-        built = build_items(lines, allow_discount_sentinel=is_admin)
+        built = build_items(lines, allow_discount_sentinel=is_admin, existing=order.orderItems)
+        inventory_logic.check_stock(order.order_id, built)
         tips = [oi for oi in order.orderItems if oi.item_id == OrderLogic.TIP_SENTINEL]
         order.orderItems = built + tips
     await _apply_delivery(order, data)
@@ -401,6 +412,7 @@ def override_items(order, items):
     """Admin: replace the lines (the tip and the discount line may be sent)."""
     before = audit_snapshot(order)
     order.orderItems = build_items(items, allow_discount_sentinel=True, carry=order.orderItems)
+    inventory_logic.check_stock(order.order_id, order.orderItems)
     order.updated_at = datetime.now()
     save_audited(order, AuditType.ORDER_EDITED, before)
     return order

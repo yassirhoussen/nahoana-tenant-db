@@ -58,13 +58,12 @@ The product ideas inherited from `sw-db-lambda` (inventory, reporting, loyalty, 
 
 ## Inherited designs and requests not built (reviewed 2026-12-15)
 
-Built 2026-12-16 and removed from this list: partial-payment schedule (due dates and reminders stay for the worker repo), item in several categories, customization groups at category level (`docs/ITEM_MULTI_CATEGORY_REQUEST.md`, `docs/new/CUSTOMIZATION_GROUP_LIBRARY_REQUEST.md`).
+Built 2026-12-16 and removed from this list: inventory management (`docs/INVENTORY_MANAGEMENT_REQUEST.md`; left for later: per-option availability, expiry of stock held by abandoned drafts, an atomic block on insufficient stock, the console's report page), partial-payment schedule (due dates and reminders stay for the worker repo), item in several categories, customization groups at category level (`docs/ITEM_MULTI_CATEGORY_REQUEST.md`, `docs/new/CUSTOMIZATION_GROUP_LIBRARY_REQUEST.md`).
 
 Found by comparing the docs inherited from `sw-db-lambda` with the code. None has code in this repo.
 
 | Item | Source doc | Note |
 |---|---|---|
-| Inventory management | `docs/new/INVENTORY_MANAGEMENT_DESIGN.md` | Design only. No stock tracking; `order_logic.py` still has the availability placeholder. |
 | Payment intent: shop front adoption | `docs/PAYMENT_INTENT_MINIMUM_DEPOSIT_PROPOSAL.md` | Built here (contract 7.38). Remaining: `sw-ecom-lambda` / `core-front` must call `POST /api/pay-link/<invoice_id>/intent` before charging and send `intent_token` when recording; until then payments are checked after the fact and flagged. Optional later: refuse a payment with no intent, and an amount check on staff-entered payments with a manager override. |
 | Requests never copied from sw-db-lambda | sw-db-lambda `docs/` (untracked there) | Cohort report, consent record, conversion funnel, customer LTV, payment idempotency, profit/loss, reporting, username update. Decide per request whether it applies, then copy and design. Payment idempotency: check what it asks beyond the atomic duplicate-transaction claim. |
 | Product ideas | `TODO.md` `[idea]` items | waitlist/sold-out, bulk order status, soft-delete recovery, signed tracking URL, push notifications, SQS worker, shift/business hours, loyalty, favorites/reorder, carriers, sales/prep-reminder emails, cohort/product/discount analytics, Quart to Starlette. |

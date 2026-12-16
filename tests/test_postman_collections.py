@@ -306,8 +306,9 @@ if __name__ == "__main__":
     set_flag_on("a", "partial_payment")
     set_flag_on("a", "payment_due_dates")
     set_flag_on("a", "shared_customization_groups")
+    set_flag_on("a", "inventory")
     super_token = session_for("a", "pmsuper", "SUPER_ADMIN")
-    for name in (sys.argv[1:] or ["discounts", "markets", "delivery", "tracking", "clients", "invoices", "payments", "orders", "preorders", "items", "stats", "notifications", "pay-link", "platform", "auth", "customization-groups", "users", "audit", "tenants"]):
+    for name in (sys.argv[1:] or ["discounts", "markets", "delivery", "tracking", "clients", "invoices", "payments", "orders", "preorders", "items", "stats", "notifications", "pay-link", "platform", "auth", "customization-groups", "users", "audit", "tenants", "inventory"]):
         run(name, {**environment, **({"access_token": super_token} if name == "audit" else {}), **(seed_money_orders() if name in ("invoices", "payments", "pay-link") else {})})
     assert not FAILS, "\n" + "\n".join(FAILS)
     print("\nAll Postman collection checks passed.")

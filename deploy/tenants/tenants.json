@@ -103,6 +103,7 @@
           "order_calendar": true,
           "sort_order": true,
           "multi_category": true,
+          "inventory": true,
           "shared_customization_groups": true,
           "payment_due_dates": true,
           "order_self_service_mode": "pay_only"
@@ -238,6 +239,7 @@
           "order_calendar": true,
           "sort_order": true,
           "multi_category": true,
+          "inventory": true,
           "shared_customization_groups": true,
           "payment_due_dates": true,
           "order_self_service_mode": "pay_only"
@@ -373,6 +375,7 @@
           "order_calendar": true,
           "sort_order": true,
           "multi_category": true,
+          "inventory": true,
           "shared_customization_groups": true,
           "payment_due_dates": true,
           "order_self_service_mode": "pay_only"
