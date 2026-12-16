@@ -209,6 +209,7 @@ def pick(body, steps):
 
 
 FAILS = []
+CAPTURED = []      # with CAPTURE_EXAMPLES=<file>: every request and reply, for scripts/build_contract.py (the contract's examples)
 
 
 def run(name, environment):
@@ -237,6 +238,9 @@ def run(name, environment):
         headers["X-Client-IP"] = f"10.9.{_ip[0] // 250}.{_ip[0] % 250}"
         response = asyncio.run(_send(request["method"], url, headers, body))
         status, data, reply_headers = response
+        CAPTURED.append({"collection": name, "name": item["name"], "method": request["method"], "url": url, "template": request["url"]["raw"].replace("{{base_url}}", ""),
+                         "status": status, "headers": sorted(k for k in headers if k.lower() in ("x-api-key", "authorization", "x-order-token", "x-pay-link-token", "if-match", "x-platform-operator")),
+                         "request": body, "response": data})
         want = expected_codes(item)
         if want is not None and status not in want:
             FAILS.append(f"{name}: {item['name']!r} -> {status}, expected {want}\n    {request['method']} {url}\n    {json.dumps(data)[:500]}")
@@ -310,5 +314,18 @@ if __name__ == "__main__":
     super_token = session_for("a", "pmsuper", "SUPER_ADMIN")
     for name in (sys.argv[1:] or ["discounts", "markets", "delivery", "tracking", "clients", "invoices", "payments", "orders", "preorders", "items", "stats", "notifications", "pay-link", "platform", "auth", "customization-groups", "users", "audit", "tenants", "inventory"]):
         run(name, {**environment, **({"access_token": super_token} if name == "audit" else {}), **(seed_money_orders() if name in ("invoices", "payments", "pay-link") else {})})
+    if os.environ.get("CAPTURE_EXAMPLES"):
+        secret = re.compile(r"(token|password|secret|otp|reset_code|key|hash|authorization|challenge)", re.I)
+
+        def clean(value):
+            if isinstance(value, dict):
+                return {k: ("<redacted>" if secret.search(str(k)) and isinstance(v, str) and v else clean(v)) for k, v in value.items()}
+            if isinstance(value, list):
+                return [clean(v) for v in value]
+            return value
+
+        for entry in CAPTURED:
+            entry["request"], entry["response"] = clean(entry["request"]), clean(entry["response"])
+        json.dump(CAPTURED, open(os.environ["CAPTURE_EXAMPLES"], "w"), default=str, indent=1, sort_keys=True)
     assert not FAILS, "\n" + "\n".join(FAILS)
     print("\nAll Postman collection checks passed.")

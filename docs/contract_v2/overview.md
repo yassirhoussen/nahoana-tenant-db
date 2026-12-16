@@ -1,0 +1,212 @@
+# API_CONTRACT_V2: nahoana-tenant-db
+
+**Document version: `V2-0.0.1`** (2026-12-17). Source of truth for the HTTP API of `nahoana-tenant-db`, for the shared admin console (`nahoana-tenant-admin`) and the storefront backends (`sw-ecom-lambda`, `nahoana-core-front`).
+
+How this document is made: everything under "Resource reference" (every route, who may call it, request bodies field by field, query parameters, the shape of a record, a recorded request and answer) is **generated from the code** by `scripts/build_contract.py`, and `tests/test_api_contract_v2.py` fails when the file is out of date. Only this overview, the per-resource notes (`docs/contract_v2/notes/`) and the appendix are hand-written. If you find a difference between this file and the running API, it is a bug in the code or in this file: report it with the `X-Request-Id` of the call.
+
+## Document control
+
+Version format `V2-MAJOR.MINOR.PATCH`, independent of the URL version (`/api/v1/...`, see section 2):
+
+- **MAJOR**: a breaking change to a route, field, status code or rule that an existing caller relies on.
+- **MINOR**: an additive change: a new route, a new optional field, a new error code, a new setting.
+- **PATCH**: the same API described better (a fix to this text or to an example). The code did not change behaviour.
+
+Every change to the API or to this file adds one row below, in the same commit.
+
+| Version | Date | Author | Summary |
+|---|---|---|---|
+| V2-0.0.1 | 2026-12-17 | Romy Lai (yha) | **First V2 edition.** Replaces `API_CONTRACT.md` (frozen at 7.40, kept only as history). Rebuilt from the code: all {{ROUTE_COUNT}} mounted method and path pairs with their callers and roles, every request field with its type and limits, query parameters, record shapes and recorded examples. Fixes the drift found in V1: three paths it named that are not mounted (`GET /api/clients/get/by/email`, `GET /api/invoices/<id>`, `POST /api/setup-db`, now `POST /api/platform/setup-db`); request fields it never described (items: `item_type`, `short_description`, `related_items`, `combo_items`; payments: `transaction_idempotency_key`). Documents the code layout change (no API change). Known quirk kept for compatibility, see "Known quirks". |
+
+Earlier history (V1, revisions 1.0 to 7.40, 2026-06 to 2026-12-16) stays in `API_CONTRACT.md`.
+
+## 1. What this API is
+
+A multi-tenant JSON API over DynamoDB for retail and food businesses: clients, items and categories, orders, invoices, payments, pay links, discounts, markets, delivery, inventory and stock counts, analytics, staff users and an audit log. One deployment serves many tenants; **a request is always for exactly one tenant, decided by the credential, never by a field the caller sends**. A `tenant_id` in a body is ignored. Every record the API returns belongs to the calling tenant.
+
+Quick start (replace the host and keys):
+
+```bash
+# a tenant's back end (admin key) creating a client
+curl -s -X POST https://<host>/api/clients/create \
+  -H "X-API-KEY: $TENANT_ADMIN_KEY" -H "Content-Type: application/json" \
+  -d '{"first_name":"Pat","last_name":"Lee","email":"pat@example.com","phone_number":"5065550101","billing_address":{"civic_number":"1","street_name":"Main St","town":"Moncton","province":"NB","postal_code":"E1C 0A1"}}'
+
+# a staff user in the shared console: sign in, then call with the bearer token
+curl -s -X POST https://<host>/api/users/login -H "X-API-KEY: $CONSOLE_KEY" -H "Content-Type: application/json" \
+  -d '{"tenant_slug":"acme","username":"pat","password":"..."}'
+curl -s https://<host>/api/orders/list?limit=20 -H "X-API-KEY: $CONSOLE_KEY" -H "Authorization: Bearer $ACCESS_TOKEN"
+```
+
+## 2. Base URL, versions and deprecation
+
+- Every route is served at `/api/<path>` and at `/api/v1/<path>` (the same route). New code should use `/api/v1/...`; the unversioned form is the legacy alias and serves `v1`.
+- `GET /api/versions` (any valid key) lists the versions, their status (`current`, `deprecated`, `sunset`), the per-route deprecations, which reads may be served from the tenant cache and which `DELETE` routes are soft or hard.
+- A deprecated version or route still works and answers `Deprecation` (`@<unix time>` or `true`), `Sunset` (HTTP date) and `Link: <replacement>; rel="successor-version"` headers. A retired version answers `410` with `error_code` `API_VERSION_SUNSET`; a retired route `410` `API_ROUTE_RETIRED` (`data.replaced_by` names the replacement).
+- Content type is `application/json` for every request with a body.
+
+## 3. Who is calling: credentials
+
+Every request (except `GET /` and `GET /api/health`) must carry `X-API-KEY`. The key kind decides what the call may do.
+
+| Caller | Credential | May call | Tenant comes from |
+|---|---|---|---|
+| **Tenant admin key** (a tenant's own back end) | `X-API-KEY: <admin key>` | every tenant route, except the console-only routes (login flow, logout, token refresh, update-password) and any `/api/platform` route | the key |
+| **Storefront key** (`ecom`) | `X-API-KEY: <ecom key>` | only the routes marked "storefront key" in the reference, and only those the tenant has not denied (`settings.api_access`); order, invoice and payment routes also need an order credential (below) | the key |
+| **Console key** + staff session | `X-API-KEY: <console key>` and `Authorization: Bearer <access token>` | the public sign-in routes with the key alone; every other route with a valid session whose role reaches the route's minimum role | the session (the user's workspace) |
+| **Platform key** + operator session | `X-API-KEY: <platform key>` and `Authorization: Bearer <operator token>` | only `/api/platform/...` | none (names the tenant it acts on in the path) |
+
+A wrong, revoked or missing key is `401`. A valid key on a route it may not call is `403` (with `error_code` `ROLE_FORBIDDEN` for a staff session below the minimum role). A suspended or offboarding tenant is read-only: writes answer `403 TENANT_READ_ONLY`; a suspended tenant's keys answer `401`.
+
+**Staff roles**, lowest to highest: `VIEWER` < `MANAGER` < `ADMIN` < `SUPER_ADMIN`. A route lists its minimum role; a higher role always satisfies a lower requirement. Some finer rules depend on the data and are in the resource notes (for example a `VIEWER` may only advance an order to its next status; below `ADMIN` a user reaches only their own account). A tenant admin key is not a staff role: it is unrestricted inside the tenant.
+
+**Order credentials (storefront).** An order, invoice or payment route the storefront key may call also needs `X-Order-Token`, because an ID alone is guessable. Either:
+- the **order token**: `access_token`, returned **once** by `POST /api/orders/create` and `POST /api/preorders/create`, never recoverable later; or
+- an **order-view link token** (`<exp>.<scope>.<hmac>`) minted by staff with `GET /api/orders/<order_id>/link-token?exp=<unix>&scope=read|pay|full`. Scope `read` can view the order, invoice and payments; `pay` can also create payments (online sources only) and set the tip; `full` can also edit items while the order is `Draft`. One live token per order: minting a new one retires the previous, and cancelling the order retires it.
+
+**Pay link** (`X-Pay-Link-Token`). The customer's "pay my balance" page uses `/api/pay-link/<invoice_id>...` with the storefront key plus a single-use token minted by staff (`GET /api/pay-link/<invoice_id>/token?exp=<unix>`). See the Pay link notes.
+
+**Other headers**
+
+| Header | Direction | Meaning |
+|---|---|---|
+| `X-API-KEY` | request | the key (all callers) |
+| `Authorization: Bearer <token>` | request | staff or operator session token |
+| `X-Order-Token` | request | order credential (storefront order routes) |
+| `X-Pay-Link-Token` | request | pay-link credential |
+| `X-Platform-Operator` | request | the typed operator name, only for `POST /api/platform/setup-db` |
+| `X-Client-IP` | request | the end user's IP when a back end forwards the request, used to throttle sign-in; absent: the connection address |
+| `If-Match` | request | the `ETag` of the record the change is based on (section 7) |
+| `X-Request-Id` | request and response | every answer carries one (16 characters). Send your own (8 to 64 of `A-Z a-z 0-9 . _ -`) to trace a call end to end. Quote it when reporting a problem |
+| `X-Tenant-Config-Version` | response | the tenant's current settings version; when it changes, re-read `GET /api/tenants/current` |
+| `ETag` | response | the record's version, on single-record answers |
+| `Retry-After` | response | seconds to wait, on `429` |
+
+## 4. Requests and answers
+
+**Envelope.** Every answer, success or error, is JSON with `message` and `data`:
+
+```json
+{ "message": "Category created successfully", "data": { "...": "the record, a list, or a result object" } }
+```
+
+A list also carries `pagination`. An error has `data: null` (or a detail object, see section 5) and, for a machine-readable cause, a top-level `error_code`.
+
+**Status codes used**
+
+| Code | Meaning |
+|---|---|
+| `200` | success; `201` created |
+| `400` | the request does not fit the route: unknown or invalid field (`error_code` `VALIDATION_FAILED`, `data.errors[]`), missing body, a rule such as a bad date or an unreachable status change |
+| `401` | missing, wrong or revoked key; missing or expired session (`SESSION_REQUIRED`, `SESSION_EXPIRED`, `SESSION_REVOKED`) |
+| `403` | not allowed: key kind, role (`ROLE_FORBIDDEN`), feature off (`FEATURE_DISABLED`), read-only tenant (`TENANT_READ_ONLY`), wrong or missing order token |
+| `404` | no such record, or a route the caller may not know exists |
+| `409` | a conflict with current state: duplicate, already done, not payable, stock (`INSUFFICIENT_STOCK`) |
+| `410` | retired API version or route |
+| `412` / `428` | `If-Match` no longer matches (`VERSION_CONFLICT`) / the route insists on `If-Match` (`IF_MATCH_REQUIRED`) |
+| `422` | well-formed but refused by a business rule (for example `ITEM_UNAVAILABLE`, a discount that is not active) |
+| `429` | rate limited (`RATE_LIMITED`, `Retry-After`) |
+| `5xx` | a bug or an outage; always carries `X-Request-Id`. Never retry a `POST` that moves money blindly: look the payment up first |
+
+**Validation errors** list every problem at once:
+
+```json
+{
+  "message": "The request does not fit this resource",
+  "data": { "errors": [ { "field": "discount_value", "code": "INVALID_VALUE", "message": "must be at least 0" } ] },
+  "error_code": "VALIDATION_FAILED"
+}
+```
+
+Field error `code` is one of `REQUIRED`, `INVALID_TYPE`, `INVALID_VALUE`, `TOO_LONG`, `TOO_SHORT`, `UNKNOWN_FIELD`, `FEATURE_DISABLED`. Unknown fields are rejected (not silently ignored) on every route that declares a body schema, except where a field says "ignored when off". A field tied to a tenant feature is dropped silently or refused with `403 FEATURE_DISABLED`, as the reference says per field.
+
+**Data formats**
+
+| Kind | Format |
+|---|---|
+| Money and other decimals | sent as a number or a decimal string; **always returned as a string** (`"20.00"`), never a float. Do arithmetic with a decimal type |
+| Dates | `YYYY-MM-DD` |
+| Date-times | `YYYY-MM-DDTHH:MM[:SS]` **without** a time-zone offset (an offset is refused). They are the tenant's local wall clock (`settings.locale.timezone`). Records returned carry `created_at` / `updated_at` as ISO strings |
+| Booleans | JSON `true` / `false`. Where the reference says "boolean" a string `"false"` is refused |
+| IDs | opaque strings with a type prefix (`orders_3a04ea518c9e`); never parse them. Human-readable numbers (`order_number`, `invoice_number`, for example `NH-261216-08214`) are for display and search, not keys |
+| Enums | exact strings as listed (case matters unless the reference says case-insensitive) |
+
+## 5. Listing, searching, sorting, paging
+
+Every list route (`/list`, `/<field>/<value>`) takes the same parameters, and says which fields `q`, filters and `sort` apply to:
+
+- `?limit=N` (default and maximum set by the platform, normally 20 and 100) and `?cursor=<opaque>`. The answer carries
+  `"pagination": {"limit": 20, "cursor": null, "next_cursor": "eyJ...", "has_more": true}`. Pass `next_cursor` back verbatim as `cursor`; `next_cursor: null` is the last page. Cursors are offsets into a stable result set; do not build them.
+- `?q=` case-insensitive contains-search over the fields the route names.
+- `?<field>=value` exact filters on the fields the route names.
+- `?sort=<field>&order=asc|desc`; records with no value for the field come last.
+- An unknown parameter is `400 VALIDATION_FAILED`, not ignored.
+- `GET /<resource>/<field>/<value>` looks one or more records up by a declared field; an alias such as `/id/<value>` or `/name/<value>` is the same view with the field fixed. `?exact=true` makes the match exact instead of "contains".
+
+## 6. Deleting
+
+`DELETE .../delete/<id>` is a **soft** delete (the record stays, with a deleted or inactive status) and `DELETE .../purge/<id>` a **hard** delete, where the route exists; `GET /api/versions` lists which is which. A deleted record is hidden from lists but not from direct lookup unless the resource notes say otherwise.
+
+## 7. Concurrent edits (ETag / If-Match)
+
+A single-record answer carries `ETag: "<updated_at>"`. Send it back as `If-Match` on the update so the change is saved only if nobody else changed the record: otherwise `412 VERSION_CONFLICT` with `data.current_etag`; read the record again and retry. Without `If-Match` the last write wins, except on routes that say they require it (`428 IF_MATCH_REQUIRED`). In a bulk update each entry may carry its own `if_match`.
+
+## 8. Tenant settings and feature flags
+
+Each tenant has settings (`GET /api/tenants/current` returns the subset a client may read: features, branding, locale, store) and feature flags in `settings.features`. A route or field that needs a flag answers `403 FEATURE_DISABLED` when it is off. Flags and their rules: `docs/TENANT_FEATURE_FLAGS_REFERENCE.md`. Defaults in code: `customization` and `sort_order` on, everything else off, `order_self_service_mode` `pay_only`. Flags: `customization`, `shared_customization_groups`, `multi_category`, `sort_order`, `partial_payment`, `payment_due_dates`, `store_credit`, `inventory`, `order_self_service_mode`, `order_board`, `prep_sheet`, `order_calendar`.
+
+## 9. Limits
+
+Each tenant has a per-minute request limit per key kind (platform defaults 600 for the admin key and staff sessions together, 300 for the storefront key; the tenant's `limits` setting overrides, `0` = none) and per-day caps on customer and internal emails, staff sign-in emails and address lookups. Past the request limit: `429 RATE_LIMITED` with `Retry-After`. Health checks and platform calls are not counted.
+
+## 10. Core flows
+
+### 10.1 Staff sign-in (shared console)
+
+1. `POST /api/users/login` with the console key and `{tenant_slug, username, password}`. The answer is `{access_token, expires_at, mfa_required: false, user, tenant}` for a user with `mfa` off. When the user has a second factor the answer is `{mfa_required: true, challenge_token, mfa_type, expires_at}` instead: finish with `POST /api/users/verify-otp` `{challenge_token, otp}` using the one-time code emailed to the user (`POST /api/users/resend-otp` `{challenge_token}` sends a new one), which returns the session.
+2. Send `Authorization: Bearer <access_token>` with the console key on every later call. The token is re-checked in full on each call (session, user, tenant, role), so a role change or revocation takes effect at once.
+3. `POST /api/users/token/refresh` extends a session; `POST /api/users/logout` ends it (a dead token still answers success).
+4. Forgotten password: `POST /api/users/forgot-password` (always the same generic answer), then `POST /api/users/reset-password` with `{tenant_slug, username, reset_code, new_password}`. `GET /api/users/password-rules` returns the rules to show before the user types.
+5. Unknown workspace and wrong credentials answer alike, so the API does not reveal which workspaces or users exist.
+
+### 10.2 Order lifecycle
+
+Statuses and the moves the API allows (`Canceled` is reachable from any status before preparation, and from `Ready for delivery` and `In Transit`):
+
+| From | To |
+|---|---|
+| `Draft` | `Placed`, `Deposit Received`, `Canceled` |
+| `Placed` | `Confirmed`, `Canceled` |
+| `Confirmed` | `Deposit Received`, `Payment Received`, `Canceled` |
+| `Deposit Received` | `Payment Received`, `In Preparation` (leaving it any other way needs the balance paid), `Canceled` |
+| `Payment Received` | `In Preparation`, `Canceled` |
+| `In Preparation` | `Ready for pick-up`, `Ready for delivery` |
+| `Ready for pick-up` | `Completed` (terminal, pickup flow) |
+| `Ready for delivery` | `In Transit`, `Canceled` |
+| `In Transit` | `Delivered` (terminal, delivery flow), `Canceled` |
+
+`GET /api/orders/next_statuses/<order_id>` returns the moves open to an order right now; `PATCH /api/orders/status/<order_id>` makes one. Payments move the status by themselves (full payment: `Payment Received`, invoice `Paid`; a partial payment on an order that allows it: `Deposit Received`, invoice `Pending`). Override routes (`override-status`, `override-items`, `override-address`) are for `ADMIN` and are audited. Item and delivery changes are allowed only while the order is `Draft`; `Delivered` and `Completed` block further edits and cancellation.
+
+`GET /api/orders/full/<order_id>` returns `{order, client, items, invoices, payments, summary}`: `items` are the priced lines (unit price, subtotal, discounts, taxes), and `summary` carries `pre_discount_total`, `discount_total`, `discounted_subtotal`, `taxable_subtotal`, `non_taxable_subtotal`, `tax`, `taxes[]`, `total_before_charge`, `charge_amount`, `charge_type`, `total_after_charge`, `tip_amount`, `payment_total`, `balance_due` and `currency`. Plain order reads return the stored order only. Delivery orders are priced by distance (geocoded address) and refused outside the tenant's delivery area; if geocoding fails the tenant's default delivery fee applies. Tip and discount lines (`item_id` `tip` and `discount`) are sentinel lines: the tip has one entry point (`PUT /api/orders/update/<id>/tip`), the discount sentinel is for staff only.
+
+### 10.3 Payments
+
+`POST /api/payments/create` records a payment against an order and invoice. The server computes the outcome (stage, invoice status, order status) and never trusts the client's `payment_stage`. It refuses a dead order or invoice (`409`), and a repeated gateway `transaction_number` (`409`, `error_code` `duplicate_transaction`), atomically. Email notifications to the business and the customer are fire-and-forget: their failure never fails the payment. A storefront call with an order-view token of scope `pay` may only record `Helcim` or `Square` payments (forced `payment_method` `Online`). Refunds: `DELETE /api/payments/refund/<payment_id>` and `POST /api/payments/refund/manual/<payment_id>` (cash, Square, e-transfer, internal; no gateway call). Allowed `payment_source` values: `Helcim`, `Square`, `Cash`, `E-Transfer`, `Internal`.
+
+### 10.4 Pay link and payment intent (customer pays a balance)
+
+1. Staff mint a link token: `GET /api/pay-link/<invoice_id>/token?exp=<unix>` (admin key only; refuses a dead order or invoice). Only the newest token per invoice is valid.
+2. The storefront reads `GET /api/pay-link/<invoice_id>` (storefront key + `X-Pay-Link-Token`) for the amount due.
+3. Before charging, `POST /api/pay-link/<invoice_id>/intent` returns a short-lived `intent_token` for the chosen amount (checked against the tenant's minimum-deposit rule: `BELOW_MINIMUM_DEPOSIT`, `AMOUNT_NOT_ALLOWED`, `OVER_BALANCE`).
+4. After the gateway charge, `POST /api/pay-link/<invoice_id>/payments` records it with the `transaction_number` and the `intent_token`. The link token is consumed by a successful payment (single use); a failed payment frees it for a retry. A payment whose amount does not match its intent is recorded and flagged `needs_review` for staff, not refused after the money moved.
+
+### 10.5 Inventory and stock counts (feature `inventory`)
+
+Stock is tracked per item **option** (`track_inventory`, `quantity_on_hand` read-only, `low_stock_threshold`). The count only moves through the append-only ledger (`/api/inventory/stock-movements`): orders write `sale` and `return` rows by themselves, staff write `restock`, `lost`, `damaged`, `expired`, `adjustment`, `write_off`, `theft` (reason required except for `restock`). With `settings.inventory.block_on_insufficient_stock` an order asking for more than is on hand is `409 INSUFFICIENT_STOCK` (`data.short[]`), decided atomically so two simultaneous orders cannot both take the last unit; an order line for an item with `is_available: false` is `422 ITEM_UNAVAILABLE` whether or not the feature is on. Turning tracking on needs `initial_quantity` (the opening count). `POST /api/orders/release-stale-drafts` cancels Draft orders untouched for `inventory.draft_hold_days` that hold stock. Stock counts (`/api/inventory/counts`) record who counted, when, and per option expected versus counted; each difference is signed off by a signed-in staff user with a decision (`write_off`, `lost`, `damaged`, `expired`, `theft` for a shortage; `found`, `unrecorded_restock` for a surplus; `count_error` for either), which writes the movement. With `inventory.count_signoff_by_other` the signer must differ from the counter.
+
+## 11. Known quirks (kept for compatibility)
+
+- The order record's override history field is spelled **`ovverride`** (sic) in answers. It is part of the stored shape; do not rely on a corrected spelling until a MAJOR change says so.
+- Several record fields in answers are declared as free JSON (`any JSON` in the reference tables) because the record carries nested structures; the recorded example under each route shows the real shape.
+- `GET /api/stats/...` report routes validate their date filters but have no typed record; see the Analytics notes.
+- Old-style routes under `/api/users` validate by hand rather than through a declared schema, so their body tables in the reference are empty; the notes under "Staff users" list their fields.

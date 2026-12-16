@@ -111,7 +111,8 @@ python3 tests/test_discount_handler.py          # discount_management on BaseHan
 python3 tests/test_client_handler.py            # client_management on BaseHandler: CRUD, duplicate hint, merge (rollback), notes, store credit, roles, isolation (moto)
 python3 tests/test_invoice_handler.py           # invoices_management: create (order token), list filters, narrow update, status, resync, reconcile, soft delete / purge, roles (moto)
 python3 tests/test_payment_handler.py           # payment_management: create cascade, derived token, duplicate transaction, refunds, cancel/failed, store credit, roles, isolation (moto)
-python3 tests/test_api_contract_routes.py       # API_CONTRACT.md lists every method and alias of every mounted resource (offline)
+python3 tests/test_api_contract_v2.py           # API_CONTRACT_V2.md is up to date with the code (offline)
+python3 tests/test_api_contract_routes.py       # API_CONTRACT.md (frozen V1) lists every method and alias of every mounted resource (offline)
 ```
 
 Live checks against the **deployed test function and real DynamoDB** (Phase 3 record 3.D9). They need
@@ -1078,7 +1079,9 @@ The following were removed during cleanup — do not recreate them:
 
 ## API Contract Sync
 
-`API_CONTRACT.md` in this repo is the source of truth. **After every new endpoint or any change to an existing endpoint's request/response shape**, copy the updated file to this backend's consumer repo:
+**`API_CONTRACT_V2.md` (document version `V2-MAJOR.MINOR.PATCH`, from `V2-0.0.1`) is now the contract.** It is generated: run `python3 scripts/build_contract.py` (routes, roles, schemas from the code; hand-written text in `docs/contract_v2/overview.md` and `docs/contract_v2/notes/*.md`; recorded examples in `docs/contract_v2/examples.json`, refreshed by running `tests/test_postman_collections.py` with `CAPTURE_EXAMPLES=<file>` (then copy it over `docs/contract_v2/examples.json`, credentials already redacted)). `tests/test_api_contract_v2.py` fails when the file is stale. After any API change: rebuild, bump the version table in the overview (MAJOR breaking, MINOR additive, PATCH text only), and copy `API_CONTRACT_V2.md` to the consumer repos. What consumers must do: `docs/CONSUMER_UPDATE_V2.md`. `API_CONTRACT.md` below is frozen at 7.40 and no longer copied.
+
+Legacy V1 rules (frozen file): `API_CONTRACT.md` in this repo was the source of truth. **After every new endpoint or any change to an existing endpoint's request/response shape**, copy the updated file to this backend's consumer repo:
 
 ```
 nahoana-core-front/API_CONTRACT.md   (../nahoana-core-front)

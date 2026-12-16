@@ -1,0 +1,1 @@
+Delivery prices come from the tenant's delivery settings (base price, price per km, free-delivery threshold, maximum distance, default fee when geocoding fails). Distance is measured from the tenant's store address to the geocoded delivery address; beyond the maximum distance the order is refused. Delivery tax follows the tenant's tax settings.

@@ -1,0 +1,1 @@
+A market is a pickup or sales location. Its address is geocoded once on create and again on update only when the address fields changed (civic number, street, town, postal code, province, country); a failed lookup leaves the market without coordinates. Orders keep the market coordinates from the time they were placed: changing a market does not move existing orders.
