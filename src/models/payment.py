@@ -110,6 +110,11 @@ class Payment(BaseModel):
         transaction_idempotency_key=None, #A UUID-formatted idempotency key. Accepted format is 25-36 alphanumeric characters (including '-' and '_').
         transaction_gateway_detail=None, # will store as an object the gateway transaction detail
         #while safely avoiding duplicate transactions
+        needs_review=False,  # recorded, but staff should look at it (money moved against the payment rules; see payment_intent.py)
+        review_reason=None,
+        review_note=None,
+        reviewed_at=None,
+        intent_id=None,  # the payment intent this charge was made under, when it carried one
     ):
         # Owning tenant: always the request's tenant, never a payload value.
         # Set once; see BaseModel.current_tenant_id() / __setattr__.
@@ -140,6 +145,11 @@ class Payment(BaseModel):
         )
         self.created_at = Created_at or datetime.now()
         self.updated_at = Updated_at or datetime.now()
+        self.needs_review = bool(needs_review)
+        self.review_reason = review_reason or None
+        self.review_note = review_note or None
+        self.reviewed_at = reviewed_at or None
+        self.intent_id = intent_id or None
 
     # @classmethod
     # def from_order(cls, payment_id, order_id, payment_type, transaction_number, payment_datetime=None, status="Completed", notes=None):
@@ -183,6 +193,11 @@ class Payment(BaseModel):
             "payment_method": self.payment_method,
             "notes": self.notes,
             "parent_payment_id": self.parent_payment_id,
+            "needs_review": self.needs_review,
+            "review_reason": self.review_reason,
+            "review_note": self.review_note,
+            "reviewed_at": self.reviewed_at,
+            "intent_id": self.intent_id,
             "created_at": self.created_at.isoformat() if self.created_at else None,
             "updated_at": self.updated_at.isoformat() if self.updated_at else None,
         }
@@ -216,6 +231,11 @@ class Payment(BaseModel):
             notes=data.get("notes"),
             parent_payment_id=data.get("parent_payment_id"),
             transaction_gateway_detail = data.get("transaction_gateway_detail"),
+            needs_review=data.get("needs_review", False),
+            review_reason=data.get("review_reason"),
+            review_note=data.get("review_note"),
+            reviewed_at=data.get("reviewed_at"),
+            intent_id=data.get("intent_id"),
             Created_at=(
                 datetime.fromisoformat(data["created_at"])
                 if data.get("created_at")

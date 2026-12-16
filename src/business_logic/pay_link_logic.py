@@ -6,6 +6,7 @@ import logging
 import time
 from decimal import Decimal
 
+from src.business_logic import payment_intent, payment_schedule
 from src.business_logic.payment_logic import PaymentLogic
 from src.config.config import config
 from src.dao.client_dao import ClientDAO
@@ -15,6 +16,7 @@ from src.dao.pay_link_consumption_dao import PayLinkConsumptionDAO
 from src.exceptions import AppError, Conflict, Forbidden, NotFound, PaymentRejectedError, ValidationFailed
 from src.models.constants import PaymentMethod, PaymentType
 from src.models.pay_link_consumption import PayLinkConsumption
+from src.utils import metrics
 from src.utils.pay_link_access_control import mint_pay_link_token
 
 logger = logging.getLogger(__name__)
@@ -56,11 +58,25 @@ def public_view(invoice):
     if not order:
         raise Forbidden("Forbidden")
     client = ClientDAO.get({"client_id": invoice.client_id}) if invoice.client_id else None
+    invoice_dict = invoice.to_dict()
+    schedule = payment_schedule.for_invoice(invoice_dict, order)
     return {
-        "invoice": {"invoice_number": invoice.invoice_number, "balance_due": invoice.to_dict()["balance_due"], "status": invoice.status},
+        "invoice": {"invoice_number": invoice.invoice_number, "balance_due": invoice_dict["balance_due"], "status": invoice.status},
+        # What the payer's page needs to offer the right amount: the instalments, which is next and what is due on it.
+        "payment_schedule": {k: schedule[k] for k in ("paid_percent", "instalments", "next", "minimum_deposit", "overdue", "overdue_amount") if k in schedule} if schedule else None,
         "order": {"order_id": order.order_id, "allow_partial_payment": order.allow_partial_payment, "status": order.status},
         "client": {"first_name": client.first_name, "last_name": client.last_name, "email": client.email} if client else None,
     }
+
+
+def intent(invoice, amount):
+    """May `amount` be charged now? An intent token if so, 422 with the reason if not (payment_intent.py). Charges nothing."""
+    order = OrderDAO.get({"order_id": invoice.order_id})
+    if not order:
+        raise Forbidden("Forbidden")
+    if not PaymentLogic.is_payable(order, invoice):
+        raise Conflict("This invoice is no longer payable")
+    return payment_intent.issue(invoice, order, amount)
 
 
 def pay(invoice, exp, data):
@@ -93,10 +109,14 @@ def pay(invoice, exp, data):
     if not reserved:
         raise Forbidden("Forbidden")
 
+    # The money has already moved, so nothing below refuses the payment: a charge that breaks the tenant's amount rules, or that
+    # carries a missing / wrong / used / expired intent, is recorded and flagged for staff (payment_intent.py).
+    review_reason, intent_id, burned = payment_intent.assess(invoice, order, data["amount"], data.get("intent_token"))
     payment_data = {
         "order_id": invoice.order_id, "invoice_id": invoice.invoice_id, "total": str(applied),
         "payment_type": data.get("payment_type") or PaymentType.CREDIT_CARD, "payment_method": PaymentMethod.ONLINE,
         "payment_source": data["payment_source"], "transaction_number": transaction_number, "client_id": invoice.client_id,
+        "needs_review": bool(review_reason), "review_reason": review_reason, "intent_id": intent_id,
     }
     for field in FORWARDED:          # only when sent, so absent keys keep Payment.from_dict's own defaults
         if data.get(field) is not None:
@@ -105,8 +125,12 @@ def pay(invoice, exp, data):
         payment, invoice, order = PaymentLogic.create_payment(payment_data, order, invoice)
     except Exception as e:
         PayLinkConsumptionDAO.hard_delete(key)        # the charge never landed: release the link
+        payment_intent.release(burned)                # ... and the intent
         if not isinstance(e, (PaymentRejectedError, AppError)):
             logger.error("pay-link payment failed: %s", e, exc_info=True)
         raise
     PayLinkConsumptionDAO.save(PayLinkConsumption(invoice_id=invoice.invoice_id, exp=exp, payment_id=payment.payment_id))
+    if review_reason:
+        logger.warning("payment %s recorded and flagged for review: %s", payment.payment_id, review_reason)
+        metrics.emit("PaymentNeedsReview")
     return payment, InvoiceDAO.get({"invoice_id": invoice.invoice_id})

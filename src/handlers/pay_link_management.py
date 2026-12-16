@@ -6,6 +6,7 @@ src/business_logic/pay_link_logic.py.
 
   GET  /api/pay-link/<invoice_id>/token?exp=   mint a token (staff or the tenant admin key; not the storefront key)
   GET  /api/pay-link/<invoice_id>              what the payer's page shows (storefront key + token)
+  POST /api/pay-link/<invoice_id>/intent       ask whether an amount may be charged, before the gateway charge (storefront key + token)
   POST /api/pay-link/<invoice_id>/payments     pay through the link, once (storefront key + token)
 
 The two storefront routes declare no staff role: they are customer routes (NON_STAFF_ROUTES).
@@ -40,10 +41,15 @@ class PayLinkPayment(Schema):
     status = Enum(PaymentStatus, nullable=True)
     notes = Str(max_length=2000, nullable=True)
     transaction_gateway_detail = Raw(nullable=True)
+    intent_token = Str(max_length=200, nullable=True)     # from POST /<invoice_id>/intent, made before the gateway charge
     # sent by older callers, always taken from the link instead
     payment_method = Str(nullable=True)
     order_id = Str(nullable=True)
     invoice_id = Str(nullable=True)
+
+
+class PayIntent(Schema):
+    amount = Money(required=True, min=0)
 
 
 pay_link_management = NhBlueprint("pay_link_management", __name__)
@@ -71,6 +77,13 @@ async def mint_token(invoice_id):
 async def get_pay_link_invoice(invoice_id):
     invoice, _ = _authorized(invoice_id)
     return await ok(pay_link_logic.public_view(invoice), "Pay-link invoice retrieved")
+
+
+@pay_link_management.route("/<invoice_id>/intent", methods=["POST"], ecom=True, operation="pay_link.intent")
+async def create_payment_intent(invoice_id):
+    invoice, _ = _authorized(invoice_id)
+    data = await parse_body(PayIntent)
+    return await created(pay_link_logic.intent(invoice, data["amount"]), "Payment intent issued")
 
 
 @pay_link_management.route("/<invoice_id>/payments", methods=["POST"], ecom=True, operation="pay_link.pay")

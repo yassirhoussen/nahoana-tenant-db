@@ -12,6 +12,9 @@
 
 | Version | Date | Author | Summary |
 |---|---|---|---|
+| 7.38 | 2026-12-16 | Romy Lai (yha) | **Payment intent and payments flagged for review.** New `POST /api/pay-link/<invoice_id>/intent` (storefront key + `X-Pay-Link-Token`): asks whether an amount may be charged, before the gateway charge, and returns a short-lived single-use `intent_token` (`422` `BELOW_MINIMUM_DEPOSIT` / `AMOUNT_NOT_ALLOWED` / `OVER_BALANCE` with the reason in `data`). `POST /pay-link/<invoice_id>/payments` accepts optional `intent_token`; a payment that breaks the tenant's amount rule, or whose intent is missing/invalid/used, is **recorded anyway** and flagged. New `Payment` fields `needs_review`, `review_reason`, `review_note`, `reviewed_at`, `intent_id`. New staff routes `GET /api/payments/review`, `POST /api/payments/review/<payment_id>/resolve`. New tenant setting `partial_payment.intent_rule` (`minimum_deposit` default, or `instalment_or_balance`). Additive. |
+| 7.37 | 2026-12-16 | Romy Lai (yha) | **Instalment due dates and overdue.** New tenant flag `features.payment_due_dates` (off by default; only on when `partial_payment` is on) and setting `partial_payment.due_days_before` (default `["order", 7, 2]`). With the flag on, each instalment of `payment_schedule` (invoice reads, pay-link read) carries `due_date`, `due_basis`, `overdue_from`, `overdue`, `days_overdue`, and the schedule `overdue` / `overdue_amount`; `next` carries `due_date`, `overdue`, `days_overdue`. Additive; absent with the flag off. |
+| 7.36 | 2026-12-16 | Romy Lai (yha) | **Partial-payment instalment schedule.** `payment_schedule` on `GET /invoices/id/<id>`, `GET /invoices/order/<order_id>` and the pay-link read (`GET /pay-link/<invoice_id>`, narrow form); `partial_payment.prep_gate_percent` now enforced on `Deposit Received` to `In Preparation`; `partial_payment.min_order_value` now enforced when partial payment is turned on or an order is created with it. Additive: no existing field changed. |
 | 7.35 | 2026-12-16 | Romy Lai (yha) | **Two tenant feature flags, off by default:** `features.multi_category` (an item in more than one category) and `features.shared_customization_groups` (a library group offered to more than one item or category). Off: the writes that would do it answer `403 FEATURE_DISABLED`; data that already exists stays and is read as before. `GET /tenants/current` `features` carries both. A tenant that used either on 7.34 must set the flag on. |
 | 7.34 | 2026-12-16 | Romy Lai (yha) | **Item in several categories; groups offered by a category.** Item: `category_ids` (create/update), `category_ids`/`categories`/`extra_categories` on reads, own `sort_order` per category, `GET /list/category/<id>` lists every member (an existing empty category answers an empty list, not `404`), `PUT /update/category` takes `category_ids` + `action` (the legacy `category_id` body still moves). A `category`-scope discount matches any of the item's categories. Library phase 2: `Category.customization_group_ids`, `PUT /api/categories/<id>/customization-groups`, `PUT /api/items/<id>/excluded-customization-groups`, `from_category` on item groups, `categories` and `via_category` in `usage`. `category_id` and `sort_order` keep meaning the primary category. |
 | 7.33 | 2026-12-16 | Romy Lai (yha) | **Embedded customization groups removed.** `Item.customization_groups` is no longer stored: every group is a library record. Read shape unchanged (`customization_groups[]`, each with `library: true` and `option_ids`). An inline `customization_groups[]` in an item create/update body is still accepted and creates linked library groups. The migration script was removed (nothing to migrate). Postman collections added: customization-groups, users, audit, tenants. |
@@ -797,7 +800,7 @@ Toggle the `allow_partial_payment` flag on an order.
 { "allow_partial_payment": true }
 ```
 
-**Guard:** Only settable while the order is in `Draft` or `Payment Received` status. Returns `400` if attempted on orders in other statuses.
+**Guard:** Only settable while the order is in `Draft` or `Payment Received` status. Returns `400` if attempted on orders in other statuses. Turning it **on** also needs the order total to reach the tenant's `partial_payment.min_order_value` (7.36; `0` = any order): `400` "Partial payment needs an order of at least ..." otherwise. The same check runs on `POST /orders/create` with `allow_partial_payment: true`. Turning it off is always allowed.
 
 **Response `200`**
 ```json
@@ -2442,7 +2445,7 @@ Update multiple discounts. Each entry must include `discount_id`. Failed entries
 
 **Prefix:** `/api/payments`
 
-**Since 7.19** (docs/new/CLIENT_INVOICE_PAYMENT_HANDLERS.md): only `GET /list`, `/id/<id>` and the lookups are standard verbs; every write is an endpoint. A list also takes `?invoice_id=`, `?client_id=`, `?payment_type=`, `?payment_source=`, `?payment_stage=`, `?q=` (transaction number or ids), `?sort=<created_at|payment_datetime|status|total>&order=asc|desc`, and refuses unknown query parameters; lookups `GET /invoice_id/<id>` (alias `/invoice/<id>`), `/transaction_number/<n>`, `/status/<s>`. Roles: every route MANAGER, as before. `POST /create` now refuses an unknown field, an amount `<= 0`, and an invoice that is not the order's (`400`); the amount is `amount` or `total`. `PUT /cancel/<id>` and `PUT /failed/<id>` work (they answered `500` always) and only apply to a `Pending` payment (`409` otherwise). `redeem-credit` also answers `409` for a dead invoice and `400` for an invoice of another order. Records no longer carry `tenant_id` or the constructor spellings `PaymentMethod`, `Created_at`, `Updated_at`.
+**Since 7.19** (docs/new/CLIENT_INVOICE_PAYMENT_HANDLERS.md): only `GET /list`, `/id/<id>` and the lookups are standard verbs; every write is an endpoint. A list also takes `?invoice_id=`, `?client_id=`, `?payment_type=`, `?payment_source=`, `?payment_stage=`, `?q=` (transaction number or ids), `?sort=<created_at|payment_datetime|status|total>&order=asc|desc`, and refuses unknown query parameters; lookups `GET /invoice_id/<id>` (alias `/invoice/<id>`), `/transaction_number/<n>`, `/status/<s>`. Roles: every route MANAGER, as before. `POST /create` now refuses an unknown field, an amount `<= 0`, and an invoice that is not the order's (`400`); the amount is `amount` or `total`. `GET /review` lists payments flagged `needs_review` (7.38) and `POST /review/<payment_id>/resolve` clears one with a `note`. `PUT /cancel/<id>` and `PUT /failed/<id>` work (they answered `500` always) and only apply to a `Pending` payment (`409` otherwise). `redeem-credit` also answers `409` for a dead invoice and `400` for an invoice of another order. Records no longer carry `tenant_id` or the constructor spellings `PaymentMethod`, `Created_at`, `Updated_at`.
 
 **Route table: every method and every URL, aliases included.** A BFF may call any of these, so none is ever left out (`scripts/route_table.py` prints this table; `tests/test_api_contract_routes.py` fails when it is out of date). A row with an *Alias of* is another URL for the same view; a PUT and its POST twin behave identically; *Deprecated* routes still work and answer `Deprecation` / `Link` headers (`GET /api/versions` lists them).
 
@@ -2457,6 +2460,8 @@ Update multiple discounts. Each entry must include `discount_id`. Failed entries
 | POST | `/api/payments/redeem-credit` | MANAGER | no |  |  |
 | DELETE | `/api/payments/refund/<payment_id>` | MANAGER | no |  |  |
 | POST | `/api/payments/refund/manual/<payment_id>` | MANAGER | no |  |  |
+| GET | `/api/payments/review` | MANAGER | no |  |  |
+| POST | `/api/payments/review/<payment_id>/resolve` | MANAGER | no |  |  |
 | GET | `/api/payments/id/<value>` | MANAGER | no | `/api/payments/<field>/<value>` |  |
 | GET | `/api/payments/invoice/<value>` | MANAGER | no | `/api/payments/<field>/<value>` |  |
 | GET | `/api/payments/invoice_id/<value>` | MANAGER | no | `/api/payments/<field>/<value>` |  |
@@ -2836,6 +2841,10 @@ Redeem store credit toward an invoice. **Atomic:** creates both a Payment record
 ---
 
 ## 8. Invoices
+
+**Payment schedule (7.36; `docs/PARTIAL_PAYMENT_SCHEDULE_REQUEST.md`).** `GET /api/invoices/id/<id>` and `GET /api/invoices/order/<order_id>` carry `payment_schedule`, derived on every read from the invoice total, what has been paid and the tenant's `settings.partial_payment.schedule` (percentages summing to 100; default 30, 30, 40); nothing is stored. It is `null` when the order does not allow partial payment or `features.partial_payment` is off. Shape: `{total, paid, balance_due, paid_percent, instalments: [{number, percent, amount, due_cumulative, status}], next: {number, amount_due} | null, minimum_deposit, prep_gate: {percent, met}}`. An instalment is `paid` once the amount paid reaches its cumulative target (so a payer who pays more than the next instalment, or in uneven amounts, is placed correctly), `partial` when it is the next one and partly covered, `next` when it is the next one and untouched, `upcoming` after that; the last instalment absorbs cent rounding. `minimum_deposit` is `partial_payment.min_deposit_percent` of the total before the first payment, else `0.00` (it is not enforced on a payment: a gateway has already charged when the payment is recorded, so a caller offers at least this amount). The schedule has no due dates: when to remind a payer is the caller's business. **Preparation gate:** with `partial_payment.prep_gate_percent` above 0, `PATCH /orders/status/<id>` to `In Preparation` from `Deposit Received` is refused (`400`) until that share of the invoice is paid (`0` = no gate). Payment lists keep `status` and `payment_stage` on every payment. A deposit can be refunded while the order is at `Deposit Received` (already allowed by the refund routes).
+
+**Due dates and overdue (7.37).** With the tenant feature `features.payment_due_dates` on (it can only be on when `features.partial_payment` is on; settings validation refuses it otherwise, and the schedule is `null` when partial payment is off), each instalment in `payment_schedule.instalments[]` also carries `due_date` (ISO date or `null`), `due_basis` (`order`, `delivery_date` or `no_delivery_date`), `overdue_from` (the first day it counts as late), `overdue` (boolean) and `days_overdue`; the schedule has `overdue` (any instalment late) and `overdue_amount` (what should have been paid by now and is not: the running target of the last overdue instalment less what is paid), and `next` also carries `due_date`, `overdue`, `days_overdue`. The dates are **estimates** from `settings.partial_payment.due_days_before` (one entry per instalment; default `["order", 7, 2]` for every tenant): `"order"` = the day the order was placed, a number = that many days before the order's `delivery_date` (the delivery or pick-up date), never earlier than the day it was placed; with no `delivery_date` the dated instalments have `due_date: null` and are never overdue. A list shorter than the schedule repeats its last entry. "Late" means the tenant's today (`locale.timezone`) is after the due date and the instalment is not paid. With the flag off none of these fields is present. Nothing is stored or sent: reminders are a future scheduled job (`docs/FUTURE_RELEASES.md`).
 
 **Prefix:** `/api/invoices`
 
@@ -4598,6 +4607,7 @@ HTTP status is `500` only when `errors[]` is non-empty. Successfully processed t
 | Method | URL | Min. role | Storefront key | Alias of | Deprecated |
 |---|---|---|---|---|---|
 | GET | `/api/pay-link/<invoice_id>` | none (not for staff) | yes |  |  |
+| POST | `/api/pay-link/<invoice_id>/intent` | none (not for staff) | yes |  |  |
 | POST | `/api/pay-link/<invoice_id>/payments` | none (not for staff) | yes |  |  |
 | GET | `/api/pay-link/<invoice_id>/token` | MANAGER | no |  |  |
 <!-- /route-table -->
@@ -4642,6 +4652,24 @@ token is ever valid.
 
 ---
 
+### POST `/<invoice_id>/intent` (7.38)
+
+Asks, **before the gateway charges**, whether an amount may be charged now (`docs/PAYMENT_INTENT_MINIMUM_DEPOSIT_PROPOSAL.md`). A payment is recorded after the gateway has already taken the money, so an amount rule cannot be enforced at recording time; this is the pre-charge check. Charges nothing and does not consume the pay link.
+
+**Auth:** ecom key + `X-Pay-Link-Token` (same generic `403` as the other pay-link routes). **Body:** `{ "amount": "30.00" }`.
+
+**Rule** (`settings.partial_payment.intent_rule`): `minimum_deposit` (default for every tenant): the first payment of a plan is at least `minimum_deposit`, and nothing exceeds `balance_due`. `instalment_or_balance` (tenant choice): also, every payment is the next instalment's `amount_due` or the whole balance. The whole balance is always allowed; an order that does not allow partial payment can only be paid in full.
+
+**Response `201`** `{ "data": { "intent_token": "<exp>~<amount>~<nonce>~<hmac>", "amount": "30.00", "expires_in": 900 } }`. Treat the token as opaque. It is valid for `PAYMENT_INTENT_TTL_SECONDS` (default 15 min), for this invoice and this exact amount, and once.
+**Response `422`** `error_code` `BELOW_MINIMUM_DEPOSIT` (`data.minimum`), `AMOUNT_NOT_ALLOWED` (`data.allowed`: the amounts that would work) or `OVER_BALANCE` (`data.balance_due`). Do not charge the gateway.
+**Response `400`** amount `<= 0`. **`409`** invoice no longer payable.
+
+Integration guide for the shop front and the admin console: `docs/PAYMENT_INTENT_INTEGRATION_GUIDE.md`.
+
+**Recording with an intent.** Send the token as `intent_token` on `POST /<invoice_id>/payments` after charging exactly that amount. The payment is **never refused** for a review reason (the money has moved); instead it is recorded and flagged: `needs_review: true` with `review_reason` `intent_invalid` (forged, expired, another invoice), `intent_mismatch` (charged amount differs from the intent), `intent_reused`, or, with no token, `below_minimum_deposit` / `not_an_allowed_amount` when the amount breaks the rule. A compliant charge with no token is recorded unflagged, so an older storefront keeps working. Flagged payments are listed by `GET /api/payments/review` (MANAGER) and cleared with `POST /api/payments/review/<payment_id>/resolve` `{ "note": "..." }` (`409` if not flagged, `404` unknown); the reason stays on the record, with `review_note` and `reviewed_at`. Each flagged payment emits the `PaymentNeedsReview` metric.
+
+---
+
 ### GET `/<invoice_id>`
 
 Read-only, narrow invoice/order/client snapshot for the pay-balance page.
@@ -4659,10 +4687,19 @@ indicates which check failed.
   "data": {
     "invoice": { "invoice_number": "INV-1234", "balance_due": "45.00", "status": "Sent" },
     "order": { "order_id": "orders_abc", "allow_partial_payment": true, "status": "Payment Received" },
-    "client": { "first_name": "Jane", "last_name": "Doe", "email": "jane@example.com" }
+    "client": { "first_name": "Jane", "last_name": "Doe", "email": "jane@example.com" },
+    "payment_schedule": {
+      "paid_percent": "30.00",
+      "instalments": [ { "number": 1, "percent": "30", "amount": "30.00", "due_cumulative": "30.00", "status": "paid" },
+                       { "number": 2, "percent": "30", "amount": "30.00", "due_cumulative": "60.00", "status": "next" },
+                       { "number": 3, "percent": "40", "amount": "40.00", "due_cumulative": "100.00", "status": "upcoming" } ],
+      "next": { "number": 2, "amount_due": "30.00" },
+      "minimum_deposit": "0.00"
+    }
   }
 }
 ```
+`payment_schedule` (7.36) is `null` unless the order allows partial payment and the tenant has `features.partial_payment` on. The payer's page charges `next.amount_due` (or the whole `balance_due`); the first payment of a plan should be at least `minimum_deposit`.
 
 ---
 

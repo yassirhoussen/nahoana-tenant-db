@@ -4,7 +4,14 @@
 (Phase 1) and `sw-admin-console/docs/PARTIAL_PAYMENT_SCHEDULE_DESIGN.md` (BFF-side
 design for the reminder email + signed pay-link).
 **Requested:** 2026-06-26
-**Status:** Design only — no implementation yet on either repo.
+**Status (2026-12-16): built in `nahoana-tenant-db`, everything in this repo.** The tenant's schedule is `settings.partial_payment.schedule`
+(not a BFF env var), so this repo computes it: `src/business_logic/payment_schedule.py` (`compute`, `for_invoice`, `paid_percent`), exposed as
+`payment_schedule` on the invoice reads and the pay-link read (contract 7.36), derived on every read and never stored. Stages are met by
+*cumulative amount paid* (not by counting payments), which also handles uneven and over-payments. Also enforced now: `prep_gate_percent`
+(refuse `In Preparation` until that share is paid) and `min_order_value` (partial payment only on orders of at least that value);
+`min_deposit_percent` is exposed as `minimum_deposit` but not enforced on a payment, because a gateway has already charged when the payment is
+recorded. Items 2 and 3 below were already in place when this was built (stage-aware receipt email; `Deposit Received` refundable) and the
+payment lists keep `status` / `payment_stage` (tested). Due dates and overdue were added the same day (flag `payment_due_dates`, setting `due_days_before`, contract 7.37): estimated from the order's delivery or pick-up date, computed on read, never stored. Not built, on purpose: the reminder emails and the scheduled job (they need a timer; a future release for the worker repo, `docs/FUTURE_RELEASES.md`). A way to refuse a too-small payment before the money moves is only a proposal: `docs/PAYMENT_INTENT_MINIMUM_DEPOSIT_PROPOSAL.md`. Tests: `tests/test_payment_schedule.py`.
 
 **Blocking precondition:** `feature/partial_payment` (Phase 1) is not yet merged
 to `main` as of this writing. This request assumes Phase 1 ships first — the

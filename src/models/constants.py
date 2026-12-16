@@ -249,6 +249,9 @@ class ErrorCode:
     LAST_ADMIN = "LAST_ADMIN"                # the change would leave the tenant without an active ADMIN
     API_VERSION_SUNSET = "API_VERSION_SUNSET"  # the API version in the URL was retired (410); data names the replacement
     API_ROUTE_RETIRED = "API_ROUTE_RETIRED"    # this route no longer exists in the requested version (410)
+    BELOW_MINIMUM_DEPOSIT = "BELOW_MINIMUM_DEPOSIT"  # a payment intent for less than the tenant's minimum deposit (data.minimum)
+    AMOUNT_NOT_ALLOWED = "AMOUNT_NOT_ALLOWED"        # a payment intent for an amount the tenant's rule does not allow (data.allowed)
+    OVER_BALANCE = "OVER_BALANCE"                    # a payment intent for more than the balance due
     VALIDATION_FAILED = "VALIDATION_FAILED"  # the body or query does not fit the route's schema; data.errors[] says where
     VERSION_CONFLICT = "VERSION_CONFLICT"    # If-Match no longer matches: the record changed since it was read (412); data.current_etag
     IF_MATCH_REQUIRED = "IF_MATCH_REQUIRED"  # this route insists on If-Match (428)

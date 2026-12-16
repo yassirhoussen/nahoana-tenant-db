@@ -29,7 +29,8 @@ def build():
         ),
         folder(
             "2. Read (GET /<field>/<value>, list)",
-            req("Get by id (ETag, balance_due, client_name)", "GET", "/api/invoices/id/{{invoice_id}}", expect=200, etag=True),
+            req("Get by id (ETag, balance_due, client_name, payment_schedule)", "GET", "/api/invoices/id/{{invoice_id}}", expect=200, etag=True,
+                tests=["pm.test(\"payment_schedule is present (null unless the order allows partial payment and the tenant has the feature)\", function () { pm.expect(pm.response.json().data).to.have.property(\"payment_schedule\"); });"]),
             req("Find by invoice number (unique)", "GET", "/api/invoices/invoice_number/{{invoice_number}}", expect=200),
             req("Find by status", "GET", "/api/invoices/status/Draft", expect=200),
             req("Find by status: invalid (400)", "GET", "/api/invoices/status/Weird", expect=400),

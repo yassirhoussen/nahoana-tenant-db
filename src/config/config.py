@@ -52,6 +52,7 @@ _DEFAULT_ECOM_ALLOWED_ROUTES = [
     # deliberately absent — admin-only, enforced by omission from this set.
     ["GET", "/api/pay-link/<invoice_id>"],
     ["POST", "/api/pay-link/<invoice_id>/payments"],
+    ["POST", "/api/pay-link/<invoice_id>/intent"],
 ]
 
 
@@ -143,6 +144,7 @@ config = {
     # fail-closed reason as the API keys above.
     "PAY_LINK_TOKEN_SECRET": os.getenv("PAY_LINK_TOKEN_SECRET"),
     "MAX_PAY_LINK_TTL_SECONDS": int(os.getenv("MAX_PAY_LINK_TTL_SECONDS", 30 * 24 * 60 * 60)),
+    "PAYMENT_INTENT_TTL_SECONDS": int(os.getenv("PAYMENT_INTENT_TTL_SECONDS", 15 * 60)),   # how long a payment intent can be used to record a charge
     # Signs/verifies the derived order-view link token (a second, read-only
     # form of X-Order-Token) — sw-db-lambda only, never shared with
     # sw-admin-console or sw-ecom-lambda. No default for the same

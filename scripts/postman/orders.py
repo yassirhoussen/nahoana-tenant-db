@@ -63,6 +63,13 @@ def build():
             req("Override the items: empty list (400)", "PUT", "/api/orders/{{order_id}}/override-items", expect=400, body={"items": []}),
         ),
         folder(
+            "4b. Partial payment (needs the tenant's partial_payment feature)",
+            req("Allow partial payment (min_order_value applies)", "PATCH", "/api/orders/{{order_id}}/partial-payment", expect=[200, 400],
+                body={"allow_partial_payment": True},
+                desc="400 when the order is under the tenant's partial_payment.min_order_value. The invoice read then carries payment_schedule."),
+            req("Turn it off (always allowed)", "PATCH", "/api/orders/{{order_id}}/partial-payment", expect=200, body={"allow_partial_payment": False}),
+        ),
+        folder(
             "5. Status, link, cancel",
             req("Mint an order-view link token", "GET", "/api/orders/{{order_id}}/link-token", expect=200, query={"exp": "{{exp}}", "scope": "read"}, save={"link_token": "data.token"}),
             req("Link token: unknown scope (400)", "GET", "/api/orders/{{order_id}}/link-token", expect=400, query={"exp": "{{exp}}", "scope": "root"}),

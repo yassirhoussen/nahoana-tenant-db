@@ -253,6 +253,8 @@ class OrderHandler(BaseHandler):
         order = self._order(order_id)
         if order.status not in (OrderStatus.DRAFT, OrderStatus.PAYMENT_RECEIVED):
             raise ValidationFailed(f"Cannot modify partial payment flag in {order.status} status. Only settable while Draft or Payment Received.")
+        if data["allow_partial_payment"]:
+            await order_service.check_partial_allowed(order)
         order_service.set_partial_payment(order, data["allow_partial_payment"])
         return await ok(self.dump_one(order), f"Partial payment flag set to {order.allow_partial_payment}")
 

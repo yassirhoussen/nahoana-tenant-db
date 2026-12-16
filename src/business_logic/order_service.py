@@ -8,6 +8,7 @@ import time
 from datetime import datetime
 from decimal import Decimal
 
+from src.business_logic import payment_schedule
 from src.business_logic.invoice_logic import InvoiceLogic
 from src.business_logic.order_logic import OrderLogic
 from src.config.config import config
@@ -220,6 +221,8 @@ async def create(data, *, is_admin):
         orderItems=items, delivery_date=data.get("delivery_date"), delivery_note=data.get("delivery_note"),
         delivery_method=method, discount_ids=discount_ids, allow_partial_payment=bool(data.get("allow_partial_payment")),
         source=data.get("source") or "in-store", access_token_hash=hash_access_token(token))
+    if order.allow_partial_payment:
+        await check_partial_allowed(order)
     save_audited(order, AuditType.RECORD_CREATED, {})
     metrics.emit("OrdersCreated")
     return order, token
@@ -365,6 +368,14 @@ def change_status(order, new_status, role=None):
         invoices = InvoiceDAO.get_by_secondary_key("OrderIdIndex", "order_id", order.order_id)
         if invoices:
             balance_due = invoices[0].to_dict().get("balance_due", "0")
+    if order.status == OrderStatus.DEPOSIT_RECEIVED and new_status == OrderStatus.IN_PREPARATION:
+        gate = current_settings().partial_payment.prep_gate_percent
+        if gate and Decimal(str(gate)) > 0:
+            invoices = InvoiceDAO.get_by_secondary_key("OrderIdIndex", "order_id", order.order_id)
+            share = payment_schedule.paid_percent(invoices[0].to_dict()) if invoices else Decimal(0)
+            if share < Decimal(str(gate)):
+                raise ValidationFailed(f"Preparation starts once {Decimal(str(gate)).normalize():f}% of the order is paid; "
+                                       f"{share.quantize(Decimal('0.01'))}% is paid so far.")
     if not OrderLogic.can_transition_status(order.status, new_status, balance_due=balance_due):
         if order.status == OrderStatus.DEPOSIT_RECEIVED and balance_due and Decimal(str(balance_due)) > 0:
             raise ValidationFailed(f"Cannot advance from Deposit Received. Order has outstanding balance of {format_money(balance_due)}. "
@@ -393,6 +404,15 @@ def override_items(order, items):
     order.updated_at = datetime.now()
     save_audited(order, AuditType.ORDER_EDITED, before)
     return order
+
+
+async def check_partial_allowed(order) -> None:
+    """Partial payment is for orders of at least the tenant's `partial_payment.min_order_value` (0 = any)."""
+    minimum = Decimal(str(current_settings().partial_payment.min_order_value or 0))
+    if minimum > 0:
+        total = Decimal(str((await OrderLogic.calculate_order_summary(order))["total_after_charge"]))
+        if total < minimum:
+            raise ValidationFailed(f"Partial payment needs an order of at least {format_money(minimum)}; this one is {format_money(total)}.")
 
 
 def set_partial_payment(order, allowed):

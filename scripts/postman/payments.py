@@ -95,6 +95,14 @@ def build():
             req("Refund: unknown payment (404)", "DELETE", "/api/payments/refund/payments_missing", expect=404),
         ),
         folder(
+            "6b. Payments flagged for review (a charge that broke the tenant's amount rule; docs/PAYMENT_INTENT_MINIMUM_DEPOSIT_PROPOSAL.md)",
+            req("List the flagged payments (200)", "GET", "/api/payments/review", expect=200),
+            req("Resolve needs a note (400)", "POST", "/api/payments/review/{{payment_id}}/resolve", expect=400, body={}),
+            req("Resolve a payment that is not flagged (409)", "POST", "/api/payments/review/{{payment_id}}/resolve", expect=409, body={"note": "checked"}),
+            req("Resolve: unknown payment (404)", "POST", "/api/payments/review/payments_missing/resolve", expect=404, body={"note": "x"}),
+            req("List with the storefront key (403)", "GET", "/api/payments/review", key="ecom_key", expect=403),
+        ),
+        folder(
             "7. Storefront key: refused",
             req("List with the storefront key (403)", "GET", "/api/payments/list", key="ecom_key", expect=403),
             req("Refund with the storefront key (403)", "DELETE", "/api/payments/refund/{{payment_id}}", key="ecom_key", expect=403),

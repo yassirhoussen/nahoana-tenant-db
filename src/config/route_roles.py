@@ -53,6 +53,7 @@ NON_STAFF_ROUTES = frozenset({
     ("GET", "/static/<path:filename>"),
     ("GET", "/api/pay-link/<invoice_id>"),
     ("POST", "/api/pay-link/<invoice_id>/payments"),
+    ("POST", "/api/pay-link/<invoice_id>/intent"),
     ("POST", "/api/notifications/inquiry"),
     ("GET", "/api/tracking/<order_id>"),
     ("GET", "/api/tracking/api/orders/<order_id>/tracking"),

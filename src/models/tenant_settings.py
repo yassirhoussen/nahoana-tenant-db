@@ -543,12 +543,13 @@ class FeatureSettings:
         "sort_order": (check.boolean, False),
         "multi_category": (check.boolean, False),
         "shared_customization_groups": (check.boolean, False),
+        "payment_due_dates": (check.boolean, False),
         "order_self_service_mode": (check.one_of(SelfServiceMode.ALL), False),
     }
 
     def __init__(self, customization=True, partial_payment=False, store_credit=False,
                  order_board=False, prep_sheet=False, order_calendar=False, sort_order=True,
-                 multi_category=False, shared_customization_groups=False,
+                 multi_category=False, shared_customization_groups=False, payment_due_dates=False,
                  order_self_service_mode=SelfServiceMode.PAY_ONLY):
         self.customization = customization
         self.partial_payment = partial_payment
@@ -559,6 +560,7 @@ class FeatureSettings:
         self.sort_order = sort_order
         self.multi_category = multi_category                              # an item may belong to several categories
         self.shared_customization_groups = shared_customization_groups    # one customization group may serve several items / categories
+        self.payment_due_dates = payment_due_dates                        # instalments carry due dates and overdue (needs partial_payment)
         self.order_self_service_mode = order_self_service_mode
 
     def to_dict(self):
@@ -572,6 +574,7 @@ class FeatureSettings:
             "sort_order": self.sort_order,
             "multi_category": self.multi_category,
             "shared_customization_groups": self.shared_customization_groups,
+            "payment_due_dates": self.payment_due_dates,
             "order_self_service_mode": self.order_self_service_mode,
         }
 
@@ -590,6 +593,11 @@ class FeatureSettings:
             custom = check.boolean(data["customization"]) if data.get("customization") not in (None, "") else True
             if sharing and not custom:
                 errors.append(f"{prefix}shared_customization_groups: needs {prefix}customization to be on")
+            # Due dates are for partial-payment plans: off unless partial_payment is on (its default is off).
+            due = check.boolean(data["payment_due_dates"]) if data.get("payment_due_dates") not in (None, "") else False
+            partial = check.boolean(data["partial_payment"]) if data.get("partial_payment") not in (None, "") else False
+            if due and not partial:
+                errors.append(f"{prefix}payment_due_dates: needs {prefix}partial_payment to be on")
         return errors
 
 
@@ -601,14 +609,24 @@ class PartialPaymentSettings:
         "min_order_value": (check.decimal(0), False),
         "prep_gate_percent": (check.decimal(0, 100), False),  # paid share required before preparation
         "schedule": (check.instalment_schedule, False),                  # instalment percentages, summing to 100
+        "due_days_before": (check.due_offsets, False),                   # when each instalment is due (features.payment_due_dates)
+        "intent_rule": (check.one_of(("minimum_deposit", "instalment_or_balance")), False),   # what a payment intent allows
     }
 
     def __init__(self, min_deposit_percent=Decimal("30"), min_order_value=Decimal("0"),
-                 prep_gate_percent=Decimal("0"), schedule=None):
+                 prep_gate_percent=Decimal("0"), schedule=None, due_days_before=None,
+                 intent_rule="minimum_deposit"):
         self.min_deposit_percent = min_deposit_percent
         self.min_order_value = min_order_value
         self.prep_gate_percent = prep_gate_percent
         self.schedule = schedule or [Decimal("30"), Decimal("30"), Decimal("40")]
+        # One entry per instalment: "order" = due when the order is placed, a number = days before the delivery / pick-up date.
+        # Default for every tenant: the deposit at order, the second a week before, the last two days before.
+        self.due_days_before = list(due_days_before or ["order", 7, 2])
+        # What a payment intent (a pre-charge check of the amount) allows. "minimum_deposit" (the default for every tenant): the first
+        # payment is at least the minimum deposit and no payment exceeds the balance. "instalment_or_balance": additionally every
+        # payment is the next instalment's amount or the whole balance.
+        self.intent_rule = intent_rule or "minimum_deposit"
 
     def to_dict(self):
         return {
@@ -616,6 +634,8 @@ class PartialPaymentSettings:
             "min_order_value": self.min_order_value,
             "prep_gate_percent": self.prep_gate_percent,
             "schedule": list(self.schedule),
+            "due_days_before": list(self.due_days_before),
+            "intent_rule": self.intent_rule,
         }
 
     @classmethod
@@ -626,7 +646,11 @@ class PartialPaymentSettings:
 
     @classmethod
     def validate(cls, data, prefix="partial_payment.", require_complete=True):
-        return check.validate_fields(cls, data, prefix, require_complete)
+        errors = check.validate_fields(cls, data, prefix, require_complete)
+        if isinstance(data, dict) and not errors and data.get("schedule") and data.get("due_days_before"):
+            if len(data["schedule"]) != len(data["due_days_before"]):
+                errors.append(f"{prefix}due_days_before: needs one entry per instalment ({len(data['schedule'])} in schedule)")
+        return errors
 
 
 class LinkSettings:

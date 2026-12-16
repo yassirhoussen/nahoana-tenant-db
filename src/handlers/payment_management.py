@@ -27,12 +27,13 @@ from src.business_logic.payment_logic import MANUAL_REFUND_SOURCES, PaymentLogic
 from src.dao.invoice_dao import InvoiceDAO
 from src.dao.order_dao import OrderDAO
 from src.dao.payment_dao import PaymentDAO
-from src.exceptions import Forbidden, NotFound, ValidationFailed
+from src.exceptions import Conflict, Forbidden, NotFound, ValidationFailed
 from src.handlers.base_handler import BaseHandler, endpoint
 from src.models.constants import ErrorCode, PaymentMethod, PaymentSource, PaymentStage, PaymentStatus, PaymentType, UserRole
 from src.models.payment import Payment
 from src.utils.access_control import order_access_allowed
 from src.utils.features import require_feature
+from src.utils.list_query import ListQuery
 from src.utils.lookup import Lookup
 from src.utils.request_schema import parse_body
 from src.utils.response import created, ok
@@ -77,6 +78,10 @@ class ManualRefund(Schema):
 
 class RefundBody(Schema):
     reason = Str(max_length=500, nullable=True)
+
+
+class ResolveReview(Schema):
+    note = Str(required=True, allow_blank=False, max_length=1000)     # what staff did about it (topped up, refunded, accepted)
 
 
 class RedeemCredit(Schema):
@@ -174,6 +179,33 @@ class PaymentHandler(BaseHandler):
         payload["total"] = str(amount)
         payment, _, _ = PaymentLogic.create_payment(payload, order, invoice)
         return await created(self.response_schema.dump(payment), "payment record create successfully")
+
+    # ----- payments recorded against the tenant's amount rules (src/business_logic/payment_intent.py) ------
+
+    @endpoint("/review", methods=["GET"], operation="payments.review_list")
+    async def review_list(self):
+        """Payments flagged `needs_review` and not yet resolved: the money moved, so each is recorded and waits for staff."""
+        query = ListQuery.parse(request.args, searchable=self.searchable, filters=self.filters,
+                                sortable=self.sortable, default_sort=self.default_sort, extra=self.list_params)
+        if query.errors:
+            return await self._invalid(query.errors)
+        return await self._page([p for p in self.records() if p.needs_review], query)
+
+    @endpoint("/review/<payment_id>/resolve", methods=["POST"], operation="payments.review_resolve")
+    async def review_resolve(self, payment_id):
+        """Clear a payment's review flag with a note of what was done; the reason stays on the record."""
+        data = await parse_body(ResolveReview)
+        payment = self.dao.get({"payment_id": payment_id})
+        if not payment:
+            raise NotFound("Payment not found")
+        if not payment.needs_review:
+            raise Conflict("This payment is not waiting for review")
+        before = self.audit_snapshot(payment)
+        payment.needs_review = False
+        payment.review_note = data["note"]
+        payment.reviewed_at = datetime.now().isoformat()
+        self.save_audited(payment, "update", before)
+        return await ok(self.response_schema.dump(payment), "Payment review resolved")
 
     # ----- reversing money --------------------------------------------------------------------------------
 

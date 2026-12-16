@@ -20,6 +20,7 @@ from datetime import date
 
 from quart import g, request
 
+from src.business_logic import payment_schedule
 from src.business_logic.invoice_logic import InvoiceLogic
 from src.dao.client_dao import ClientDAO
 from src.dao.invoice_dao import InvoiceDAO
@@ -96,7 +97,15 @@ class InvoiceHandler(BaseHandler):
             raise Forbidden("Unauthorized")
 
     def dump_one(self, invoice):
-        return {**super().dump_one(invoice), "client_name": self._names([invoice]).get(invoice.client_id, "")}
+        shown = {**super().dump_one(invoice), "client_name": self._names([invoice]).get(invoice.client_id, "")}
+        return self._with_schedule(shown, invoice)
+
+    @staticmethod
+    def _with_schedule(shown: dict, invoice, order=None) -> dict:
+        """`payment_schedule`: the instalments and what is next, for an order that allows partial payment (else null)."""
+        if order is None and invoice.order_id:
+            order = OrderDAO.get({"order_id": invoice.order_id})
+        return {**shown, "payment_schedule": payment_schedule.for_invoice(invoice.to_dict(), order)}
 
     def mark_deleted(self, invoice):
         invoice.status = InvoiceStatus.CANCELLED
@@ -135,7 +144,9 @@ class InvoiceHandler(BaseHandler):
     @endpoint("/order/<order_id>", methods=["GET"], role=UserRole.VIEWER, operation="invoices.by_order")
     async def by_order(self, order_id):
         invoices = self.dao.get_by_secondary_key("OrderIdIndex", "order_id", order_id) or []
-        return await ok([i.to_dict() for i in invoices], "invoice record retrieved successfully" if invoices else "no invoice found")
+        order = OrderDAO.get({"order_id": order_id}) if invoices else None
+        return await ok([self._with_schedule(i.to_dict(), i, order) for i in invoices],
+                        "invoice record retrieved successfully" if invoices else "no invoice found")
 
     @endpoint("/generate/<order_id>", methods=["GET"], operation="invoices.generate")
     async def generate(self, order_id):

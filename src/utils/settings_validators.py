@@ -166,6 +166,26 @@ def instalment_schedule(v):
     return items
 
 
+def due_offsets(v):
+    """When each instalment is due: a non-empty list, one entry per instalment, each "order" (due when the order is placed) or
+    a whole number of days before the delivery / pick-up date (0 = on the day)."""
+    if not isinstance(v, (list, tuple)) or not v:
+        raise TenantSettingsError('must be a non-empty list of "order" or days before delivery')
+    out = []
+    for entry in v:
+        if entry == "order":
+            out.append("order")
+            continue
+        try:
+            number = Decimal(str(entry).strip()) if not isinstance(entry, bool) else None
+        except Exception:  # noqa: BLE001
+            number = None
+        if number is None or number != number.to_integral_value() or not 0 <= number <= 365:
+            raise TenantSettingsError('each entry must be "order" or a whole number of days from 0 to 365')
+        out.append(int(number))
+    return out
+
+
 def optional(convert):
     """Empty string / None means "not set"."""
     return lambda v: None if v in (None, "") else convert(v)

@@ -303,6 +303,8 @@ if __name__ == "__main__":
                        target_tenant_id="a", operator_tenant_id="ops")
     set_flag_on("a", "customization")
     set_flag_on("a", "multi_category")
+    set_flag_on("a", "partial_payment")
+    set_flag_on("a", "payment_due_dates")
     set_flag_on("a", "shared_customization_groups")
     super_token = session_for("a", "pmsuper", "SUPER_ADMIN")
     for name in (sys.argv[1:] or ["discounts", "markets", "delivery", "tracking", "clients", "invoices", "payments", "orders", "preorders", "items", "stats", "notifications", "pay-link", "platform", "auth", "customization-groups", "users", "audit", "tenants"]):

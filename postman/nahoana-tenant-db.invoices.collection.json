@@ -432,7 +432,7 @@
       "name": "2. Read (GET /<field>/<value>, list)",
       "item": [
         {
-          "name": "Get by id (ETag, balance_due, client_name)",
+          "name": "Get by id (ETag, balance_due, client_name, payment_schedule)",
           "request": {
             "method": "GET",
             "header": [
@@ -462,7 +462,8 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"status is 200\", function () { pm.expect([200]).to.include(pm.response.code); });",
-                  "{ const e = pm.response.headers.get(\"ETag\"); if (e) pm.collectionVariables.set(\"etag\", e); }"
+                  "{ const e = pm.response.headers.get(\"ETag\"); if (e) pm.collectionVariables.set(\"etag\", e); }",
+                  "pm.test(\"payment_schedule is present (null unless the order allows partial payment and the tenant has the feature)\", function () { pm.expect(pm.response.json().data).to.have.property(\"payment_schedule\"); });"
                 ]
               }
             }

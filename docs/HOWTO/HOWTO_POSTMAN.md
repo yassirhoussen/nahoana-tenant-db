@@ -16,7 +16,7 @@ to the test Lambda's URL with an API key.
 | `nahoana-tenant-db.delivery.collection.json` | Delivery estimate (generated). |
 | `nahoana-tenant-db.tracking.collection.json` | Order tracking (generated). |
 | `nahoana-tenant-db.clients.collection.json` | Clients (generated): CRUD, notes, duplicate merge, store credit. |
-| `nahoana-tenant-db.invoices.collection.json` | Invoices (generated): create from an order, reads, narrow update, status, resync, purge. Needs orders (section 6). |
+| `nahoana-tenant-db.invoices.collection.json` | Invoices (generated): create from an order, reads (with `payment_schedule` for a partial-payment order: instalments, and due dates / overdue when the tenant has `payment_due_dates`), narrow update, status, resync, purge. Needs orders (section 6). |
 | `nahoana-tenant-db.payments.collection.json` | Payments (generated): create, reads, refunds, cancel/fail, store credit. Needs orders (section 6). |
 | `nahoana-tenant-db.orders.collection.json` | Orders (generated): create (tip line, no catalogue needed), reads, storefront token, edit, status, link token, cancel. |
 | `nahoana-tenant-db.preorders.collection.json` | Preorders (generated): client + order in one call, identity rule, the read-back with the token. |

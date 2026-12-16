@@ -53,18 +53,19 @@ The product ideas inherited from `sw-db-lambda` (inventory, reporting, loyalty, 
 
 | Phase | What | Why separate | What this repo does meanwhile |
 |---|---|---|---|
+| **Payment reminders and overdue handling (scheduled job)** | A daily job that finds orders with an unpaid instalment due soon or overdue (`payment_schedule`: `due_date`, `overdue`, `overdue_amount`, built in this repo), mints a pay link, sends the reminder email and records that it sent one. | A Lambda in this repo only runs when a request arrives, and a reminder must go out when no request is happening, so it needs a scheduled trigger (EventBridge rule) and its own failure handling. It belongs with the worker repo. | The API computes and exposes everything the job needs. Per tenant: `features.payment_due_dates`, `partial_payment.schedule`, `partial_payment.due_days_before`. Open for the job: reminder timing (days before due, repeat interval), a sent-reminders record so nothing is emailed twice, a per-tenant opt-out, which email template and language, and an `overdue` metric. |
 | **8: Usage metering and billing data** | A monthly record per tenant of orders, payments (count and volume), emails and API calls, with a platform report and CSV. | A different Lambda keeps metering failures out of customer requests and keeps this repo free of counters and a usage API. **It needs its own repository, and that repository does its own analysis of the work needed** (measures, month boundary, idempotency, cost, corrections, report consumers, its role and read access) before anything is built. | Nothing. It keeps the metrics (`Requests`, `OrdersCreated`, `PaymentsCreated`, `EmailsSent`, `EmailsFailed`, `EmailsCapped`) and the tenant-stamped records stable. Contract and open questions: [PHASE_08_USAGE_METERING.md](multi-tenancy/PHASE_08_USAGE_METERING.md). |
 
 ## Inherited designs and requests not built (reviewed 2026-12-15)
 
-Built 2026-12-16 and removed from this list: item in several categories, customization groups at category level (`docs/ITEM_MULTI_CATEGORY_REQUEST.md`, `docs/new/CUSTOMIZATION_GROUP_LIBRARY_REQUEST.md`).
+Built 2026-12-16 and removed from this list: partial-payment schedule (due dates and reminders stay for the worker repo), item in several categories, customization groups at category level (`docs/ITEM_MULTI_CATEGORY_REQUEST.md`, `docs/new/CUSTOMIZATION_GROUP_LIBRARY_REQUEST.md`).
 
 Found by comparing the docs inherited from `sw-db-lambda` with the code. None has code in this repo.
 
 | Item | Source doc | Note |
 |---|---|---|
 | Inventory management | `docs/new/INVENTORY_MANAGEMENT_DESIGN.md` | Design only. No stock tracking; `order_logic.py` still has the availability placeholder. |
-| Partial-payment schedule (installments) | `docs/PARTIAL_PAYMENT_SCHEDULE_REQUEST.md` | Only the `partial_payment` setting and flag exist; no schedule logic. |
+| Payment intent: shop front adoption | `docs/PAYMENT_INTENT_MINIMUM_DEPOSIT_PROPOSAL.md` | Built here (contract 7.38). Remaining: `sw-ecom-lambda` / `core-front` must call `POST /api/pay-link/<invoice_id>/intent` before charging and send `intent_token` when recording; until then payments are checked after the fact and flagged. Optional later: refuse a payment with no intent, and an amount check on staff-entered payments with a manager override. |
 | Requests never copied from sw-db-lambda | sw-db-lambda `docs/` (untracked there) | Cohort report, consent record, conversion funnel, customer LTV, payment idempotency, profit/loss, reporting, username update. Decide per request whether it applies, then copy and design. Payment idempotency: check what it asks beyond the atomic duplicate-transaction claim. |
 | Product ideas | `TODO.md` `[idea]` items | waitlist/sold-out, bulk order status, soft-delete recovery, signed tracking URL, push notifications, SQS worker, shift/business hours, loyalty, favorites/reorder, carriers, sales/prep-reminder emails, cohort/product/discount analytics, Quart to Starlette. |
 

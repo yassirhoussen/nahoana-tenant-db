@@ -123,7 +123,7 @@ can't be set from a file.
 `order_calendar`, `sort_order`, `multi_category`, `shared_customization_groups` (the last two, off by default, allow an item in several categories and a customization group shared by several items or categories); `order_self_service_mode` is `staff_only`, `pay_only` or `full_self_service`. All the tenant's feature flags live here, none in the environment. With `partial_payment` or `customization` off, an order payload can't turn them on: `allow_partial_payment: true` and new customization selections answer `403 FEATURE_DISABLED` (the off value is harmless). `customization` is on by default, the others off.
 
 **`partial_payment`**: `min_deposit_percent` (0..100), `min_order_value` (>= 0), `prep_gate_percent` (0..100),
-`schedule` (list of positive percentages summing to 100, e.g. `["30","30","40"]`).
+`schedule` (list of positive percentages summing to 100, e.g. `["30","30","40"]`), `due_days_before` (one entry per instalment: `"order"` = due the day the order is placed, or a number of days before the delivery / pick-up date; default `["order", 7, 2]` for every tenant), `intent_rule` (`minimum_deposit`, the default: the first payment is at least the minimum deposit and nothing exceeds the balance; or `instalment_or_balance`: every payment is the next instalment or the whole balance; checked by `POST /api/pay-link/<invoice_id>/intent` before the gateway charges, and a payment that breaks it is recorded and flagged for review). Instalment due dates and `overdue` appear on the reads only with `features.payment_due_dates`, which needs `features.partial_payment` on (settings validation refuses it otherwise).
 
 **`links`**: `pay_link_expiry_seconds`, `order_view_expiry_seconds` (whole numbers >= 1).
 
