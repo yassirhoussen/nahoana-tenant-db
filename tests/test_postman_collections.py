@@ -121,6 +121,13 @@ def set_feature(tenant, flag):
         TenantDAO.save(record)
 
 
+def set_flag_on(tenant, flag):
+    with tenant_scope(TenantDAO.get(tenant)):
+        record = TenantDAO.get_fresh(tenant)
+        setattr(record.settings.features, flag, True)
+        TenantDAO.save(record)
+
+
 def make(tenant_key, **fields):
     status, body = call("POST", "/api/categories/create", tenant_key, {"name": "x", **fields})
     assert status == 201, body
@@ -157,7 +164,8 @@ def date_vars():
     def at(days, n):
         return (datetime.now() + timedelta(days=days)).isoformat()[:n]
     return {"start_dt": at(-1, 16), "end_dt": at(60, 16), "past_start_dt": at(-30, 16), "past_end_dt": at(-2, 16),
-            "exp": str(int(datetime.now().timestamp()) + 3600), "today": at(0, 10), "in_6_months": at(180, 10), "in_10_days": at(10, 10)}
+            "exp": str(int(datetime.now().timestamp()) + 3600), "today": at(0, 10), "in_6_months": at(180, 10), "in_10_days": at(10, 10),
+            "audit_from": (datetime.utcnow() - timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ"), "audit_to": (datetime.utcnow() + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")}
 
 
 def walk(items):
@@ -293,7 +301,9 @@ if __name__ == "__main__":
     constants.OPERATOR_TENANT_ID = "ops"
     environment.update(platform_key="platform-test-key", operator_tenant_slug="ops", operator_username="pmoperator", operator_password=PASSWORD,
                        target_tenant_id="a", operator_tenant_id="ops")
-    for name in (sys.argv[1:] or ["discounts", "markets", "delivery", "tracking", "clients", "invoices", "payments", "orders", "preorders", "items", "stats", "notifications", "pay-link", "platform", "auth"]):
-        run(name, {**environment, **(seed_money_orders() if name in ("invoices", "payments", "pay-link") else {})})
+    set_flag_on("a", "customization")
+    super_token = session_for("a", "pmsuper", "SUPER_ADMIN")
+    for name in (sys.argv[1:] or ["discounts", "markets", "delivery", "tracking", "clients", "invoices", "payments", "orders", "preorders", "items", "stats", "notifications", "pay-link", "platform", "auth", "customization-groups", "users", "audit", "tenants"]):
+        run(name, {**environment, **({"access_token": super_token} if name == "audit" else {}), **(seed_money_orders() if name in ("invoices", "payments", "pay-link") else {})})
     assert not FAILS, "\n" + "\n".join(FAILS)
     print("\nAll Postman collection checks passed.")

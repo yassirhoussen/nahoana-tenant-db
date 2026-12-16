@@ -322,12 +322,9 @@ def check_item_embedded_lists():
             "item_id": "items_t", "name": "Box", "sku": "BOX-T",
             "options": [{"option_id": "o1", "name": "Box of 6", "price": "18", "capacity": 6, "unexpected": "ignored"}],
             "images": [{"image_id": "i1", "url": "https://x/1.png"}],
-            "customization_groups": [{"customization_group_id": "g1", "name": "Flavor",
-                                      "choices": [{"choice_id": "c1", "name": "Vanilla"}]}],
         })
         assert isinstance(item.options[0], ItemOption) and item.options[0].capacity == 6
         assert isinstance(item.images[0], ItemImage)
-        assert item.customization_groups[0].choices[0].name == "Vanilla"
         # PUT /items/update/<id> assigns request values with setattr().
         setattr(item, "options", [{"option_id": "o2", "name": "Box of 12", "price": "30", "sort_order": 1}])
         assert isinstance(item.options[0], ItemOption) and item.options[0].name == "Box of 12"

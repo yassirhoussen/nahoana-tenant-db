@@ -447,7 +447,8 @@ def check_purge_and_delete_modes():
                                       "DELETE /api/invoices/delete/<invoice_id>": "soft",
                                       "DELETE /api/invoices/purge/<invoice_id>": "hard",
                                       "DELETE /api/orders/cancel/<order_id>": "soft",
-                                      "DELETE /api/items/delete/<item_id>": "soft"}, manifest.deletes
+                                      "DELETE /api/items/delete/<item_id>": "soft",
+                                      "DELETE /api/customization-groups/delete/<customization_group_id>": "soft"}, manifest.deletes
     assert RouteRegistry.spec_for("DELETE", "/api/categories/purge/<category_id>").role == "ADMIN"
     assert RouteRegistry.spec_for("DELETE", "/api/categories/delete/<category_id>").role == "MANAGER"
     A, B = KEYS["a"], KEYS["b"]

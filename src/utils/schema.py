@@ -391,7 +391,9 @@ class Schema:
     def dump(cls, model) -> dict:
         """The record as this schema shows it: declared fields only."""
         stored = model.to_dict()
-        return {name: stored[name] if name in stored else getattr(model, name, None) for name in cls.fields()}
+        shown = {name: stored[name] if name in stored else getattr(model, name, None) for name in cls.fields()}
+        presenter = getattr(cls, "presenter", None)       # a handler may add what lives outside the record (set after the class is built)
+        return presenter(model, shown) if presenter else shown
 
     @staticmethod
     def _feature_on(name: str) -> bool:

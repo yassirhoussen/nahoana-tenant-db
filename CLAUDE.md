@@ -656,15 +656,20 @@ All logic lives in **`src/utils/db_setup.py`** (`setup_all_tables()`, `setup_pla
 | Table exists, has ≥ 1 item | Skipped — `"table exists and has data"` |
 | Table exists, is empty | Skipped — `"table exists (empty)"` |
 
-Tables covered (in order): `Categories`, `Items`, `Discounts`, `Clients`, `Orders`, `Payments`, `Invoices`, `Markets`, `Users`, `Inquiries`, `ClientCreditEntry`, `PayLinkConsumption`, `PaymentClaims`, `UserClaims`, `AuditEvents`; the platform tables also include `PlatformAuditEvents`. Sub-object classes (`ItemImage`, `ItemSize`, `ItemOption`, `Address`, `CustomizationGroup`, `CustomizationChoice`) are embedded in parent records — they have no standalone tables.
+Tables covered (in order): `Categories`, `Items`, `Discounts`, `Clients`, `Orders`, `Payments`, `Invoices`, `Markets`, `Users`, `Inquiries`, `ClientCreditEntry`, `PayLinkConsumption`, `PaymentClaims`, `UserClaims`, `AuditEvents`, `CustomizationGroups`; the platform tables also include `PlatformAuditEvents`. Sub-object classes (`ItemImage`, `ItemSize`, `ItemOption`, `Address`, the embedded `CustomizationGroup`, `CustomizationChoice`) are embedded in parent records — they have no standalone tables.
+
+### Customization group library (phase 1 built 2026-12-16)
+
+Groups can live on their own and be shared: `CustomizationGroup` (`src/models/customization_group.py`, table `CustomizationGroups`, DAO `CustomizationGroupDAO`), handler `src/handlers/customization_group_management.py` at `/api/customization-groups` (list/get/create/update/soft delete, `GET /usage/<id>`, `POST /duplicate/<id>`; writes need the `customization` feature). Items and options point at library groups by id: `Item.customization_group_ids` (offered whatever the option) and `ItemOption.customization_group_ids` (only with that option), changed only through `PUT /api/items/<id>/customization-groups` and `PUT /api/items/<id>/options/<option_id>/customization-groups` (`action` add/remove/set); the item's other routes treat them as read-only and a whole-`options[]` resubmission keeps them. `src/business_logic/customization_library.py` is the one place that answers "which groups may this order line use" (`groups_for(item, option_id)`: the item's groups + the selected option's), used by `OrderLogic` (validate, price, snapshot) and `order_service`; `present()` merges library groups into the item's `customization_groups[]` on every read (`library: true`, `option_ids`). Order snapshots are unchanged, so a group edit never changes a placed order. An inline `customization_groups[]` in an item create/update body is converted to library groups and linked (`customization_library.create_inline`); the nested `/api/items/<id>/customization-groups...` routes create and edit library groups (creating links the new group to the item). Decisions (owner, 2026-12-16): links to inactive or deleted items are kept and ignored, never cascaded away (reactivation brings the groups back); a group with no active item is reported `orphaned` by `usage`, not deactivated; editing a shared group affects every item that uses it (the console should show `usage` and offer `duplicate`). Design and what is still open (category-level groups with per-item exclusions): `docs/new/CUSTOMIZATION_GROUP_LIBRARY_REQUEST.md`. The `CustomizationGroups` table must exist before this code is deployed (`POST /api/platform/setup-db`).
 
 ### Item Customization System
 
 Items support a flexible customization model for pick-your-own box products (macarons, pastry boxes, etc.) and any multi-industry configuration scenario.
 
-**Model classes** (`src/models/item.py`):
-- `CustomizationGroup` — a named group of choices attached to an item (e.g. "Flavor Selection"). Embedded in `Item.customization_groups[]`.
+**Model classes:**
+- `CustomizationGroup` (`src/models/customization_group.py`, its own table) — a named group of choices (e.g. "Flavor Selection"), linked to items and options by id.
 - `CustomizationChoice` — a single selectable option within a group (e.g. "Madagascar Vanilla"). Embedded in `CustomizationGroup.choices[]`.
+- Postman: `postman/nahoana-tenant-db.customization-groups.collection.json`, plus `users`, `audit`, `tenants` collections.
 
 **`CustomizationGroup` fields:**
 

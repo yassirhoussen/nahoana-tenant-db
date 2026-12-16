@@ -1,0 +1,24 @@
+"""Postman collection for the workspace's own public/branding info (/api/tenants)."""
+from scripts.postman.builder import collection, common_folders, folder, req
+
+
+def build():
+    c = common_folders()
+    return collection(
+        "nahoana-tenant-db: workspace info",
+        "What a shop front or a sign-in form shows about a workspace. See docs/HOWTO/HOWTO_POSTMAN.md.",
+        {"access_token": ""},
+        c["health"],
+        folder(
+            "1. Public",
+            req("Public info by slug (console key)", "GET", "/api/tenants/public/{{tenant_slug}}", key="console_key", expect=200,
+                desc="Branding and locale only: no keys, no settings."),
+            req("Unknown slug (404)", "GET", "/api/tenants/public/no-such-workspace", key="console_key", expect=404),
+        ),
+        folder(
+            "2. Current workspace (staff session)",
+            c["login"],
+            req("Current workspace: settings, features, store", "GET", "/api/tenants/current", key="console_key", bearer=True, expect=200),
+            req("Current workspace, admin key", "GET", "/api/tenants/current", expect=200),
+        ),
+    )

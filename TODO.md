@@ -55,27 +55,8 @@ transplant directly — would need its own design if ever prioritized.
 
 ## Ideas & Roadmap
 
-### [idea] Item Multi-Category Support + Shared Customization Group Library
-Two related data-model gaps found while answering a question about category
-limits: (1) `Item.category_id` is a single scalar — an item can only belong
-to one category, and the `CategoryIndex` GSI meant to support category
-lookups is dead code (every lookup is actually a full-table scan via
-`find_by_attribute`); (2) `CustomizationGroup`/`CustomizationChoice` are
-100% embedded per-item with no DAO or cross-item identity, so the same
-group (e.g. "Flavor Selection") must be recreated by hand on every item that
-uses it, and `ItemOption.capacity` has no explicit link to a specific group.
-
-Full design — new `ItemCategoryLinks` join table (category_id HASH / item_id
-RANGE + `ItemIndex` GSI, replacing the scan with indexed queries, with
-per-`(item, category)` `sort_order`), a promoted standalone
-`CustomizationGroups` table + DAO with `Item.customization_group_ids[]` /
-`ItemOption.customization_group_ids[]` associations, add/remove/set
-endpoints mirroring the existing `related_items` action pattern, migration
-scripts, and a `category_id` / embedded-`customization_groups[]` compat shim
-so the rollout is additive (verified against Sweet Vanilla's admin console and
-storefront checkouts — no consumer changes required to ship) —
-is written up in `docs/ITEM_MULTI_CATEGORY_REQUEST.md` and
-`docs/CUSTOMIZATION_GROUP_LIBRARY_REQUEST.md`. Not started.
+### [idea] Item Multi-Category Support
+`Item.category_id` is a single scalar: an item can belong to one category only, and the `CategoryIndex` lookup is a full-table scan in practice. Design (new `ItemCategoryLinks` join table with a per-`(item, category)` `sort_order`, compat shim for `category_id`): `docs/ITEM_MULTI_CATEGORY_REQUEST.md`. Not started. (The shared customization group library is built, phase 1: `docs/new/CUSTOMIZATION_GROUP_LIBRARY_REQUEST.md`; category-level groups with per-item exclusions are phase 2, in `docs/FUTURE_RELEASES.md`.)
 
 ### [idea] Sales Reporting — Hourly / Daily / Monthly Email Summaries
 Automated sales summary emails sent on a schedule (hourly, daily, monthly). Reports include gross sales, net sales, tax, tips, discounts, fees, top-selling items/categories, customer counts (new vs. returning), and hourly sales breakdown. Design should mirror the Square-style daily summary format.
@@ -234,3 +215,5 @@ Extend `GET /api/stats/` with customer lifecycle metrics:
 
 ### [idea] Discount Effectiveness Analytics
 `GET /api/discounts/<id>/analytics` — redemption count, total revenue influenced, average order size with vs. without the discount, and net margin impact (revenue gained vs. discount cost). Discounts are currently applied but never measured.
+
+- **Customization library deploy (2026-12-16):** run `POST /api/platform/setup-db` on test then prod before deploying (creates `CustomizationGroups`); run `scripts/add_gsi.py` for `DeliveryDateIndex` on prod `Orders`; copy `API_CONTRACT.md` 7.31–7.33 to the consumer repos. Phase 2 (category-level groups) is in `docs/FUTURE_RELEASES.md`.

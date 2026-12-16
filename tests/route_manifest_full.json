@@ -28,7 +28,8 @@
     "tenant_management": "/tenants",
     "audit_management": "/audit",
     "platform_audit": "/platform/audit",
-    "platform_tenants": "/platform/tenants"
+    "platform_tenants": "/platform/tenants",
+    "customization_group_management": "/customization-groups"
   },
   "unmounted": [],
   "routes": {
@@ -107,6 +108,7 @@
     "DELETE /api/invoices/delete/<invoice_id>": "soft",
     "DELETE /api/invoices/purge/<invoice_id>": "hard",
     "DELETE /api/orders/cancel/<order_id>": "soft",
-    "DELETE /api/items/delete/<item_id>": "soft"
+    "DELETE /api/items/delete/<item_id>": "soft",
+    "DELETE /api/customization-groups/delete/<customization_group_id>": "soft"
   }
 }

@@ -3,10 +3,13 @@ Item rules beyond one record (docs/new/ITEM_HANDLER.md): the append-to-end `sort
 components (options, sizes, images), associated items, status changes, and customization groups / choices. Handlers
 parse and answer; nothing here knows `request` or `g`.
 """
+from src.business_logic import customization_library
+from src.dao.customization_group_dao import CustomizationGroupDAO
 from src.dao.item_dao import ItemDAO
 from src.exceptions import NotFound, RuleViolation, ValidationFailed
 from src.models.constants import ItemStatus
-from src.models.item import CustomizationChoice, CustomizationGroup, ItemImage, ItemOption, ItemSize
+from src.models.customization_group import CustomizationChoice, CustomizationGroup
+from src.models.item import ItemImage, ItemOption, ItemSize
 from src.utils import audit
 from src.utils.audit import AuditType
 from src.utils.schema import Bool, Enum, Int, Money, Obj, Str
@@ -210,10 +213,20 @@ def available_associated(item) -> list:
 # ----- customization groups and choices --------------------------------------------------------------------------------------
 
 def _group(item, group_id) -> CustomizationGroup:
-    group = next((g for g in item.customization_groups if g.customization_group_id == group_id), None)
+    """A group the item (or one of its options) points at. Editing it edits the shared record, for every item that uses it."""
+    group = CustomizationGroupDAO.get({"customization_group_id": group_id}) if group_id in customization_library._ids(item) else None
     if group is None:
         raise NotFound("Customization group not found")
     return group
+
+
+def _snap_of(item, group) -> dict:
+    return audit.snapshot(group)
+
+
+def _save_of(item, group, before):
+    """Save the shared group with its own audit event."""
+    return audit.save_changed(CustomizationGroupDAO, group, before, "customization_group", group.customization_group_id)
 
 
 def _choice(group, choice_id) -> CustomizationChoice:
@@ -236,7 +249,7 @@ def load_item(item_id):
 
 def groups_sorted(item) -> list:
     """Groups ascending by sort_order, each group's choices too (read-side ordering)."""
-    out = [g.to_dict() for g in item.customization_groups]
+    out = customization_library.present(item, {})["customization_groups"]
     out.sort(key=lambda g: g.get("sort_order") or 0)
     for group in out:
         group["choices"].sort(key=lambda c: c.get("sort_order") or 0)
@@ -249,14 +262,15 @@ def new_choice(entry: dict) -> CustomizationChoice:
 
 
 def create_group(item, data: dict) -> CustomizationGroup:
-    before = _snap(item)
+    """Create a group and point the item at it. The group is a library record from now on (other items can use it too)."""
     group = CustomizationGroup(
         name=data["name"], type=data.get("type", "slot_fill"), is_required=data.get("is_required", True),
         min_quantity_per_choice=data.get("min_quantity_per_choice", 1), max_quantity_per_choice=data.get("max_quantity_per_choice"),
         sort_order=data.get("sort_order", 0), status="active", choices=[new_choice({**c, "status": "active"}) for c in data.get("choices") or []])
     check_group(group)
-    item.customization_groups = [*item.customization_groups, group]
-    _save(item, before)
+    audit.save(CustomizationGroupDAO, group, AuditType.RECORD_CREATED, "customization_group", group.customization_group_id,
+               [audit.change("name", None, group.name)])
+    customization_library.associate(item, [group.customization_group_id], "add")
     return group
 
 
@@ -267,38 +281,40 @@ def check_group(group) -> None:
 
 
 def update_group(item, group_id: str, data: dict) -> CustomizationGroup:
-    before = _snap(item)
     group = _group(item, group_id)
+    before = _snap_of(item, group)
     for name, value in data.items():
-        if name not in ("customization_group_id", "choices"):   # immutable here (choices have their own routes)
+        if name not in ("customization_group_id", "choices", "library", "option_ids"):   # immutable here (choices have their own routes)
             setattr(group, name, value)
     check_group(group)
-    _save(item, before)
+    _save_of(item, group, before)
     return group
 
 
 def deactivate_group(item, group_id: str) -> None:
-    before = _snap(item)
-    _group(item, group_id).status = "inactive"
-    _save(item, before)
+    group = _group(item, group_id)
+    before = _snap_of(item, group)
+    group.status = "inactive"
+    _save_of(item, group, before)
 
 
 def add_choices(item, group_id: str, entries: list) -> list:
-    before = _snap(item)
     group = _group(item, group_id)
+    before = _snap_of(item, group)
     added = [new_choice({**e, "status": "active"}) for e in entries]
     group.choices = [*group.choices, *added]
-    _save(item, before)
+    _save_of(item, group, before)
     return [c.to_dict() for c in added]
 
 
 def update_choice(item, group_id: str, choice_id: str, data: dict) -> CustomizationChoice:
-    before = _snap(item)
-    choice = _choice(_group(item, group_id), choice_id)
+    group = _group(item, group_id)
+    before = _snap_of(item, group)
+    choice = _choice(group, choice_id)
     for name, value in data.items():
         if name != "choice_id":
             setattr(choice, name, value)
-    _save(item, before)
+    _save_of(item, group, before)
     return choice
 
 
@@ -307,8 +323,8 @@ def bulk_update_choices(item, group_id: str, entries: list, problems: list) -> d
     Patch or create several choices in ONE write. An entry with a `choice_id` of an existing choice patches it; no id (or
     "new") creates one; an unknown id or a bad entry is reported in `errors` and the others still go through.
     """
-    before = _snap(item)
     group = _group(item, group_id)
+    before = _snap_of(item, group)
     by_id = {c.choice_id: c for c in group.choices}
     updated, created, errors = [], [], list(problems)
     for entry in entries:
@@ -327,11 +343,12 @@ def bulk_update_choices(item, group_id: str, entries: list, problems: list) -> d
             updated.append(by_id[choice_id].to_dict())
         else:
             errors.append({"choice_id": choice_id, "error": "Choice not found"})
-    _save(item, before)
+    _save_of(item, group, before)
     return {"updated": updated, "created": created, "errors": errors}
 
 
 def deactivate_choice(item, group_id: str, choice_id: str) -> None:
-    before = _snap(item)
-    _choice(_group(item, group_id), choice_id).status = "inactive"
-    _save(item, before)
+    group = _group(item, group_id)
+    before = _snap_of(item, group)
+    _choice(group, choice_id).status = "inactive"
+    _save_of(item, group, before)

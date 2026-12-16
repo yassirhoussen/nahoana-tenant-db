@@ -5,98 +5,6 @@ from src.utils.model_fields import typed_list
 from src.utils.utils import safe_decimal, safe_int, normalize_bool
 
 
-class CustomizationChoice(BaseModel):
-    base_table_name = "custchoices"
-    key_schema = [{"AttributeName": "choice_id", "KeyType": "HASH"}]
-
-    def __init__(
-        self,
-        choice_id=None,
-        name=None,
-        price_modifier="0.00",
-        status="active",
-        sort_order=0,
-    ):
-        self.choice_id = choice_id or self.generate_object_id()
-        self.name = name
-        self.price_modifier = safe_decimal(price_modifier)
-        self.status = status
-        self.sort_order = safe_int(sort_order)
-
-    def to_dict(self):
-        return {
-            "choice_id": self.choice_id,
-            "name": self.name,
-            "price_modifier": str(self.price_modifier),
-            "status": self.status,
-            "sort_order": self.sort_order,
-        }
-
-    @classmethod
-    def from_dict(cls, data):
-        return cls(
-            choice_id=data.get("choice_id"),
-            name=data.get("name"),
-            price_modifier=data.get("price_modifier", "0.00"),
-            status=data.get("status", "active"),
-            sort_order=data.get("sort_order", 0),
-        )
-
-
-class CustomizationGroup(BaseModel):
-    base_table_name = "custgroups"
-    key_schema = [{"AttributeName": "customization_group_id", "KeyType": "HASH"}]
-
-    def __init__(
-        self,
-        customization_group_id=None,
-        name=None,
-        type="slot_fill",
-        is_required=True,
-        min_quantity_per_choice=1,
-        max_quantity_per_choice=None,
-        sort_order=0,
-        status="active",
-        choices=None,
-    ):
-        self.customization_group_id = customization_group_id or self.generate_object_id()
-        self.name = name
-        self.type = type
-        self.is_required = normalize_bool(is_required, True)
-        self.min_quantity_per_choice = safe_int(min_quantity_per_choice) if min_quantity_per_choice is not None else 1
-        self.max_quantity_per_choice = safe_int(max_quantity_per_choice) if max_quantity_per_choice is not None else None
-        self.sort_order = safe_int(sort_order)
-        self.status = status
-        self.choices = typed_list(CustomizationChoice, choices)
-
-    def to_dict(self):
-        return {
-            "customization_group_id": self.customization_group_id,
-            "name": self.name,
-            "type": self.type,
-            "is_required": self.is_required,
-            "min_quantity_per_choice": self.min_quantity_per_choice,
-            "max_quantity_per_choice": self.max_quantity_per_choice,
-            "sort_order": self.sort_order,
-            "status": self.status,
-            "choices": [c.to_dict() for c in self.choices],
-        }
-
-    @classmethod
-    def from_dict(cls, data):
-        return cls(
-            customization_group_id=data.get("customization_group_id"),
-            name=data.get("name"),
-            type=data.get("type", "slot_fill"),
-            is_required=data.get("is_required", True),
-            min_quantity_per_choice=data.get("min_quantity_per_choice", 1),
-            max_quantity_per_choice=data.get("max_quantity_per_choice"),
-            sort_order=data.get("sort_order", 0),
-            status=data.get("status", "active"),
-            choices=data.get("choices") or [],
-        )
-
-
 class ItemImage(BaseModel):
     base_table_name = "ItemImages"
     key_schema = [{"AttributeName": "image_id", "KeyType": "HASH"}]
@@ -196,6 +104,7 @@ class ItemOption(BaseModel):
         capacity=None,
         price_range = "0",
         sort_order=None,
+        customization_group_ids=None,
     ):
         self.option_id = self.generate_object_id() if not option_id else option_id
         self.name = name
@@ -206,11 +115,14 @@ class ItemOption(BaseModel):
         self.bundle_price = safe_decimal(bundle_price)
         self.capacity = safe_int(capacity) if capacity is not None else None
         self.sort_order = int(sort_order) if sort_order not in (None, "") else None
+        # Library groups offered only when this option is selected (src/models/customization_group.py).
+        self.customization_group_ids = list(dict.fromkeys(customization_group_ids or []))
 
 
     def to_dict(self):
         return {
             "option_id": self.option_id,
+            "customization_group_ids": list(self.customization_group_ids),
             "name": self.name,
             "price": safe_decimal(self.price),
             "price_range": self.price_range,
@@ -233,6 +145,7 @@ class ItemOption(BaseModel):
             capacity=data.get("capacity"),
             price_range=data.get("price_range", "0"),
             sort_order=data.get("sort_order"),
+            customization_group_ids=data.get("customization_group_ids") or [],
         )
 
 
@@ -282,8 +195,9 @@ class Item(BaseModel):
         combo_items=None,
         is_taxable=True,
         is_front_visible=True,
-        customization_groups=None,
         sort_order=None,
+        customization_group_ids=None,
+        customization_groups: list = None,      # input only, never stored: groups sent inline become library groups (ItemHandler)
     ):
         # Owning tenant: always the request's tenant, never a payload value.
         # Set once; see BaseModel.current_tenant_id() / __setattr__.
@@ -308,8 +222,9 @@ class Item(BaseModel):
         self.combo_items = combo_items or []
         self.is_taxable = normalize_bool(is_taxable, True)
         self.is_front_visible = normalize_bool(is_front_visible, True)
-        self.customization_groups = customization_groups
         self.sort_order = sort_order
+        # Library groups (CustomizationGroups table) offered whatever the option; set through the association routes.
+        self.customization_group_ids = list(dict.fromkeys(customization_group_ids or []))
 
     @property
     def is_active(self):
@@ -340,14 +255,6 @@ class Item(BaseModel):
     @images.setter
     def images(self, value):
         self._images = typed_list(ItemImage, value)
-
-    @property
-    def customization_groups(self):
-        return self._customization_groups
-
-    @customization_groups.setter
-    def customization_groups(self, value):
-        self._customization_groups = typed_list(CustomizationGroup, value)
 
     @staticmethod
     def serialize_list(obj_list):
@@ -400,7 +307,7 @@ class Item(BaseModel):
             "combo_items": self.serialize_list(self.combo_items),
             "is_taxable": self.is_taxable,
             "is_front_visible": self.is_front_visible,
-            "customization_groups": self.serialize_list(self.customization_groups),
+            "customization_group_ids": list(self.customization_group_ids),
             "sort_order": self.sort_order,
         }
 
@@ -437,7 +344,7 @@ class Item(BaseModel):
             # (not visible on front end until explicitly set). New items created via
             # the constructor still default to True (see __init__).
             is_front_visible=data["is_front_visible"] if "is_front_visible" in data else False,
-            customization_groups=data.get("customization_groups") or [],
+            customization_group_ids=data.get("customization_group_ids") or [],
             sort_order=(
                 int(data["sort_order"])
                 if data.get("sort_order") not in (None, "")

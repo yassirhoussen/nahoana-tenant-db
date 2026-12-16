@@ -2,6 +2,8 @@
 
 ## Resume here
 
+**Update (2026-12-16):** customization group library phase 1 built (unpushed local commit): own table `CustomizationGroups`, links on items and options, `Item.customization_groups` no longer stored (inline payload converted to library groups; migration script removed), contract 7.32 and 7.33. Four new Postman collections (customization-groups, users, audit, tenants; `python3 scripts/build_postman.py`, offline check `tests/test_postman_collections.py`). Before deploy: `setup-db` on test then prod (creates `CustomizationGroups`); `scripts/add_gsi.py` for `DeliveryDateIndex` on prod `Orders`; copy `API_CONTRACT.md` 7.31–7.33 to the consumer repos. Open: library phase 2 (category-level groups), see `docs/FUTURE_RELEASES.md`.
+
 **Update (2026-12-13):** tenant provisioning is one command: `scripts/provision_all.py` (tenant + keys + users from
 `deploy/tenants/*.json`; missing keys generated with hex-128 strength and recorded in `tenants.keys.json`; a tenant with no
 users gets the default master user `yha`, SUPER_ADMIN, mfa email). Guide with every field: `docs/HOWTO/HOWTO_CREATE_TENANT.md`.

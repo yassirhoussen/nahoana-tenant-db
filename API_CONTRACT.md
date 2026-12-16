@@ -12,6 +12,8 @@
 
 | Version | Date | Author | Summary |
 |---|---|---|---|
+| 7.33 | 2026-12-16 | Romy Lai (yha) | **Embedded customization groups removed.** `Item.customization_groups` is no longer stored: every group is a library record. Read shape unchanged (`customization_groups[]`, each with `library: true` and `option_ids`). An inline `customization_groups[]` in an item create/update body is still accepted and creates linked library groups. The migration script was removed (nothing to migrate). Postman collections added: customization-groups, users, audit, tenants. |
+| 7.32 | 2026-12-16 | Romy Lai (yha) | **Customization group library (phase 1: items and options).** New resource `/api/customization-groups` (list, get, create, update, soft delete, `usage`, `duplicate`); `PUT /api/items/<id>/customization-groups` and `PUT /api/items/<id>/options/<option_id>/customization-groups` point an item or one option at library groups (`add`/`remove`/`set`). `GET` item answers `customization_groups[]` as before, plus `library` and `option_ids` on library groups, and `customization_group_ids` on the item and its options. The nested `/api/items/<id>/customization-groups...` routes keep working and now create and edit library groups. No existing request or response shape changed (an inline `customization_groups[]` in an item body still works: it creates library groups). Needs the new `CustomizationGroups` table (`POST /api/platform/setup-db`) before the code is deployed. |
 | 7.31 | 2026-12-16 | Romy Lai (yha) | **Client merge commit is atomic with its audit event; inquiry confirmation follows the tenant's languages.** `POST /api/clients/<id>/merge`: the secondaries are marked `merged` and the `client_merged` event is written in one transaction after the records are moved; a merge that fails after the moves puts them back, leaves every secondary `active` and records a failed `client_merged` event. At most 50 `secondary_ids` per call (`400` above). `POST /api/notifications/inquiry`: the customer's confirmation email (body and subject) is written in the tenant's language(s), French first when bilingual, like the order emails. No request or response shape changed. |
 | 7.30 | 2026-12-15 | Romy Lai (yha) | **The tenant's time zone decides "now" and "today".** `locale.timezone` of the tenant (not the server's clock, not the customer's) is used for: a market's ordering cutoff and which dates it offers (`GET /api/markets/available-dates/<market_id>`), a market message's start and end dates, the rule that `delivery_date` can't be in the past (`422`), the date (`YYMMDD`) in new `order_number` / `invoice_number`, and the day, hour and month buckets and "today" of `/api/stats/*`. Dates sent without an offset (`delivery_date`, `cutoff_hour`) are the tenant's wall clock. Units are international and not configurable: km, m, cm, kg. No request or response shape changes. |
 | 7.29 | 2026-12-15 | Romy Lai (yha) | **Tenant write lock and payload feature gates.** A tenant change that lost a race (settings or status changed by someone else after it was read) answers `409`, `error_code: TENANT_VERSION_CONFLICT` and writes nothing: retry (every platform call, `suspend` / `reactivate` / `offboard` included). Platform status changes now increase the tenant's `config_version`, as the contract always said. `POST /api/orders/create` with `allow_partial_payment: true`, and order create / update lines carrying new `customizations`, answer `403`, `error_code: FEATURE_DISABLED` when the tenant has that feature off (the off value, an empty list, and a line that already carried selections are not refused). |
@@ -1575,6 +1577,7 @@ Customizations are **snapshotted** at order time — `choice_name` and `group_na
 | GET | `/api/items/<field>/<value>` | VIEWER | no |  |  |
 | GET | `/api/items/<item_id>/customization-groups` | VIEWER | no |  |  |
 | POST | `/api/items/<item_id>/customization-groups` | MANAGER | no |  |  |
+| PUT | `/api/items/<item_id>/customization-groups` | MANAGER | no |  |  |
 | DELETE | `/api/items/<item_id>/customization-groups/<group_id>` | MANAGER | no |  |  |
 | POST | `/api/items/<item_id>/customization-groups/<group_id>` | MANAGER | no |  |  |
 | PUT | `/api/items/<item_id>/customization-groups/<group_id>` | MANAGER | no |  |  |
@@ -1584,6 +1587,7 @@ Customizations are **snapshotted** at order time — `choice_name` and `group_na
 | PUT | `/api/items/<item_id>/customization-groups/<group_id>/choices/<choice_id>` | MANAGER | no |  |  |
 | POST | `/api/items/<item_id>/customization-groups/<group_id>/choices/bulk-update` | MANAGER | no |  |  |
 | PUT | `/api/items/<item_id>/customization-groups/<group_id>/choices/bulk-update` | MANAGER | no |  |  |
+| PUT | `/api/items/<item_id>/options/<option_id>/customization-groups` | MANAGER | no |  |  |
 | POST | `/api/items/bulk-create` | MANAGER | no |  |  |
 | POST | `/api/items/bulk-update` | MANAGER | no |  |  |
 | PUT | `/api/items/bulk-update` | MANAGER | no |  |  |
@@ -2039,6 +2043,45 @@ When an `orderItem` includes `customizations`, the server validates against the 
 Customizations are **snapshotted** at order time — `choice_name` and `group_name` are frozen in the stored `OrderItem`. Price is resolved as `option.price + sum(choice.price_modifier × qty)`.
 
 ---
+
+## 4A. Customization group library
+
+*(Revision 7.32. Design: `docs/new/CUSTOMIZATION_GROUP_LIBRARY_REQUEST.md`.)* A customization group can live on its own and be shared: written once ("Flavor Selection"), used by several items, or by one option of an item. Choices stay inside their group. Every group is a library record (`customizationgroups_...` ids); a group is no longer stored inside the item. An item lists its groups in `customization_groups[]`, in the same shape as before, and each also carries `"library": true` and `"option_ids"` (the options it is limited to; empty = every option).
+
+**Where an order line gets its groups:** the library groups the item points at (whatever the option), plus the groups the *selected option* points at (only with that option). Required groups, capacity, price and the order snapshot work exactly as before. A group edit never changes an order already placed (the order keeps the names it was placed with).
+
+Editing a library group changes it for every item that uses it. `GET /usage/<id>` says which items use it; `POST /duplicate/<id>` makes a private copy for an item that needs a variation. A group whose items are all inactive is reported `orphaned`; nothing is removed automatically (reactivating an item brings its groups back). Reparent by linking the group to another item, or deactivate it.
+
+All writes need the tenant feature `customization` (`403 FEATURE_DISABLED` otherwise); reads stay open. Roles: VIEWER reads, MANAGER writes.
+
+<!-- route-table:customization-groups -->
+| Method | URL | Min. role | Storefront key | Alias of | Deprecated |
+|---|---|---|---|---|---|
+| GET | `/api/customization-groups/<field>/<value>` | VIEWER | no |  |  |
+| POST | `/api/customization-groups/create` | MANAGER | no |  |  |
+| DELETE | `/api/customization-groups/delete/<customization_group_id>` | MANAGER | no |  |  |
+| POST | `/api/customization-groups/duplicate/<group_id>` | MANAGER | no |  |  |
+| POST | `/api/customization-groups/update/<customization_group_id>` | MANAGER | no |  |  |
+| PUT | `/api/customization-groups/update/<customization_group_id>` | MANAGER | no |  |  |
+| GET | `/api/customization-groups/usage/<group_id>` | VIEWER | no |  |  |
+| GET | `/api/customization-groups/id/<value>` | VIEWER | no | `/api/customization-groups/<field>/<value>` |  |
+| GET | `/api/customization-groups/list` | VIEWER | no | `/api/customization-groups/<field>/<value>` |  |
+| GET | `/api/customization-groups/status/<value>` | VIEWER | no | `/api/customization-groups/<field>/<value>` |  |
+<!-- /route-table -->
+
+| Route | What it does |
+|---|---|
+| `POST /api/customization-groups/create` | Body: `name` (required), `description`, `type` (`slot_fill` or `multi_select`), `is_required`, `min_quantity_per_choice`, `max_quantity_per_choice`, `sort_order`, `choices[]` (`name`, `price_modifier`, `sort_order`). Answers `201`. |
+| `PUT /api/customization-groups/update/<id>` | Same fields, all optional. `choices[]`: an entry with a `choice_id` patches that choice, any other is new, a choice that is not sent stays (send `status: "inactive"` to deactivate it). |
+| `DELETE /api/customization-groups/delete/<id>` | Soft: `status: "inactive"`. An inactive group is refused on new orders. |
+| `GET /api/customization-groups/usage/<id>` | `{used_by: [{item_id, name, status, all_options, option_ids}], orphaned}`. |
+| `POST /api/customization-groups/duplicate/<id>` | A copy named "<name> (copy)" with new ids for the group and every choice; linked to nothing. `201`. |
+| `PUT /api/items/<item_id>/customization-groups` | Body `{"group_ids": [...], "action": "add" \| "remove" \| "set"}` (default `add`): the item offers these library groups whatever the option. `404` for an unknown group. Answers the item. |
+| `PUT /api/items/<item_id>/options/<option_id>/customization-groups` | Same body: the groups are offered only when that option is selected. |
+
+`customization_group_ids` (on the item and on each option) is read-only on the item routes: it changes only through the two link routes above, and a whole-`options[]` resubmission keeps the links. The older nested routes (`/api/items/<item_id>/customization-groups[/<group_id>[/choices...]]`) keep working: creating a group through them now creates a library group and links it to the item, and editing one of the item's library groups through them edits the shared record.
+
+A `customization_groups[]` array sent inline in an item create or update body is still accepted: each entry becomes a library group and is linked to the item.
 
 ## 5. Categories
 

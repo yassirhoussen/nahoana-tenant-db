@@ -25,6 +25,10 @@ to the test Lambda's URL with an API key.
 | `nahoana-tenant-db.notifications.collection.json` | Inquiries (generated): storefront submit, staff inbox, status. |
 | `nahoana-tenant-db.pay-link.collection.json` | Pay links (generated): mint, payer's page, pay once. Needs an order (section 6). |
 | `nahoana-tenant-db.auth.collection.json` | Staff authentication (generated): sign in (with MFA), refresh, logout, password reset, refused cases. See [HOWTO_STAFF_AUTHENTICATION.md](HOWTO_STAFF_AUTHENTICATION.md). |
+| `nahoana-tenant-db.customization-groups.collection.json` | Customization group library (generated): create, read, update, link to an item and to one option, usage, duplicate, soft delete. The tenant's `customization` feature must be on. |
+| `nahoana-tenant-db.users.collection.json` | Staff users (generated): create, list, change role / MFA / status, unlock, end sessions, delete. |
+| `nahoana-tenant-db.audit.collection.json` | Audit log (generated): tenant events and CSV export (SUPER_ADMIN bearer), platform events (platform key). |
+| `nahoana-tenant-db.tenants.collection.json` | Workspace info (generated): public branding by slug, current workspace settings. |
 | `nahoana-tenant-db.platform.collection.json` | Platform operators (generated): **get the operator bearer token**, list tenants, enter a tenant, suspend / read-only / reactivate. Section 10. |
 
 Every handler that is ported gets a collection (see [HOWTO_CREATE_HANDLER.md](HOWTO_CREATE_HANDLER.md)).

@@ -880,13 +880,21 @@ class OrderLogic:
         return await cls.generate_payment_summary(order, delivery_address)
 
     @staticmethod
+    def _customization_groups(item, option_id=None):
+        """The groups an order line of this item may use, from the library
+        (src/business_logic/customization_library.py). A plain dict item (no model) carries its groups inline."""
+        if hasattr(item, "to_dict"):
+            from src.business_logic import customization_library
+            return customization_library.groups_for(item, option_id)
+        return item.get("customization_groups", [])
+
+    @staticmethod
     def resolve_customization_price(option, customizations, item):
         base = Decimal(str(option.get("price", "0"))) if isinstance(option, dict) else Decimal(str(getattr(option, "price", "0")))
         if not customizations:
             return base
         modifier_total = Decimal("0.00")
-        item_dict = item.to_dict() if hasattr(item, "to_dict") else item
-        groups_by_id = {g["customization_group_id"]: g for g in item_dict.get("customization_groups", [])}
+        groups_by_id = {g["customization_group_id"]: g for g in OrderLogic._customization_groups(item)}
         for cg_entry in customizations:
             group = groups_by_id.get(cg_entry["customization_group_id"])
             if not group:
@@ -902,8 +910,7 @@ class OrderLogic:
     def snapshot_customizations(customizations, item):
         if not customizations:
             return None
-        item_dict = item.to_dict() if hasattr(item, "to_dict") else item
-        groups_by_id = {g["customization_group_id"]: g for g in item_dict.get("customization_groups", [])}
+        groups_by_id = {g["customization_group_id"]: g for g in OrderLogic._customization_groups(item)}
         result = []
         for cg_entry in customizations:
             group = groups_by_id.get(cg_entry["customization_group_id"], {})
@@ -931,7 +938,7 @@ class OrderLogic:
         """
         item_dict = item.to_dict() if hasattr(item, "to_dict") else item
         item_name = item_dict.get("name", item_dict.get("item_id", ""))
-        customization_groups = item_dict.get("customization_groups", [])
+        customization_groups = OrderLogic._customization_groups(item, order_item_data.get("option_id") or None)
 
         if not customization_groups:
             return order_item_data.get("customizations") or None

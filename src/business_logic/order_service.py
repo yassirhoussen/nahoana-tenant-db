@@ -27,6 +27,7 @@ from src.utils import audit, metrics
 from src.utils.audit import AuditType
 from src.utils.features import SELF_SERVICE_SCOPE_CEILING, feature_enabled
 from src.utils.geocoding import resolve_delivery_address
+from src.business_logic import customization_library
 from src.utils.money import format_money
 from src.utils.tenant_context import get_current_tenant
 
@@ -88,7 +89,7 @@ def build_item(oi, masters, tip_taxable, allow_discount_sentinel=False):
         raise ValueError(f"Unknown item_id: {item_id}")
     master_dict = master.to_dict()
     customizations = oi.get("customizations") or None
-    if master_dict.get("customization_groups"):
+    if customization_library.has_groups(master):
         OrderLogic.validate_customizations(oi, master)
         customizations = OrderLogic.snapshot_customizations(customizations, master)
     option = None

@@ -18,7 +18,7 @@ Storefront key: `GET /list`, `GET /id/<id>`, `GET /list/category/<category_id>`,
 """
 from quart import g, request
 
-from src.business_logic import item_logic
+from src.business_logic import customization_library, item_logic
 from src.dao.category_dao import CategoryDAO
 from src.dao.item_dao import ItemDAO
 from src.exceptions import FieldValueError, NotFound, ValidationFailed
@@ -97,10 +97,18 @@ class Group(Schema):
                          sort_order=Int(min=0, coerce=True)))
 
 
+class GroupLinks(Schema):
+    """Body of the routes that point an item (or one option) at library groups."""
+    group_ids = StrList(required=True)
+    action = Enum(("add", "remove", "set"))
+
+
 class GroupPatch(Schema):
     partial = True
     customization_group_id = Str(max_length=64)               # echoed by the console, ignored
     choices = Raw()                                           # ignored: choices have their own routes
+    library = Raw()                                           # echoed from a read, ignored
+    option_ids = Raw()                                        # echoed from a read, ignored
     name = Str(allow_blank=False, max_length=200)
     type = Enum(("slot_fill", "multi_select"))
     is_required = FlexBool()
@@ -164,6 +172,7 @@ class ItemHandler(BaseHandler):
         "category_id": Lookup(index="CategoryIndex"),
         "status": Lookup(values=STATUS.allowed),
     }
+    readonly = ("customization_group_ids",)        # only the association routes change which library groups an item uses
     deleted_status = ItemStatus.DELETED
     ecom_verbs = ("list", "get")
     label = "Item"
@@ -172,15 +181,25 @@ class ItemHandler(BaseHandler):
     # ----- hooks --------------------------------------------------------------------------------------
 
     def build(self, data):
+        inline = (data or {}).pop("customization_groups", None)
         item = super().build(data)
+        if inline:
+            item.customization_group_ids = customization_library.create_inline(inline)
         if item.sort_order is None:
             item.sort_order = item_logic.next_sort_order(item.category_id, g.get("bulk_scope"))
         item_logic.append_option_sort_order(item.options)
         return item
 
     def apply(self, item, data):
+        kept = {o.option_id: list(o.customization_group_ids) for o in item.options}
+        inline = data.pop("customization_groups", None)     # older consoles post groups inline: each becomes a library group
         super().apply(item, data)
+        if inline:
+            item.customization_group_ids = list(item.customization_group_ids) + customization_library.create_inline(inline)
         if "options" in data:
+            # A whole-options resubmission (the console's edit form) does not carry the library links: keep them.
+            for option in item.options:
+                option.customization_group_ids = kept.get(option.option_id, option.customization_group_ids)
             item_logic.append_option_sort_order(item.options)
 
     def _find_aliases(self):
@@ -328,14 +347,30 @@ class ItemHandler(BaseHandler):
     async def create_group(self, item_id):
         data = await parse_body(Group)
         group = item_logic.create_group(self._item(item_id), data)
-        return await created(group.to_dict(), "Customization group created successfully")
+        return await created(group.to_group_dict(), "Customization group created successfully")
+
+    @endpoint("/<item_id>/customization-groups", methods=["PUT"], operation="items.link_groups")
+    @require_feature("customization")
+    async def link_groups(self, item_id):
+        """Point the item at library groups (`action`: add, remove or set; default add): offered whatever the option."""
+        data = await parse_body(GroupLinks)
+        item = customization_library.associate(self._item(item_id), data["group_ids"], data.get("action", "add"))
+        return await ok(self.dump_one(item), "Customization groups updated")
+
+    @endpoint("/<item_id>/options/<option_id>/customization-groups", methods=["PUT"], operation="items.link_option_groups")
+    @require_feature("customization")
+    async def link_option_groups(self, item_id, option_id):
+        """Point one option at library groups: offered only when that option is selected."""
+        data = await parse_body(GroupLinks)
+        item = customization_library.associate(self._item(item_id), data["group_ids"], data.get("action", "add"), option_id=option_id)
+        return await ok(self.dump_one(item), "Customization groups updated")
 
     @endpoint("/<item_id>/customization-groups/<group_id>", methods=["PUT", "POST"], operation="items.update_group")
     @require_feature("customization")
     async def update_group(self, item_id, group_id):
         data = await parse_body(GroupPatch)
         group = item_logic.update_group(self._item(item_id), group_id, data)
-        return await ok(group.to_dict(), "Customization group updated")
+        return await ok(group.to_group_dict() if hasattr(group, "to_group_dict") else group.to_dict(), "Customization group updated")
 
     @endpoint("/<item_id>/customization-groups/<group_id>", methods=["DELETE"], operation="items.deactivate_group")
     @require_feature("customization")
@@ -384,3 +419,5 @@ class ItemHandler(BaseHandler):
 
 
 item_management = ItemHandler()
+# Items list their groups in `customization_groups[]`, each marked `library: true`.
+ItemHandler.response_schema.presenter = staticmethod(customization_library.present)

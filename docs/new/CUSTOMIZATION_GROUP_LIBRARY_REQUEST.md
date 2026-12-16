@@ -1,5 +1,7 @@
 # Shared Customization Group Library — Request
 
+**Status (2026-12-16): phase 1 built in `nahoana-tenant-db`** (library table, item and option links, usage, duplicate, migration script; contract 7.32; tests `tests/test_customization_library.py`). Phase 2 (category-level groups with per-item exclusions) is not built: see "Decisions" and `docs/FUTURE_RELEASES.md`. The sections below are the original request (written for sw-db-lambda); where the build differs, "Decisions" says so.
+
 ## Request
 
 Allow a `CustomizationGroup` to be defined once and associated with multiple
@@ -136,3 +138,27 @@ per the existing Documentation Sync Rule.
   side.
 - `scripts/migrate_customization_groups_to_standalone.py` is safe to run
   more than once and backfills every pre-existing item's groups correctly.
+
+## Decisions (owner, 2026-12-16) and what was built
+
+Editing a shared group changes it for every item that uses it (orders already placed keep their snapshot). The owner's rules for managing that:
+
+1. **Scopes.** A group can be private to one item (a group with a single link), offered only with one **option** of an item, shared by several items, or, in phase 2, offered to every item of a **category** with a per-item **exclusion** list (an excluded item can carry its own group instead).
+2. **Inactive or deleted items do not cascade.** Links to an inactive or deleted item are kept and ignored when working out what an item offers, so reactivating an item brings its groups back. A group whose items are all inactive is reported `orphaned` (`GET /usage/<id>`); staff then **reparent** it (link it to another item) or **deactivate** it. Nothing is removed or deactivated automatically.
+3. **Reuse.** A group used by one item can be linked to a second, similar item at any time (`PUT /api/items/<id>/customization-groups`). **Duplicate** (`POST /duplicate/<id>`) makes a private copy with new ids for an item that needs a variation.
+4. **Draft orders** are revalidated against the current group, so a required group added later can fail an open Draft with the usual `422`; placed orders are not touched (phase 2 adds a clearer error).
+
+### Phase 1: what is built, and how it differs from the request above
+
+- Table `CustomizationGroups` (model `CustomizationGroup`, `src/models/customization_group.py`), DAO, handler `src/handlers/customization_group_management.py`. Choices stay embedded in their group; an update merges choices by `choice_id` (patch the match, add the rest, never drop one: deactivate with `status`).
+- Links are **ids on the item and on the option** (`Item.customization_group_ids`, `ItemOption.customization_group_ids`), as the request said, rather than a separate link table: the order path reads a group by id with one batch read, and "who uses a group" is an admin read over the items. They are read-only on the item routes and change only through the two link routes; a whole-`options[]` resubmission keeps them.
+- Order logic finds groups through `src/business_logic/customization_library.py` (`groups_for`): the item's groups and the selected option's groups. Required groups, capacity, price and the snapshot are unchanged; a library group limited to one option is refused on another option.
+- The item read keeps the `customization_groups[]` shape and adds `library` and `option_ids`. `Item.customization_groups` is no longer stored (owner, 2026-12-16: no tenant has data to migrate); an inline `customization_groups[]` in an item body is converted to library groups.
+- The nested routes under `/api/items/<id>/customization-groups` still work: creating through them makes a library group and links it; editing a library group through them edits the shared record. The choice sub-routes were **not** re-keyed by group id (the library update takes `choices[]` instead).
+- There is no migration script: the embedded form and `scripts/migrate_customization_groups_to_standalone.py` were removed, since no tenant had embedded groups.
+- Deploy order: `POST /api/platform/setup-db` (creates `CustomizationGroups`) before the code; the Lambda roles' `nh_*` table patterns already cover it.
+
+### Phase 2 (not built)
+
+`Category.customization_group_ids` plus `Item.excluded_customization_group_ids`; effective groups become: category groups minus the item's exclusions, plus the item's, plus the selected option's, each group once. For an item in several categories (see `ITEM_MULTI_CATEGORY_REQUEST.md`) the union of its categories' groups; an exclusion is per item and group. Also: re-validate Draft orders against an edited required group with a clear error.
+
