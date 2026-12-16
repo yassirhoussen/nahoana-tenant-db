@@ -1,6 +1,8 @@
 import statistics
 from datetime import datetime, timedelta, date
 
+from src.utils.tenant_time import tenant_now, to_tenant_local
+
 def _median(values):
     """The median, or 0 for an empty half (a single value has no lower or upper half)."""
     return statistics.median(values) if values else 0
@@ -25,7 +27,7 @@ def filter_and_stats(
     year: year for season/trimester/semester filters
     start, end: for range filter (datetime.date)
     """
-    now = datetime.now()
+    now = tenant_now()          # the tenant's clock: its "today" and its days
     today = now.date()
     filtered = []
 
@@ -35,6 +37,7 @@ def filter_and_stats(
             continue
         if isinstance(dt, str):
             dt = datetime.fromisoformat(dt)
+        dt = to_tenant_local(dt)
         d = dt.date()
         # --- Filters ---
         if filter_type == "month":

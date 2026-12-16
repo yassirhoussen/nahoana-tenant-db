@@ -1,11 +1,6 @@
 # Admin Console: Tenant Settings and Login-Time Tenant Recovery (Request)
 
-> Status: **Request for review.** Raised 2026-12-07 by the shared admin console
-> (`nahoana-tenant-admin`, seeded from Sweet Vanilla's `sw-admin-console`).
-> Touches [Phase 2](multi-tenancy/PHASE_02_SETTINGS_AND_BRANDING.md) (settings
-> schema), [Phase 4](multi-tenancy/PHASE_04_STAFF_AUTH_SHARED_CONSOLE.md)
-> (staff login) and [Phase 5](multi-tenancy/PHASE_05_LOCALIZATION.md)
-> (locale, currency, time zone). Nothing here changes `sw-db-lambda`.
+Raised 2026-12-07 by the shared admin console (`nahoana-tenant-admin`, seeded from Sweet Vanilla's `sw-admin-console`). Related: [Phase 2](multi-tenancy/PHASE_02_SETTINGS_AND_BRANDING.md) (settings), [Phase 4](multi-tenancy/PHASE_04_STAFF_AUTH_SHARED_CONSOLE.md) (staff login), [Phase 5](multi-tenancy/PHASE_05_LOCALIZATION.md) (locale, currency, time zone). Nothing here changes `sw-db-lambda`. Where this text and the phase records differ, the records and `API_CONTRACT.md` are right; the answers are noted inline below.
 
 ## Request
 
@@ -19,8 +14,8 @@ the tenant's record in this backend:
 
 This document asks for four things:
 1. A list of settings the console needs that `Tenant.settings` doesn't hold
-   yet. They are proposed as new `SCHEMA` paths in
-   `src/config/tenant_settings.py`, since unknown keys are rejected today.
+   yet. They were added as fields of `TenantSettings`
+   (`src/models/tenant_settings.py`), since unknown keys are rejected.
 2. Two fields on `Tenant`: `slug` and `config_version`.
 3. A way to fetch the tenant record before login (public part only), at
    login, and after login.
@@ -48,14 +43,13 @@ session, **not the settings**, because cookies are capped at about 4 KB.
 | **`config_version`** (new) | integer, incremented on every settings write | The console compares it to its cached copy and refetches when it changed. `updated_at` would also work if it is reliably bumped on every settings write. |
 | `tenant_id`, `name`, `status` | existing | `status != active` means the console refuses login and every page. |
 
-`slug` needs a lookup index (GSI on `slug`), because the console has the slug,
-not the `tenant_id`, before login.
+`slug` needs a lookup, because the console has the slug, not the `tenant_id`, before login. **Built (2.10):** a platform table `TenantSlugs` keyed by `slug` (not a GSI), written with a conditional put so a slug is unique atomically.
 
 ---
 
 ## 2. Settings the console reuses as they are
 
-The console reads these existing `SCHEMA` keys directly, with no copy on its
+The console reads these existing settings keys directly, with no copy on its
 side:
 
 | Existing key | Console use (today's env var) |
@@ -81,7 +75,7 @@ codes, and balance reminders. So it must follow the same rules as
 
 ## 3. New settings the console needs
 
-Proposed paths, types and defaults, in `SCHEMA`'s format. **Every default is
+Paths, types and defaults, as `TenantSettings` fields. **Every default is
 the value the console uses today**, so an unconfigured tenant behaves like a
 Sweet Vanilla install, minus Sweet Vanilla branding. None of these is
 required.
@@ -97,7 +91,7 @@ required.
 ### 3.2 Locale (coordinate with Phase 5, which plans `locales`, `currency` and `timezone`)
 | Path | Type | Default | Today |
 |---|---|---|---|
-| `locale.timezone` | IANA zone | `America/Moncton` | not handled; "today" on the board, prep sheet and calendar is UTC |
+| `locale.timezone` | IANA zone | `UTC` (a tenant sets its own, e.g. `America/Moncton`) | not handled; "today" on the board, prep sheet and calendar is UTC |
 | `locale.locales` | list of BCP 47 tags | `["en-CA"]` | `en-CA` hard-coded in dashboard and report number formatting |
 | `locale.currency` | ISO 4217 | `CAD` | `SQUARE_DEFAULT_CURRENCY` |
 | `locale.country` | ISO 3166-1 alpha-2 | `CA` | phone-number parsing default (`phone.js`) |
@@ -221,9 +215,9 @@ Secrets (section 5), `table_prefix`, `legacy_token_secret`,
 
 | Secret | Console use | Request |
 |---|---|---|
-| Helcim API token (refunds) | `services/helcim.js`, on a refund only | **Decision needed:** where it lives (KMS-encrypted on the tenant record and served to the console only, server to server, on demand? A Secrets Manager reference? Elsewhere?). `Tenant` has no secrets field today. |
-| Square access token | `services/square.js`, on a refund only | Same decision as Helcim. |
-| Pay-link signing secret | `services/payLink.js` signs balance-reminder links that the storefront verifies | **No per-tenant storage needed** if the console derives it the way this backend derives token keys: `HMAC(master, tenant_id)`, and the `legacy_token_secret` rule for Sweet Vanilla. Please confirm this is the derivation the console and the storefront should use. |
+| Helcim API token (refunds) | `services/helcim.js`, on a refund only | **Answered (2.15):** SSM Parameter Store, SecureString, one parameter per tenant and gateway: `/nh/<env>/tenants/<tenant_id>/helcim`. Never in DynamoDB or tenant settings. |
+| Square access token | `services/square.js`, on a refund only | Same (`.../square`). |
+| Pay-link signing secret | `services/payLink.js` signs balance-reminder links that the storefront verifies | **Answered:** no per-tenant storage, and this backend never holds this secret: it is a console↔storefront secret. This backend derives its own token keys as `HMAC(master, "nahoana-tenant-token-key:" + tenant_id)` (2.D6) and its `PAY_LINK_TOKEN_SECRET` must never be shared with the console. The console and the storefront agree their derivation between themselves. |
 
 The console reads a secret only on the server, only at the moment it's
 needed. It never puts one in a page, a cookie or the login response.
@@ -241,8 +235,7 @@ needed. It never puts one in a page, a cookie or the login response.
 5. Add `GET /api/tenants/current`, plus optionally an
    `X-Tenant-Config-Version` response header.
 6. Decide where the Helcim and Square tokens live.
-7. Confirm the console and the storefront should derive the pay-link
-   signing key as `HMAC(master, tenant_id)`.
+7. ~~Confirm the pay-link signing key derivation~~ Not this backend's secret (see section 5).
 8. Record the answers to Phase 4 Q1 (slug from the URL path) and Q4
    (`nahoana-tenant-admin`, now) in the Phase 4 record.
 
@@ -305,9 +298,9 @@ Sweet Vanilla's `.test.env`. **Tenant** means a setting in this document;
 ### Tenant secrets (section 5)
 | Env var | Goes to |
 |---|---|
-| `HELCIM_API_REFUND` | per-tenant secret, location to be decided |
-| `SQUARE_API_TOKEN` | per-tenant secret, location to be decided |
-| `PAY_LINK_URL_SIGNING_SECRET` | derived per tenant from one platform master (to be confirmed) |
+| `HELCIM_API_REFUND` | per-tenant SSM SecureString (2.15) |
+| `SQUARE_API_TOKEN` | per-tenant SSM SecureString (2.15) |
+| `PAY_LINK_URL_SIGNING_SECRET` | console↔storefront secret, not held by this backend |
 
 ### Platform: stays in the shared console's env
 | Group | Env vars |

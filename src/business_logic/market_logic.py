@@ -6,6 +6,7 @@ import logging
 from datetime import date, datetime, time, timedelta
 
 from src.utils.address_calc import geocode_address
+from src.utils.tenant_time import tenant_now, tenant_today
 
 logger = logging.getLogger(__name__)
 
@@ -64,7 +65,7 @@ def is_past_cutoff(target_date, cutoff_day, cutoff_hour):
     """cutoff_day uses Python weekday: Monday=0 ... Sunday=6."""
     if cutoff_day is None or cutoff_hour is None:
         return False
-    now = datetime.now()
+    now = tenant_now()          # the cutoff hour is the tenant's wall clock, whoever is ordering
     days_back = (target_date.weekday() - int(cutoff_day)) % 7
     cutoff_date = target_date - timedelta(days=days_back)
     return now > datetime.combine(cutoff_date, time(hour=int(cutoff_hour), minute=0))
@@ -105,7 +106,7 @@ def generate_available_dates(market):
 
 def active_messages(market):
     """The market's messages that are switched on and inside their start/end dates today."""
-    today = datetime.now().date()
+    today = tenant_today()
     live = []
     for msg in market.messages:
         if not msg.is_active:

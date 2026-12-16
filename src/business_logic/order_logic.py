@@ -15,6 +15,7 @@ from src.config.tenant_settings import (
     store_coordinates,
 )
 from src.exceptions import TaxRegionError
+from src.utils.tenant_time import tenant_now
 from src.models.constants import OrderStatus, DeliveryMethod
 from src.utils.money import format_money
 from src.dao.discount_dao import DiscountDAO
@@ -115,7 +116,7 @@ class OrderLogic:
         else:
             raise ValueError("delivery_date must be a string or datetime object")
 
-        now = datetime.now()
+        now = tenant_now()          # the delivery date is the tenant's wall clock
         if delivery_date_obj.date() < now.date() or (
             delivery_date_obj.date() == now.date()
             and delivery_date_obj.time() < now.time()

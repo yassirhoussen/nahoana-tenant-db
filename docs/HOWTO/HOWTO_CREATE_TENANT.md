@@ -1,5 +1,7 @@
 # How to create a tenant (scripts)
 
+This page is the **how**: the files and every field. The full onboarding and offboarding recipe (who does what, required and optional steps, in order) is [HOWTO_TENANT_ONBOARDING_OFFBOARDING.md](HOWTO_TENANT_ONBOARDING_OFFBOARDING.md). Reference examples: `deploy/tenants/tenants.json` (`alpha`: home tax as a named component plus Ontario and Quebec regions; `beta`: a single rate and international delivery; `nahoana`: the operator tenant).
+
 One command creates a tenant, its API keys and its first staff users:
 
 ```bash
@@ -20,7 +22,8 @@ Re-running is safe: a tenant or user that already exists is skipped, a key alrea
 2. **Create the tables**: `POST {{base_url}}/api/platform/setup-db` with the platform key and an `X-Platform-Operator: <your name>` header (the one platform call that takes the header instead of an operator bearer; every other `/api/platform` call needs an operator, see `HOWTO_PLATFORM_OPERATORS.md`)
    (`X-API-KEY: <X_API_KEY_PLATFORM>`). Idempotent. 21 tables (6 platform, 15 per tenant). The scripts refuse to
    run when a table is missing.
-3. Make sure the Lambda's env has the same `TABLE_PREFIX` as the env file you pass to the script
+3. **Provision the operator tenant `nahoana` and its first two operators, before any other tenant** (once per environment). Without an operator no `/api/platform/*` call works except `setup-db`. Steps: [HOWTO_PLATFORM_OPERATORS.md](HOWTO_PLATFORM_OPERATORS.md) section 8 (the `nahoana` entry in `tenants.json` has placeholder store details to replace first; the default master user `yha` becomes its first operator). Prod: also the TODO in `docs/PROD_GO_LIVE_CONFIGURATION.md` section 8A.
+4. Make sure the Lambda's env has the same `TABLE_PREFIX` as the env file you pass to the script
    (`nh_test_` for test, `nh_` for prod). The script writes to the AWS account your shell is signed in to.
 
 ## Keys to prepare in advance
@@ -30,7 +33,7 @@ password manager before you use them. Never reuse a value across test and prod, 
 
 | Secret | Where it lives | Generate with | Who else needs it |
 |---|---|---|---|
-| `X_API_KEY_PLATFORM` | env file + Lambda env | `openssl rand -hex 128` | operators calling `/api/platform/...` |
+| `X_API_KEY_PLATFORM` | env file + Lambda env | `openssl rand -hex 128` | operators calling `/api/platform/...` (each call also needs the operator's bearer token, see HOWTO_PLATFORM_OPERATORS.md) |
 | `X_API_KEY_CONSOLE` | env file + Lambda env | `openssl rand -hex 128` | the shared admin console (`nahoana-tenant-admin`), same value, server-side |
 | `ORDER_LINK_TOKEN_SECRET` | env file + Lambda env | `openssl rand -hex 128` | nobody (signs order-view links) |
 | `PAY_LINK_TOKEN_SECRET` | env file + Lambda env | `openssl rand -hex 128` | nobody (signs pay links) |
@@ -82,7 +85,17 @@ can't be set from a file.
 | `address.state` | no | Province/state. |
 | `address.latitude`, `longitude` | yes | Numbers, -90..90 and -180..180. |
 
-**`tax`**: `rate` required (0 to 0.99, e.g. `"0.15"`); `delivery_taxable`, `tip_taxable` true/false.
+**`tax`**: how the tenant taxes its orders. Rates are fractions from 0 to 0.99 (`"0.15"` = 15%).
+
+| Field | Meaning |
+|---|---|
+| `rate` | One tax rate for the store's own region. **Required unless `components` is set.** |
+| `name` | Name of that tax on invoices (default `Tax`), e.g. `HST`. |
+| `components` | Several named taxes for the home region, `[{"name": "GST", "rate": "0.05"}, ...]`. When present the total is their sum and `rate` is not needed. |
+| `regions` | Other provinces or states of the store's country the tenant ships to: `[{"region": "QC", "components": [{"name": "GST", "rate": "0.05"}, {"name": "QST", "rate": "0.09975"}]}]`. At least one component each; no region twice (`QC`, `Quebec` and `Québec` are the same). Once any is listed, a delivery to an unlisted region is refused; with none, every in-country delivery is taxed at the home rate. |
+| `delivery_taxable`, `tip_taxable` | true/false: whether delivery and tip lines are taxed. |
+| `ships_internationally` | true/false: delivery to another country (no tax charged). |
+| `international_no_tax_confirmed` | true/false: the tenant's written confirmation that it charges no tax on exports. **Required to be true** when `ships_internationally` is true. |
 
 **`delivery`** (all optional, numbers >= 0): `base_price`, `per_km_price`, `max_distance_km`,
 `free_delivery_threshold`, `default_price` (flat fee when geocoding fails).
@@ -101,11 +114,13 @@ can't be set from a file.
 **`branding`**: `logo_url`, `login_hero_url`, `tagline`, and `primary_color`, `light_color`, `background_color`
 (each `#rrggbb`).
 
-**`locale`**: `timezone` (IANA, e.g. `America/Moncton`), `locales` (list like `["en-CA","fr-CA"]`), `currency`
+**`locale`**: `timezone` (IANA, e.g. `America/Moncton`, default `UTC`), `locales` (list like `["en-CA","fr-CA"]`: French and English only, the first is primary), `currency`
 (ISO 4217, `CAD`), `country` (ISO 3166-1 alpha-2, `CA`), `default_region` (e.g. `NB`).
 
+**The time zone is the tenant's clock.** Market ordering cutoffs, "a delivery date can't be in the past", the day in order and invoice numbers and the analytics' days and hours all follow it, never the server's zone and never the customer's: a customer in Vancouver ordering from a tenant in Paris is held to Paris time. Set it to where the business operates. Units are international and not configurable: km, m, cm, kg.
+
 **`features`**: true/false for `customization`, `partial_payment`, `store_credit`, `order_board`, `prep_sheet`,
-`order_calendar`, `sort_order`; `order_self_service_mode` is `staff_only`, `pay_only` or `full_self_service`.
+`order_calendar`, `sort_order`; `order_self_service_mode` is `staff_only`, `pay_only` or `full_self_service`. All the tenant's feature flags live here, none in the environment. With `partial_payment` or `customization` off, an order payload can't turn them on: `allow_partial_payment: true` and new customization selections answer `403 FEATURE_DISABLED` (the off value is harmless). `customization` is on by default, the others off.
 
 **`partial_payment`**: `min_deposit_percent` (0..100), `min_order_value` (>= 0), `prep_gate_percent` (0..100),
 `schedule` (list of positive percentages summing to 100, e.g. `["30","30","40"]`).
@@ -158,7 +173,7 @@ is used (created when keys are generated).
 | `first_name`, `last_name` | no | Display names. |
 | `mfa` | no (default **`email`**) | `email`, `none`, `sms`, `push`, `otp`. A `SUPER_ADMIN` always needs an emailed code. |
 
-**Default master user.** A tenant that lists no user gets one:
+**Default master user.** A tenant that lists no user gets one (for the operator tenant `nahoana` this is its first operator; for any other tenant it is optional, since Nahoana operators enter a tenant through `POST /api/platform/tenants/<id>/enter` and need no account in it):
 
 | username | email | role | first / last name | mfa |
 |---|---|---|---|---|
@@ -188,7 +203,9 @@ new link.
 - Incomplete settings: `python3 scripts/tenant_settings.py --env-file .env.test --tenant alpha validate`.
 - Sender: `... verify-sender` once the tenant's own `email.sender` is verified in SES.
 - Limits: `... show` lists the tenant's `limits`; change them with `set`. A tenant created before limits were stored: `... fill-defaults`.
-- Rotation: `scripts/tenant_keys.py` (`issue`, then `revoke` the old key).
+- Settings edits: `tenant_settings.py set` writes only if the tenant is unchanged since it was read; on `changed since it was read` just run it again.
+- Rotation: `scripts/tenant_keys.py` (`issue`, then `revoke` the old key); keys older than 90 days are flagged `rotation_due` (the consumers' confirmation and enforcement are a future release, `docs/FUTURE_RELEASES.md`).
+- Staff sign-in and the Postman collections: [HOWTO_STAFF_AUTHENTICATION.md](HOWTO_STAFF_AUTHENTICATION.md), [HOWTO_POSTMAN.md](HOWTO_POSTMAN.md).
 
 ## Single-purpose scripts
 
@@ -208,4 +225,8 @@ new link.
 | `file not found` on a keys file | Path typo; the keys file is `tenants.keys.json` (a `.key.json` name also works). |
 | `No name given for new tenant` | A new tenant needs `name`. |
 | `401 Unauthorized` on an API call | The key sent isn't a stored key: wrong tenant, whitespace in the pasted key, a stale key from before the tables were recreated, or the tenant isn't provisioned in that environment. |
+| `tax.international_no_tax_confirmed: required (true) when ships_internationally is set` | International delivery needs the written no-tax confirmation set to true. |
+| A delivery to a province is refused | `tax.regions` is set and that province isn't listed: add it with its components. |
+| `409 TENANT_VERSION_CONFLICT` / `changed since it was read` | Someone changed the tenant after it was read; run the command again. |
+| Platform calls answer `401` / `403 OPERATOR_FORBIDDEN` | No operator bearer, or the user isn't an active SUPER_ADMIN of `nahoana`: see HOWTO_PLATFORM_OPERATORS.md. |
 | Type the prefix prompt every time | Deliberate safety check; `--yes` skips it. |

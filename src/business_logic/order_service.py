@@ -17,7 +17,7 @@ from src.dao.discount_dao import DiscountDAO
 from src.dao.invoice_dao import InvoiceDAO
 from src.dao.item_dao import ItemDAO
 from src.dao.order_dao import OrderDAO
-from src.exceptions import AppError, NotFound, RuleViolation, ValidationFailed
+from src.exceptions import AppError, Forbidden, NotFound, RuleViolation, ValidationFailed
 from src.models.constants import ErrorCode, DeliveryMethod, OrderStatus, UserRole
 from src.models.invoice import InvoiceItem
 from src.models.order import Order, OrderItem
@@ -25,7 +25,7 @@ from src.utils.access_control import (ORDER_LINK_SCOPE_HIERARCHY, generate_acces
                                       mint_order_link_token)
 from src.utils import audit, metrics
 from src.utils.audit import AuditType
-from src.utils.features import SELF_SERVICE_SCOPE_CEILING
+from src.utils.features import SELF_SERVICE_SCOPE_CEILING, feature_enabled
 from src.utils.geocoding import resolve_delivery_address
 from src.utils.money import format_money
 from src.utils.tenant_context import get_current_tenant
@@ -105,6 +105,13 @@ def build_item(oi, masters, tip_taxable, allow_discount_sentinel=False):
     return OrderItem.from_dict({**oi, "is_taxable": master.is_taxable, "price": str(price), "customizations": customizations})
 
 
+def _require_feature(name):
+    """A write that turns a tenant feature on for an order is refused while the feature is off for the tenant
+    (403 FEATURE_DISABLED), whoever calls. Sending the off value (an empty list, false) stays harmless."""
+    if not feature_enabled(name):
+        raise Forbidden(f"The {name.replace('_', ' ')} feature is not enabled for this workspace", error_code=ErrorCode.FEATURE_DISABLED)
+
+
 def build_items(raw_items, *, allow_discount_sentinel=False, carry=None):
     """
     OrderItems from payload lines. Every line needs an item_id and a positive quantity (400); a line that doesn't fit
@@ -125,6 +132,8 @@ def build_items(raw_items, *, allow_discount_sentinel=False, carry=None):
     tip_taxable = current_settings().tax.tip_taxable
     built = []
     for oi in raw_items:
+        if oi.get("customizations") and not saved.get((oi.get("item_id"), oi.get("option_id") or "")):
+            _require_feature("customization")      # new selections only: a line that already carried some is an edit
         if saved and not oi.get("customizations"):
             kept = saved.get((oi.get("item_id"), oi.get("option_id") or ""))
             if kept:
@@ -199,6 +208,8 @@ async def create(data, *, is_admin):
     address = await delivery_address(data.get("delivery_address"), method)
     discount_ids = data.get("discount_ids") or []
     check_discounts(discount_ids)
+    if data.get("allow_partial_payment"):
+        _require_feature("partial_payment")
     items = build_items(data["orderItems"], allow_discount_sentinel=is_admin)
     token = generate_access_token()
     order = Order(

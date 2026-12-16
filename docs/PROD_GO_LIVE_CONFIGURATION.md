@@ -18,8 +18,7 @@ The roadmap's go-live gate for an external tenant is Phases 1, 2, 3, 4 and 6, pl
 Phase 7 (`docs/MULTI_TENANCY_ROADMAP.md`, Phase 9). Phases 1 to 6 are built and tested. **Phase 7's first part (platform API to
 suspend or reactivate a tenant and issue or revoke its keys, `/api/platform/tenants`) is built and tested offline
 (2026-12-14), not deployed**: with it, the go-live gate's suspend and rotation items are met once deployed with
-`X_API_KEY_PLATFORM` set. Not built, and not gating: point-in-time recovery automation, offboarding export, the
-migration runner (the rest of Phase 7) and usage metering (Phase 8).
+`X_API_KEY_PLATFORM` set. Offboarding export, verified operators and entering a tenant are built too (Phase 7). Not built, and not gating: the items in `docs/FUTURE_RELEASES.md` (point-in-time recovery automation, single-tenant restore, tenant key rotation, adding a GSI to live tables, the migration runner) and usage metering (Phase 8).
 
 ## 1. Lambda function
 
@@ -173,6 +172,13 @@ With the prod env file (`--env-file .env`), after sections 1 to 5:
 | `API_CONTRACT.md` | copy the current file (7.23) to both consumer repos (rule in `CLAUDE.md`); nothing copied yet since 7.19 |
 | Behaviour changes to confirm with both | unknown body fields are `400`; `item_id` rejected on item create; the ~45 placeholder stats routes are gone; cancel response shape; unknown catalogue item in a preorder is `422`; order and invoice summaries now carry `taxes[]` and `currency`; a delivery to an unlisted province is `422`; `429 RATE_LIMITED` per tenant |
 
+## 8A. TODO before go-live: the operator tenant (`nahoana`) in AWS
+
+**Status: not done in any AWS environment.** Without it no `/api/platform/*` call works (except `setup-db`): there is no operator to sign in as. Do it on test first, then prod, between sections 7 and 9 of the order below (it needs the tables and the SES identity first). The seven steps are in `docs/HOWTO/HOWTO_PLATFORM_OPERATORS.md`, section 8: push env vars, `setup-db`, edit the `nahoana` entry in `deploy/tenants/tenants.json` (placeholders), provision it with `provision_all.py`, set the first operator's password, create a second operator, check with the platform Postman collection. Needs the SES sender verified (the sign-in code is emailed).
+
+- [ ] test environment
+- [ ] prod environment
+
 ## 9. Order of operations on the day
 
 1. Decide and record: reserved concurrency, log retention, alarm recipients, default limits, SES bounce handling.
@@ -183,7 +189,7 @@ With the prod env file (`--env-file .env`), after sections 1 to 5:
 6. Apply the alarm stack with the SNS topic.
 7. Apply the offboarding bucket policy (section 3), and have the front end and the admin console confirm key rotation
    (checklist in `docs/multi-tenancy/PHASE_07_TENANT_LIFECYCLE.md`). Every platform call (including `setup-db`) needs `X-Platform-Operator: <name>`.
-8. Provision the tenant (section 7) and its settings; give the console and storefront their values (section 8).
+8. **Provision the operator tenant `nahoana` and its first two operators (section 8A, a TODO), before any other tenant**; then provision the tenant (section 7) and its settings; give the console and storefront their values (section 8).
 9. Smoke test by hand: staff login with OTP, create and read a category, create an order and a payment on a test
    order, a pay-link and an order-view link, an order confirmation email, a `429` on a deliberately low limit, and
    one cross-tenant read that must `404`. Watch `TenantMismatch` stay at zero for two weeks (Phase 9 exit).

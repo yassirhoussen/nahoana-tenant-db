@@ -1,8 +1,11 @@
+from datetime import datetime
+
 from botocore.exceptions import ClientError
 
 from src.dao.base_dao import BaseDAO
 from src.models.tenant import Tenant
-from src.services.dynamodb_service import update_item
+from src.exceptions import TenantVersionConflict
+from src.services.dynamodb_service import put_item_if_absent, update_item
 from src.utils.tenant_ids import validate_tenant_id
 
 
@@ -18,6 +21,8 @@ class TenantDAO(BaseDAO):
     # Read on every request by check_api_key(). Cached for the shared TTL
     # (src/services/cache.py, 60 s): a suspension takes effect within that.
     cacheable = True
+    # The write goes through only if the stored version is the one that was read (a row from before the field has none).
+    _VERSION_CONDITION = "attribute_not_exists(config_version) OR config_version = :loaded"
 
     @classmethod
     def create(cls, tenant):
@@ -31,9 +36,46 @@ class TenantDAO(BaseDAO):
 
     @classmethod
     def save(cls, tenant):
+        """
+        Write the tenant **only if it is still the version that was read** (optimistic lock): `config_version`
+        in the table must equal the one the object carries (a row from before the field existed has none and is
+        accepted). On success the version goes up by one, on the object too, so the same object can be saved
+        again. If someone else changed the tenant meanwhile nothing is written and TenantVersionConflict (409)
+        is raised: read it again (`get_fresh`) and re-apply the change. Read with `get_fresh`, not the
+        cached `get`, before a change, or an old copy will conflict.
+        """
         validate_tenant_id(tenant.tenant_id)
-        tenant.config_version = int(tenant.config_version or 0) + 1
-        return super().save(tenant)
+        loaded = int(tenant.config_version or 0)
+        tenant.config_version = loaded + 1
+        if hasattr(tenant, "updated_at"):
+            tenant.updated_at = datetime.now()
+        written = put_item_if_absent(
+            cls.model_cls, tenant, cls._VERSION_CONDITION, values={":loaded": loaded})
+        if not written:
+            tenant.config_version = loaded
+            raise TenantVersionConflict(tenant.tenant_id)
+        cls._after_write(tenant)
+        return tenant
+
+    @classmethod
+    def save_with(cls, tenant, *extra_ops):
+        """`save()`, in one transaction with `extra_ops` (the audit event of the change): the same version check
+        and the same `config_version` bump, all or nothing. A stale copy raises TenantVersionConflict."""
+        from src.services.dynamodb_service import transact_write
+
+        validate_tenant_id(tenant.tenant_id)
+        loaded = int(tenant.config_version or 0)
+        tenant.config_version = loaded + 1
+        if hasattr(tenant, "updated_at"):
+            tenant.updated_at = datetime.now()
+        reasons = transact_write([("put", cls.model_cls, tenant, cls._VERSION_CONDITION, {":loaded": loaded}), *extra_ops])
+        if reasons is not None:
+            tenant.config_version = loaded
+            if reasons and reasons[0] == "ConditionalCheckFailed":
+                raise TenantVersionConflict(tenant.tenant_id)
+            raise RuntimeError(f"Transaction cancelled: {reasons}")
+        cls._after_write(tenant)
+        return tenant
 
     @classmethod
     def get_fresh(cls, tenant_id):

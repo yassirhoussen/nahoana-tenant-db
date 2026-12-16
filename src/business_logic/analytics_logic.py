@@ -16,6 +16,7 @@ from src.dao.payment_dao import PaymentDAO
 from src.exceptions import ValidationFailed
 from src.models.constants import InvoiceStatus, OrderStatus, PaymentSource
 from src.utils.filters import filter_and_stats
+from src.utils.tenant_time import tenant_now, to_tenant_local
 from src.utils.utils import safe_int
 
 DASHBOARD_PERIODS = ("hourly", "daily", "weekly", "monthly")
@@ -107,7 +108,7 @@ def dashboard(period=None, viewer=False) -> dict:
         buckets = {}
         for invoice in paid:
             if invoice.created_at:
-                bucket = buckets.setdefault(_period_label(invoice.created_at, period), {"revenue": 0.0, "order_count": 0})
+                bucket = buckets.setdefault(_period_label(to_tenant_local(invoice.created_at), period), {"revenue": 0.0, "order_count": 0})
                 bucket["revenue"] += float(_money(invoice.total_before_charge))
                 bucket["order_count"] += 1
         result["period"] = period
@@ -122,13 +123,14 @@ def dashboard(period=None, viewer=False) -> dict:
 
 def revenue_trend(period) -> list:
     """Paid-invoice revenue over time: 24 hours by hour, 7 days by weekday, 12 months, or 5 calendar years. Every bucket is present."""
-    now = datetime.now()
+    now = tenant_now()          # the tenant's clock: its days and hours, not the server's
     paid = [i for i in _paid(InvoiceDAO.scan()) if i.created_at]
     if period == "daily":
         cutoff, buckets = now - timedelta(hours=24), {f"{h:02d}:00": Decimal("0.00") for h in range(24)}
         for invoice in paid:
-            if invoice.created_at >= cutoff:
-                buckets[invoice.created_at.strftime("%H:00")] += _money(invoice.total_before_charge)
+            at = to_tenant_local(invoice.created_at)
+            if at >= cutoff:
+                buckets[at.strftime("%H:00")] += _money(invoice.total_before_charge)
         start = (now.hour + 1) % 24
         return [{"label": f"{(start + i) % 24:02d}:00", "amount": float(round(buckets[f"{(start + i) % 24:02d}:00"], 2))} for i in range(24)]
     if period == "weekly":
@@ -138,8 +140,9 @@ def revenue_trend(period) -> list:
             day = (now - timedelta(days=i)).date()
             buckets[day.isoformat()] = {"label": day.strftime("%a"), "amount": Decimal("0.00")}
         for invoice in paid:
-            key = invoice.created_at.date().isoformat()
-            if invoice.created_at >= cutoff and key in buckets:
+            at = to_tenant_local(invoice.created_at)
+            key = at.date().isoformat()
+            if at >= cutoff and key in buckets:
                 buckets[key]["amount"] += _money(invoice.total_before_charge)
         return [{"label": v["label"], "amount": float(round(v["amount"], 2))} for v in buckets.values()]
     if period == "monthly":
@@ -148,14 +151,15 @@ def revenue_trend(period) -> list:
             month = now.replace(day=1) - timedelta(days=i * 30)
             buckets[month.strftime("%Y-%m")] = {"label": month.strftime("%b %Y"), "amount": Decimal("0.00")}
         for invoice in paid:
-            key = invoice.created_at.strftime("%Y-%m")
+            key = to_tenant_local(invoice.created_at).strftime("%Y-%m")
             if key in buckets:
                 buckets[key]["amount"] += _money(invoice.total_before_charge)
         return [{"label": v["label"], "amount": float(round(v["amount"], 2))} for v in buckets.values()]
     years = {str(y): Decimal("0.00") for y in range(now.year - 4, now.year + 1)}
     for invoice in paid:
-        if str(invoice.created_at.year) in years:
-            years[str(invoice.created_at.year)] += _money(invoice.total_before_charge)
+        year = str(to_tenant_local(invoice.created_at).year)
+        if year in years:
+            years[year] += _money(invoice.total_before_charge)
     return [{"label": year, "amount": float(round(amount, 2))} for year, amount in years.items()]
 
 
@@ -172,7 +176,7 @@ def revenue_by_source() -> list:
 
 def revenue_by_market(period) -> list:
     """Paid-invoice revenue, order count, average and top item per market (the order's delivery method), best first."""
-    now = datetime.now()
+    now = tenant_now()
     cutoff = {"daily": now - timedelta(hours=24), "weekly": (now - timedelta(days=6)).replace(hour=0, minute=0, second=0, microsecond=0),
               "monthly": datetime(now.year, now.month, 1) - timedelta(days=11 * 30), "yearly": datetime(now.year - 4, 1, 1)}[period]
     names = {i.item_id: i.name for i in ItemDAO.scan()}
@@ -180,7 +184,7 @@ def revenue_by_market(period) -> list:
     markets = {}
     for order in OrderDAO.scan():
         invoice = paid_by_order.get(order.order_id)
-        if not order.created_at or order.created_at < cutoff or invoice is None:
+        if not order.created_at or to_tenant_local(order.created_at) < cutoff or invoice is None:
             continue
         bucket = markets.setdefault(order.delivery_method or "Unknown", {"revenue": Decimal("0.00"), "order_count": 0, "item_sales": defaultdict(int)})
         bucket["revenue"] += _money(invoice.total_before_charge)

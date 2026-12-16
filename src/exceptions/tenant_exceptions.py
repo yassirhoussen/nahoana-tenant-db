@@ -1,5 +1,5 @@
 """Exceptions for tenant resolution, isolation and settings."""
-from src.exceptions.app_exceptions import AppError, RuleViolation
+from src.exceptions.app_exceptions import AppError, Conflict, RuleViolation
 
 
 class TenantContextError(RuntimeError):
@@ -39,3 +39,12 @@ class TaxRegionError(RuleViolation, ValueError):
 class ExportFailedError(AppError):
     """The offboarding export could not be written to the bucket; nothing about the tenant was changed."""
     status = 502
+
+
+class TenantVersionConflict(Conflict):
+    """The tenant was changed by someone else after it was read (its `config_version` moved). Nothing was written:
+    read it again and re-apply the change."""
+
+    def __init__(self, tenant_id):
+        super().__init__(f"Tenant {tenant_id!r} changed while this was being applied: read it again and retry",
+                         error_code="TENANT_VERSION_CONFLICT")  # == ErrorCode.TENANT_VERSION_CONFLICT

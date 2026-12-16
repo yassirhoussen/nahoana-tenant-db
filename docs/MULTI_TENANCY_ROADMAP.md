@@ -390,7 +390,7 @@ and emailed correctly.
 - **Emails:** templates are rendered per locale, replacing the hard-coded
   bilingual FR/EN subjects and bodies. A tenant with two locales keeps the
   bilingual layout.
-- Distance units (km or mi) and currency formatting come from settings.
+- Currency formatting comes from settings. Units are international (km, m, cm, kg), not configurable (owner, 2026-12-15).
 
 **Exit criteria:** a Québec test tenant gets GST + QST lines and French
 emails. An Ontario test tenant gets HST and English-only emails. Sweet

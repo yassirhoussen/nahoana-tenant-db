@@ -23,9 +23,41 @@
           }
         },
         "tax": {
-          "rate": "0.15",
+          "name": "HST",
+          "components": [
+            {
+              "name": "HST",
+              "rate": "0.15"
+            }
+          ],
+          "regions": [
+            {
+              "region": "ON",
+              "components": [
+                {
+                  "name": "HST",
+                  "rate": "0.13"
+                }
+              ]
+            },
+            {
+              "region": "QC",
+              "components": [
+                {
+                  "name": "GST",
+                  "rate": "0.05"
+                },
+                {
+                  "name": "QST",
+                  "rate": "0.09975"
+                }
+              ]
+            }
+          ],
           "delivery_taxable": false,
-          "tip_taxable": false
+          "tip_taxable": false,
+          "ships_internationally": false,
+          "international_no_tax_confirmed": false
         },
         "delivery": {
           "base_price": "6.00",
@@ -151,8 +183,13 @@
         },
         "tax": {
           "rate": "0.15",
+          "name": "HST",
+          "components": [],
+          "regions": [],
           "delivery_taxable": false,
-          "tip_taxable": false
+          "tip_taxable": false,
+          "ships_internationally": true,
+          "international_no_tax_confirmed": true
         },
         "delivery": {
           "base_price": "6.00",
@@ -278,8 +315,13 @@
         },
         "tax": {
           "rate": "0.15",
+          "name": "HST",
+          "components": [],
+          "regions": [],
           "delivery_taxable": false,
-          "tip_taxable": false
+          "tip_taxable": false,
+          "ships_internationally": false,
+          "international_no_tax_confirmed": false
         },
         "delivery": {
           "base_price": "6.00",
@@ -378,7 +420,7 @@
           "staff_emails_per_day": 100,
           "geocodes_per_day": 2000
         },
-        "order_number_prefix": "AL"
+        "order_number_prefix": "NH"
       }
     }
   ]

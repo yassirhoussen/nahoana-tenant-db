@@ -156,6 +156,45 @@ def check_last_operator():
     print("PASS check_last_operator")
 
 
+def check_optimistic_lock():
+    """A tenant is saved only if it is still the version that was read (docs/multi-tenancy/PHASE_02 follow-up)."""
+    from src.exceptions import TenantVersionConflict
+    first = TenantDAO.get_fresh("beta")
+    second = TenantDAO.get_fresh("beta")
+    version = first.config_version
+    first.name = "Beta One"
+    TenantDAO.save(first)
+    assert first.config_version == version + 1 and TenantDAO.get_fresh("beta").name == "Beta One"
+    TenantDAO.save(first)                                  # the same object can be saved again: its version moved with it
+    second.name = "Beta Two"
+    try:
+        TenantDAO.save(second)
+        raise AssertionError("a stale copy must not overwrite")
+    except TenantVersionConflict as e:
+        assert e.status == 409 and e.error_code == "TENANT_VERSION_CONFLICT"
+    assert second.config_version == version, "a refused save leaves the object as it was read"
+    assert TenantDAO.get_fresh("beta").name == "Beta One" and TenantDAO.get_fresh("beta").config_version == version + 2
+    # a row from before the field existed (no config_version) is still accepted
+    from src.services.dynamodb_service import update_item
+    update_item(Tenant, {"tenant_id": "beta"}, "REMOVE config_version")
+    legacy = TenantDAO.get_fresh("beta")
+    TenantDAO.save(legacy)
+    # the platform API refuses to apply a change on top of a concurrent one, and changes nothing
+    stale = TenantDAO.get_fresh("beta")
+    other = TenantDAO.get_fresh("beta")
+    other.name = "Beta Three"
+    TenantDAO.save(other)
+    real = TenantDAO.get_fresh
+    TenantDAO.get_fresh = classmethod(lambda cls, tid: stale if tid == "beta" else real(tid))
+    try:
+        status, body = call("POST", "/api/platform/tenants/beta/suspend", PLATFORM)
+    finally:
+        TenantDAO.get_fresh = real
+    assert status == 409 and body["error_code"] == "TENANT_VERSION_CONFLICT", (status, body)
+    assert TenantDAO.get_fresh("beta").status == "active" and TenantDAO.get_fresh("beta").name == "Beta Three"
+    print("PASS check_optimistic_lock")
+
+
 def check_operator_entry():
     from src.config.config import config as live_config
     from src.dao.user_dao import UserDAO
@@ -499,5 +538,6 @@ if __name__ == "__main__":
     check_rotation_due()
     check_offboarding()
     check_operator_entry()
+    check_optimistic_lock()      # before check_last_operator: that one ends the operators' sessions
     check_last_operator()
     print("\nAll platform tenant checks passed.")

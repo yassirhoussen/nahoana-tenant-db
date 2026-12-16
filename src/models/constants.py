@@ -242,6 +242,7 @@ class ErrorCode:
     TENANT_READ_ONLY = "TENANT_READ_ONLY"            # a write in a tenant that is suspended or offboarding
     RETENTION_NOT_REACHED = "RETENTION_NOT_REACHED"  # deleting an offboarded tenant before its retention period ends
     EXPORT_FAILED = "EXPORT_FAILED"                  # the offboarding export could not be written (nothing changed)
+    TENANT_VERSION_CONFLICT = "TENANT_VERSION_CONFLICT"  # the tenant was changed by someone else since it was read (409): read again, retry
     TENANT_STATE = "TENANT_STATE"                    # the tenant's status does not allow that action
     WINDOW_TOO_LARGE = "WINDOW_TOO_LARGE"    # audit read or export over the allowed number of days
     LAST_OPERATOR = "LAST_OPERATOR"          # the change would leave the operator tenant without an active SUPER_ADMIN

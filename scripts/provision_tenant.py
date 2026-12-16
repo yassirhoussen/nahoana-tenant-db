@@ -281,7 +281,7 @@ def run(args):
             + ".\nCreate every table of this environment first: POST /api/platform/setup-db (platform key)."
         )
 
-    existing = TenantDAO.get(args.tenant_id)
+    existing = TenantDAO.get_fresh(args.tenant_id)
     if existing is not None:
         if args.slug and not (args.name or args.settings):
             confirm(args, f"set slug {args.slug!r} for existing tenant {args.tenant_id!r} ({existing.name})")

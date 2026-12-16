@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Built and tested offline 2026-12-14** (tax, currency, email languages; time zone and distance units left) |
+| Status | **Built and tested offline 2026-12-14** (tax, currency, email languages; time zone and units added 2026-12-15, see 5.D9 and 5.D10) |
 | Scope | [Roadmap, Phase 5](../MULTI_TENANCY_ROADMAP.md#phase-5-localization) |
 | Previous / next | [Phase 4](PHASE_04_STAFF_AUTH_SHARED_CONSOLE.md) / [Phase 6](PHASE_06_OBSERVABILITY_AND_LIMITS.md) |
 
@@ -35,6 +35,8 @@ None.
 | 5.D5 | Countries and provinces are matched in a normal form (`CA`, `Canada` → `CA`; `Quebec`, `Québec`, `qc` → `QC`) in `src/utils/tax_regions.py`. An address with no country or province counts as the store's own. | Addresses carry names, settings carry codes. |
 | 5.D6 | Currency is `locale.currency`, per tenant, default CAD. Invoices freeze it when made (`Invoice.currency`, `null` on older invoices). `format_money()` writes amounts for people: `$100.00`, or `100,00 €` when the first language is French. The API still sends plain decimals. | Answer 5.Q2. |
 | 5.D7 | Email languages are French and English only: `locale.locales` accepts only `fr-*` and `en-*`; the order confirmation and update emails and their subjects use the tenant's languages, first one primary, both bilingual as before. The two templates now share one builder (`order_email.py`). Picking a different template per tenant is a later release. | Answer 5.Q3. |
+| 5.D9 | **The tenant's clock (2026-12-15, owner):** every decision that depends on "now" or "today" for the business uses `locale.timezone` of the tenant (`src/utils/tenant_time.py`: `tenant_now()`, `tenant_today()`, `to_tenant_local()`), never the server's clock and never the customer's: a market's ordering cutoff (`is_past_cutoff`), market messages' dates, the rule that a delivery date can't be in the past, the day carried by an order or invoice number, and the day / hour / month buckets and "today" of the analytics. A tenant in Paris with a customer in Vancouver is held to Paris time. Dates written without an offset (`delivery_date`, `cutoff_hour`, market dates) are the tenant's wall clock; server timestamps (`created_at`, `payment_datetime`) are stored as before and converted when a day or hour is needed. Outside a request the clock is UTC. Spec: `docs/TENANT_TIMEZONE_AND_UNITS_REQUEST.md`. | A tenant in another zone than the server had its cutoffs and its days decided in the server's zone. |
+| 5.D10 | **Units are international (SI), not configurable (2026-12-15, owner):** distances in km and m, lengths in cm, mass in kg and g, always. There is no km/mi setting and none is planned; `max_distance_km` and `distance_km` stay as they are. | One standard everywhere; the roadmap's "distance units from settings" is dropped. |
 | 5.D8 | The payment receipt and the internal payment email stay English (they were never bilingual) but use the tenant's currency and name each tax charged. | Out of scope of the bilingual wording; money and tax were the single-tenant leftovers. |
 | 5.D9 | `taxes[]` is added next to `tax`; nothing is renamed or removed. | Answer 5.Q4: consumers will adapt, but there is no reason to break them. |
 
@@ -49,8 +51,6 @@ Built 2026-12-14:
 - `API_CONTRACT.md` 7.22.
 
 Left from the roadmap scope, not built:
-- Time zone: `locale.timezone` is stored and validated but order cutoffs and "today" logic don't read it yet.
-- Distance units (km or mi): delivery distances and `max_distance_km` stay in kilometres.
 - The `scripts/tenant_settings.py` help text and the console request do not show the new tax fields beyond one note.
 
 ## Verification

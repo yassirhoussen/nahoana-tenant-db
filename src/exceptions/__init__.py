@@ -28,6 +28,7 @@ from src.exceptions.tenant_exceptions import (
     TenantSettingsError,
     TaxRegionError,
     ExportFailedError,
+    TenantVersionConflict,
 )
 
 __all__ = [
@@ -43,6 +44,7 @@ __all__ = [
     "ValidationFailed",
     "AuthError",
     "UserRuleError",
+    "TenantVersionConflict",
     "PaymentRejectedError",
     "RouteManifestError",
     "FieldValueError",

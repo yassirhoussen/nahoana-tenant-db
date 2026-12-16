@@ -107,7 +107,8 @@ def generate_human_number(tenant_prefix, random_digits=5):
     collision-checked wrapper) — the date segment only narrows the collision
     domain to one tenant-day rather than eliminating it.
     """
-    date_part = datetime.now().strftime("%y%m%d")
+    from src.utils.tenant_time import tenant_now
+    date_part = tenant_now().strftime("%y%m%d")      # the tenant's day (UTC outside a request)
     random_part = str(secrets.randbelow(10 ** random_digits)).zfill(random_digits)
     return f"{tenant_prefix}-{date_part}-{random_part}"
 

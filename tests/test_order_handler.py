@@ -350,6 +350,55 @@ def check_address_items_partial():
     print("PASS address, override items/address, items, partial-payment (feature gate, status gate)")
 
 
+def check_feature_gates_on_payload():
+    """An order payload can't turn on a feature the tenant has off (Phase 2 follow-up): partial payment on create and new
+    customization selections on a line answer 403 FEATURE_DISABLED. The off value stays harmless and a line that already
+    carried selections can still be edited."""
+    A = KEYS["a"]
+
+    def features(**flags):
+        with tenant_scope(TenantDAO.get("a")):
+            record = TenantDAO.get_fresh("a")
+            for name, value in flags.items():
+                setattr(record.settings.features, name, value)
+            TenantDAO.save(record)
+
+    features(customization=False)                 # on by default for a tenant; partial payment is off by default
+    cid, item = seed_client("a", "Vic"), seed_item("a", "4.00", "Tart")
+    line = {"item_id": item, "quantity": 1}
+    sel = [{"customization_group_id": "g1", "selections": [{"choice_id": "c1", "quantity": 1}]}]
+
+    def create(**extra):
+        return call("POST", "/api/orders/create", A, {"client_id": cid, "orderItems": [extra.pop("line", line)], **extra})
+
+    def refused(result):
+        return result[0] == 403 and result[1].get("error_code") == "FEATURE_DISABLED"
+
+    assert refused(create(allow_partial_payment=True)), "partial payment is off for the tenant"
+    assert create(allow_partial_payment=False)[0] == 201, "the off value is harmless"
+    assert refused(create(line={**line, "customizations": sel})), "new selections need the customization feature"
+    assert create(line={**line, "customizations": []})[0] == 201, "no selections is harmless"
+    # a line that already carries selections can still be edited with the feature off
+    oid, _ = new_order(A, cid, item)
+    with tenant_scope(TenantDAO.get("a")):
+        order = OrderDAO.get({"order_id": oid})
+        order.orderItems[0].customizations = [__import__("src.models.order", fromlist=["x"]).OrderItem.from_dict(
+            {**order.orderItems[0].to_dict(), "customizations": sel}).customizations[0]]
+        OrderDAO.save(order)
+    status, body = call("PUT", f"/api/orders/update/{oid}", A, {"orderItems": [{**line, "quantity": 3}]})
+    assert status == 200, (status, body)          # re-sent without selections: they are carried forward, not refused
+    status, body = call("PUT", f"/api/orders/update/{oid}", A, {"orderItems": [{**line, "quantity": 3, "customizations": sel}]})
+    assert status == 200, (status, body)          # re-sent with them: an edit, not a new selection
+    # with the features on the same payloads pass this gate
+    features(partial_payment=True, customization=True)
+    try:
+        assert create(allow_partial_payment=True)[0] == 201
+        assert not refused(create(line={**line, "customizations": sel})), "feature on: the gate no longer refuses"
+    finally:
+        features(partial_payment=False, customization=True)     # back to the defaults
+    print("PASS feature gates on the order payload (partial payment, customization selections)")
+
+
 def check_lists_and_isolation():
     A, B = KEYS["a"], KEYS["b"]
     cid, item = seed_client("a", "Vera", "Quill"), seed_item("a", "7.00", "Roll")
@@ -401,5 +450,6 @@ if __name__ == "__main__":
     check_storefront_access_and_edit()
     check_status_cancel()
     check_address_items_partial()
+    check_feature_gates_on_payload()
     check_lists_and_isolation()
     print("\nAll order handler checks passed.")

@@ -68,6 +68,7 @@ elif os.getenv("ENVIRONMENT", "development") == "development":
 
 from src.config.config import config  # noqa: E402
 from src.dao.tenant_dao import TenantDAO  # noqa: E402
+from src.exceptions import TenantVersionConflict  # noqa: E402
 from src.models.tenant_settings import CacheSettings, TenantSettings  # noqa: E402
 
 
@@ -86,7 +87,7 @@ def _json(obj):
 
 
 def _load_tenant(tenant_id):
-    tenant = TenantDAO.get(tenant_id)
+    tenant = TenantDAO.get_fresh(tenant_id)   # fresh: the save is refused if the tenant changes after this read
     if tenant is None:
         sys.exit(f"Unknown tenant: {tenant_id!r}")
     return tenant
@@ -95,7 +96,10 @@ def _load_tenant(tenant_id):
 def _save(tenant, settings: TenantSettings):
     tenant.settings = settings
     tenant.updated_at = datetime.now().isoformat()
-    TenantDAO.save(tenant)
+    try:
+        TenantDAO.save(tenant)
+    except TenantVersionConflict:
+        sys.exit(f"The tenant {tenant.tenant_id!r} changed since it was read (someone else saved it): nothing was written. Run the command again.")
 
 
 def _missing(settings_dict):
