@@ -241,14 +241,9 @@ def check_staff_email_and_geocode_caps():
         staff = [svc.send_email("x@example.test", "otp", "1", capped=False, staff=True)["success"] for _ in range(4)]
         assert staff == [True, True, False, False], staff
         # the customer allowance is counted apart: staff sends did not use it up (busy's own cap was used earlier)
-        class Resp:
-            def raise_for_status(self): pass
-            async def json(self): return [{"lat": "46.1", "lon": "-64.8"}]
-            async def __aenter__(self): return self
-            async def __aexit__(self, *a): return False
-        class Session(Resp):
-            def get(self, *a, **k): return Resp()
-        with umock.patch.object(address_calc.aiohttp, "ClientSession", Session):
+        def fake_fetch(*a, **k):
+            return [{"lat": "46.1", "lon": "-64.8"}]
+        with umock.patch.object(address_calc, "_fetch_json", fake_fetch):
             ok = [asyncio.run(address_calc.geocode_address({"town": "Moncton"})) for _ in range(2)]
             assert ok == [(46.1, -64.8)] * 2
             try:
@@ -257,7 +252,7 @@ def check_staff_email_and_geocode_caps():
             except ValueError as e:
                 assert "limit" in str(e)
     with tenant_scope(T["calm"]):  # platform default (2000): never reached here
-        with umock.patch.object(address_calc.aiohttp, "ClientSession", Session):
+        with umock.patch.object(address_calc, "_fetch_json", fake_fetch):
             assert asyncio.run(address_calc.geocode_address({"town": "Moncton"})) == (46.1, -64.8)
     print("PASS check_staff_email_and_geocode_caps")
 

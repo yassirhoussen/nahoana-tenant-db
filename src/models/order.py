@@ -167,6 +167,7 @@ class Order(BaseModel):
         {"AttributeName": "client_id", "AttributeType": "S"},
         {"AttributeName": "order_number", "AttributeType": "S"},
         {"AttributeName": "status", "AttributeType": "S"},
+        {"AttributeName": "delivery_date", "AttributeType": "S"},
     ]
     global_secondary_indexes = [
         {
@@ -184,6 +185,15 @@ class Order(BaseModel):
         {
             "IndexName": "StatusIndex",
             "KeySchema": [{"AttributeName": "status", "KeyType": "HASH"}],
+            "Projection": {"ProjectionType": "ALL"},
+            "ProvisionedThroughput": {"ReadCapacityUnits": 1, "WriteCapacityUnits": 1},
+        },
+        {
+            # Orders due in a date range (the list's delivery_date_from / delivery_date_to filter). Physically
+            # tenant_id + delivery_date (BaseModel.table_indexes), so the range query only sees one tenant.
+            # An order without a delivery_date is not in the index, which matches the filter (it never matches a range).
+            "IndexName": "DeliveryDateIndex",
+            "KeySchema": [{"AttributeName": "delivery_date", "KeyType": "HASH"}],
             "Projection": {"ProjectionType": "ALL"},
             "ProvisionedThroughput": {"ReadCapacityUnits": 1, "WriteCapacityUnits": 1},
         },

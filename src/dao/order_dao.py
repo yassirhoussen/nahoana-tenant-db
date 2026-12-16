@@ -6,6 +6,16 @@ class OrderDAO(BaseDAO):
     requires_tenant = True  # tenant table: every method raises TenantNotSetError without a tenant
 
     @classmethod
+    def find_by_delivery_date_range(cls, low=None, high=None):
+        """
+        Orders whose delivery_date is between two ISO date strings (either may be None), by DeliveryDateIndex:
+        a Query, not a scan. Same string comparison as the list filter, so the result is the same set.
+        """
+        cls.require_tenant_id()
+        from src.services.dynamodb_service import query_index_range
+        return query_index_range(cls.model_cls, "DeliveryDateIndex", low, high)
+
+    @classmethod
     def save(cls, obj):
         """
         Backfill order_number on write for any order that reaches save()

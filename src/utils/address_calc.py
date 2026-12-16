@@ -1,7 +1,19 @@
+import asyncio
+import json
 import math
-import aiohttp
+import urllib.parse
+import urllib.request
 
 from src.config.config import config
+
+
+def _fetch_json(url, params, headers, timeout):
+    """One blocking GET returning parsed JSON (stdlib only: no HTTP client dependency in the Lambda zip).
+    A non-2xx answer raises urllib.error.HTTPError, like the old raise_for_status(). Run it with
+    asyncio.to_thread so the event loop is not blocked."""
+    request = urllib.request.Request(f"{url}?{urllib.parse.urlencode(params)}", headers=headers)
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return json.loads(response.read().decode("utf-8"))
 
 
 def haversine_distance(lat1, lon1, lat2, lon2):
@@ -46,10 +58,7 @@ async def geocode_address(address):
         # usage policy identifies the application, not its customers.
         "User-Agent": config.get("GEOCODING_USER_AGENT")
     }
-    async with aiohttp.ClientSession() as session:
-        async with session.get(url, params=params, headers=headers, timeout=aiohttp.ClientTimeout(total=10)) as response:
-            response.raise_for_status()
-            data = await response.json()
+    data = await asyncio.to_thread(_fetch_json, url, params, headers, 10)
     if not data:
         raise ValueError("Could not geocode address.")
     lat = float(data[0]["lat"])

@@ -166,6 +166,25 @@ def paid_order(tenant, key, client, item, qty, method="Pickup"):
         return oid, invoice
 
 
+def check_report_cache():
+    """Report results are kept per tenant for ANALYTICS_CACHE_TTL_SECONDS; 0 turns it off."""
+    from src.config.config import config
+    A, B = KEYS["a"], KEYS["b"]
+    cid, item = seed_client("a", "Cora", "Cache"), seed_item("a", "5.00", "Tart")
+    total = lambda key: call("GET", "/api/stats/dashboard", key)[1]["data"]["total_orders"]
+    before = total(A)
+    new_order(A, cid, item)
+    assert total(A) == before, "second read inside the TTL is the cached figure"
+    assert total(B) != before + 1, "another tenant never reads A's cached figure"
+    old = config["ANALYTICS_CACHE_TTL_SECONDS"]
+    config["ANALYTICS_CACHE_TTL_SECONDS"] = 0
+    try:
+        assert total(A) == before + 1, "TTL 0 reads fresh"
+    finally:
+        config["ANALYTICS_CACHE_TTL_SECONDS"] = old
+    print("PASS report cache: kept per tenant inside the TTL, off at 0")
+
+
 def check_reports():
     A, B = KEYS["a"], KEYS["b"]
     client, item = seed_client("a", "Rita", "Stone"), seed_item("a", "10.00", "Scone")
@@ -247,4 +266,5 @@ def check_reports():
 if __name__ == "__main__":
     setup()
     check_reports()
+    check_report_cache()
     print("\nAll analytics handler checks passed.")

@@ -119,7 +119,7 @@ def _load_ecom_allowed_routes():
 
 
 config = {
-    "DYNAMODB_HOST": os.environ.get("host", "http://localhost:8000"),
+    "DYNAMODB_HOST": os.environ.get("DYNAMODB_HOST") or os.environ.get("host") or "http://localhost:8000",
     "ENVIRONMENT": os.getenv("ENVIRONMENT", "development"),
     # Environment prefix, prepended to every table name: TABLE_PREFIX + base
     # name, e.g. "nh_test_" + "Orders". All tenants share these tables; each
@@ -178,6 +178,8 @@ config = {
     # In-memory read cache (src/services/cache.py), one per Lambda container.
     # MAX_ENTRIES bounds the whole cache; MAX_ENTRIES_PER_OWNER bounds one
     # tenant (or the platform tables), so one tenant can't evict the others.
+    # Seconds a report result (GET /api/stats/...) is kept per tenant in a warm container; 0 turns it off.
+    "ANALYTICS_CACHE_TTL_SECONDS": int(os.getenv("ANALYTICS_CACHE_TTL_SECONDS", 60)),
     "CACHE": {
         "TTL_SECONDS": int(os.getenv("CACHE_TTL_SECONDS", 60)),
         "MAX_ENTRIES": int(os.getenv("CACHE_MAX_ENTRIES", 5000)),

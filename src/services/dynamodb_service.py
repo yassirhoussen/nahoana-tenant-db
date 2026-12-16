@@ -267,6 +267,27 @@ def query_by_gsi_2(cls_or_name, index_name, **key_conditions):
     return _to_models(cls_or_name, items)
 
 
+def query_index_range(cls_or_name, index_name, low=None, high=None):
+    """
+    Every record (all pages) whose index attribute is between `low` and `high` (either may be None for an
+    open end), sorted by that attribute. A tenant table's index is tenant_id (partition) + the declared
+    attribute (sort), so only the current tenant's records are read. Raises ClientError if the index does
+    not exist yet on the table (see scripts/add_gsi.py).
+    """
+    if not _is_tenant_scoped(cls_or_name):
+        raise ValueError("query_index_range is for tenant tables")
+    sort = cls_or_name.index_partition_attribute(index_name)
+    condition = _tenant_key_condition()
+    if low is not None and high is not None:
+        condition &= Key(sort).between(low, high)
+    elif low is not None:
+        condition &= Key(sort).gte(low)
+    elif high is not None:
+        condition &= Key(sort).lte(high)
+    items = _all_pages(get_table(cls_or_name).query, IndexName=index_name, KeyConditionExpression=condition)
+    return _to_models(cls_or_name, items)
+
+
 def scan_table(cls_or_name):
     """
     Every item of the table, all pages. For a tenant table this is a query on

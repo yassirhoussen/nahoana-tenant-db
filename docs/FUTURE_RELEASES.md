@@ -30,7 +30,7 @@ Work the owner has deliberately postponed. Each entry says why it waits and wher
 4. **Tenants with no value:** a record that lacks the new key attribute is simply absent from the index. A backfill (set the attribute on old rows, per tenant, resumable) is only needed if old rows must appear in it. That backfill is where the migration runner earns its place.
 5. **Tenant isolation:** the new index's partition key must keep `tenant_id` in it (or the query must filter on it), like the existing indexes, so one tenant can never read another's rows through it.
 6. **Test first:** apply to the `nh_test_*` tables, run the isolation suite and `tests/test_tenant_isolation.py` against it, then prod.
-7. **Setup script:** extend `setup-db` (or add `scripts/add_gsi.py`) so an index declared on a model but missing from an existing table is reported, and created on request. Today it is not even reported.
+7. **Setup script (done for one named index: `scripts/add_gsi.py`; still open: have `setup-db` report missing indexes):** extend `setup-db` (or add `scripts/add_gsi.py`) so an index declared on a model but missing from an existing table is reported, and created on request. Today it is not even reported.
 
 ## From earlier phases (found by reading the phase records and TODO.md, 2026-12-15)
 
@@ -61,10 +61,22 @@ Found by comparing the docs inherited from `sw-db-lambda` with the code. None ha
 
 | Item | Source doc | Note |
 |---|---|---|
-| **Handler pass** | `docs/HANDLER_UPDATE_BACKLOG.md`, `docs/new/API_HANDLER_STANDARD.md` | Own item. Port the remaining handlers to `BaseHandler` in one pass (orders, items, analytics, discounts, markets, notifications, categories, preorders, pay-link, delivery). Clients, invoices and payments are done. Contract changes ship as one new major version of `API_CONTRACT.md`. |
+| **Handler pass** | `docs/HANDLER_UPDATE_BACKLOG.md`, `docs/new/API_HANDLER_STANDARD.md` | Own item. Also fold in the shared offset-cursor pagination helper (`paginate_filtered_list(all_items, limit, cursor)`; about 11 copies of the base64/JSON offset block remain in unported handlers) and normalise the raw `jsonify` envelopes left in `item_management.py`. Port the remaining handlers to `BaseHandler` in one pass (orders, items, analytics, discounts, markets, notifications, categories, preorders, pay-link, delivery). Clients, invoices and payments are done. Contract changes ship as one new major version of `API_CONTRACT.md`. |
 | Inventory management | `docs/new/INVENTORY_MANAGEMENT_DESIGN.md` | Design only. No stock tracking; `order_logic.py` still has the availability placeholder. |
 | Item in several categories | `docs/ITEM_MULTI_CATEGORY_REQUEST.md` | No `category_ids`; an item has one `category_id`. |
 | Shared customization group library | `docs/new/CUSTOMIZATION_GROUP_LIBRARY_REQUEST.md` | Groups are still embedded per item. |
 | Partial-payment schedule (installments) | `docs/PARTIAL_PAYMENT_SCHEDULE_REQUEST.md` | Only the `partial_payment` setting and flag exist; no schedule logic. |
 | Requests never copied from sw-db-lambda | sw-db-lambda `docs/` (untracked there) | Cohort report, consent record, conversion funnel, customer LTV, payment idempotency, profit/loss, reporting, username update. Decide per request whether it applies, then copy and design. Payment idempotency: check what it asks beyond the atomic duplicate-transaction claim. |
-| Product ideas | `TODO.md` `[idea]` items | `DeliveryDateIndex`, waitlist/sold-out, bulk order status, soft-delete recovery, signed tracking URL, push notifications, SQS worker, per-user JWT, shift/business hours, loyalty, favorites/reorder, carriers, sales/prep-reminder emails, cohort/product/discount analytics, Quart to Starlette. |
+| Product ideas | `TODO.md` `[idea]` items | waitlist/sold-out, bulk order status, soft-delete recovery, signed tracking URL, push notifications, SQS worker, shift/business hours, loyalty, favorites/reorder, carriers, sales/prep-reminder emails, cohort/product/discount analytics, Quart to Starlette. |
+
+## Considered and dropped: Quart to Starlette (2026-12-15)
+
+Measured on the current build: the Quart-only dependencies are about 3.8 MB installed (about 1 MB of the 4.1 MB zip) and `import quart` costs about 340 ms once per cold container; warm requests gain nothing. The move is not mechanical any more: route registration (`nh_blueprint.py`, `api_lifecycle.py`), the route-to-role table and the ecom allowlist are keyed by Werkzeug rule strings (`<user_id>`, Starlette writes `{user_id}`), `g` is used in about 20 files, and 32 of 47 test files use the Quart app. A wrong rule key silently gives a route the wrong access rule. Not worth it. The Quart dependencies cannot be dropped one by one either: `import quart` loads flask, jinja2, click, hypercorn, h2 and the rest unconditionally.
+
+Done 2026-12-15: `aiohttp` was replaced by stdlib `urllib` in `address_calc.py` and removed from `requirements-prod.txt` (about 7 MB installed and about 540 ms import time gone). Cold start not yet measured on the test function.
+
+## Analytics caching, per-user tokens (2026-12-15)
+
+- **Analytics caching:** done in the small form: `GET /api/stats/...` results are kept per tenant for `ANALYTICS_CACHE_TTL_SECONDS` (default 60, 0 = off) in `src/handlers/analytics.py`. Redis, DAX or a pre-aggregated stats table only if one tenant's tables get large enough that the scans themselves are too slow.
+- **Per-user tokens for third parties** (carrier APIs, partner portals): staff already have per-user sessions (Phase 4) and the storefront has scoped order and pay-link tokens, so a JWT migration is no longer the question. A new design is needed if an integration partner appears.
+- **`DeliveryDateIndex`:** built (see `Order` model, `scripts/add_gsi.py`). On an environment whose `Orders` table already exists, run `python3 scripts/add_gsi.py --env-file <file> --model Order --index DeliveryDateIndex` once; until then the list falls back to the scan (a `[missing_index]` warning in the log).

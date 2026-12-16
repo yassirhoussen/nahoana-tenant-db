@@ -399,6 +399,33 @@ def check_feature_gates_on_payload():
     print("PASS feature gates on the order payload (partial payment, customization selections)")
 
 
+def check_delivery_date_index():
+    """DeliveryDateIndex: a range Query over one tenant's orders, same set as the list filter, scan fallback."""
+    from unittest import mock as umock
+    from botocore.exceptions import ClientError
+    from src.dao.order_dao import OrderDAO
+    A, B = KEYS["a"], KEYS["b"]
+    cid, item = seed_client("a", "Dora", "Index"), seed_item("a", "3.00", "Bun")
+    ids = {d: new_order(A, cid, item, delivery_date=d)[0] for d in ("2031-03-01", "2031-03-15", "2031-04-01")}
+    new_order(A, cid, item)                                      # no delivery_date: never in a range
+    bcid, bitem = seed_client("b", "Bo", "Other"), seed_item("b", "3.00", "Bun")
+    other = new_order(B, bcid, bitem, delivery_date="2031-03-10")[0]
+    with tenant_scope(TenantDAO.get("a")):
+        got = lambda lo, hi: [o.order_id for o in OrderDAO.find_by_delivery_date_range(lo, hi)]
+        assert got("2031-03-01", "2031-03-31") == [ids["2031-03-01"], ids["2031-03-15"]], "between, sorted"
+        assert got("2031-03-10", None) == [ids["2031-03-15"], ids["2031-04-01"]], "open end above"
+        low = got(None, "2031-03-10")
+        assert ids["2031-03-01"] in low and ids["2031-03-15"] not in low, "open end below"
+        assert other not in got("2031-01-01", "2031-12-31"), "another tenant's order"
+    url = "/api/orders/list?q=index&delivery_date_from=2031-03-01&delivery_date_to=2031-03-31"
+    assert {o["order_id"] for o in call("GET", url, A)[1]["data"]} == {ids["2031-03-01"], ids["2031-03-15"]}
+    missing = ClientError({"Error": {"Code": "ValidationException", "Message": "The table does not have the specified index"}}, "Query")
+    with umock.patch.object(OrderDAO, "find_by_delivery_date_range", side_effect=missing):
+        status, body = call("GET", url, A)
+    assert status == 200 and {o["order_id"] for o in body["data"]} == {ids["2031-03-01"], ids["2031-03-15"]}, "scan fallback"
+    print("PASS DeliveryDateIndex range query, tenant isolation, list filter, missing-index fallback")
+
+
 def check_lists_and_isolation():
     A, B = KEYS["a"], KEYS["b"]
     cid, item = seed_client("a", "Vera", "Quill"), seed_item("a", "7.00", "Roll")
@@ -452,4 +479,5 @@ if __name__ == "__main__":
     check_address_items_partial()
     check_feature_gates_on_payload()
     check_lists_and_isolation()
+    check_delivery_date_index()
     print("\nAll order handler checks passed.")

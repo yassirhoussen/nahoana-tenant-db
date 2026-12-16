@@ -13,16 +13,35 @@ exist, so every one answered 400), `GET /stats/top-items/by/<period>` answers th
 crashed), a bad filter value is a 400 naming it, and the ~45 placeholder routes that answered `{}` (`/orders/count`,
 `/invoices/...`, `/clients/...` ...) are gone: they carried no data.
 """
+from urllib.parse import urlencode
+
 from quart import g, request
 
 from src.business_logic import analytics_logic as logic
+from src.config.config import config
 from src.exceptions import ValidationFailed
 from src.models.constants import UserRole
 from src.utils.nh_blueprint import NhBlueprint
 from src.utils.response import ok
+from src.services.cache import TTLCache
 from src.utils.caller import Caller
+from src.utils.tenant_context import get_current_tenant
 
 analytics = NhBlueprint("analytics", __name__)
+
+# Report results are kept per tenant for ANALYTICS_CACHE_TTL_SECONDS (default 60, 0 = off): every report reads whole
+# tables, and a figure a minute old is fine for a dashboard. Keyed by route, query string and (for the dashboard) the
+# role's view; the tenant is the cache owner, so one tenant's figures are never served to another. Other warm
+# containers keep their own copy, so a figure can be up to the TTL old anywhere.
+_reports = TTLCache(default_ttl=60, max_entries=500, max_per_owner=100)
+
+
+def _report(compute):
+    ttl = config.get("ANALYTICS_CACHE_TTL_SECONDS") or 0
+    if ttl <= 0:
+        return compute()
+    key = f"{request.path}?{urlencode(sorted(request.args.items(multi=True)))}|{Caller.current().role}"
+    return _reports.get_or_load(get_current_tenant().tenant_id, "report", key, compute, ttl=ttl)
 
 
 @analytics.route("/dashboard", methods=["GET"], role=UserRole.VIEWER, operation="stats.dashboard")
@@ -30,36 +49,36 @@ async def dashboard_stats():
     period = request.args.get("period")
     if period:
         logic.check_period(period, logic.DASHBOARD_PERIODS)
-    return await ok(logic.dashboard(period, viewer=Caller.current().role == UserRole.VIEWER), "Dashboard stats")
+    return await ok(_report(lambda: logic.dashboard(period, viewer=Caller.current().role == UserRole.VIEWER)), "Dashboard stats")
 
 
 @analytics.route("/revenue", methods=["GET"], role=UserRole.MANAGER, operation="stats.revenue")
 async def revenue_trend():
     period = logic.check_period((request.args.get("period") or "").lower(), logic.TREND_PERIODS)
-    return await ok(logic.revenue_trend(period), "Revenue trend")
+    return await ok(_report(lambda: logic.revenue_trend(period)), "Revenue trend")
 
 
 @analytics.route("/revenue-by-source", methods=["GET"], role=UserRole.MANAGER, operation="stats.revenue_by_source")
 async def revenue_by_source():
-    return await ok(logic.revenue_by_source(), "Revenue by source")
+    return await ok(_report(lambda: logic.revenue_by_source()), "Revenue by source")
 
 
 @analytics.route("/by-market", methods=["GET"], role=UserRole.MANAGER, operation="stats.by_market")
 async def revenue_by_market():
     period = logic.check_period((request.args.get("period") or "").lower(), logic.TREND_PERIODS)
-    return await ok(logic.revenue_by_market(period), "Revenue by market")
+    return await ok(_report(lambda: logic.revenue_by_market(period)), "Revenue by market")
 
 
 # ----- order statistics over a date filter: ?filter_type & filter_value & year & start & end (& status) ----------------
 
 @analytics.route("/stats/orders/advanced", methods=["GET"], role=UserRole.MANAGER, operation="stats.orders_advanced")
 async def stats_orders_advanced():
-    return await ok(logic.orders_advanced(request.args), "Advanced order statistics")
+    return await ok(_report(lambda: logic.orders_advanced(request.args)), "Advanced order statistics")
 
 
 @analytics.route("/stats/revenue/by/<period>", methods=["GET"], role=UserRole.MANAGER, operation="stats.revenue_by")
 async def stats_revenue_by_period(period):
-    stats = logic.stats(logic.order_total, request.args, default_type=period, status=request.args.get("status"))
+    stats = _report(lambda: logic.stats(logic.order_total, request.args, default_type=period, status=request.args.get("status")))
     return await ok(stats, f"Revenue grouped by {request.args.get('filter_type', period)}")
 
 
@@ -68,39 +87,39 @@ async def stats_top_items_by_period(period):
     top = request.args.get("top", default=5, type=int)
     if top is None or top < 1:
         raise ValidationFailed("top must be a positive whole number")
-    return await ok(logic.top_items(request.args, period, top, request.args.get("status")), f"Top items grouped by {request.args.get('filter_type', period)}")
+    return await ok(_report(lambda: logic.top_items(request.args, period, top, request.args.get("status"))), f"Top items grouped by {request.args.get('filter_type', period)}")
 
 
 @analytics.route("/stats/status-distribution", methods=["GET"], role=UserRole.MANAGER, operation="stats.status_distribution")
 async def stats_status_distribution():
-    return await ok(logic.status_distribution(), "Order status distribution")
+    return await ok(_report(lambda: logic.status_distribution()), "Order status distribution")
 
 
 @analytics.route("/stats/average-order-value", methods=["GET"], role=UserRole.MANAGER, operation="stats.average_order_value")
 async def stats_average_order_value():
-    return await ok(logic.average_order_value(), "Average order value")
+    return await ok(_report(lambda: logic.average_order_value()), "Average order value")
 
 
 @analytics.route("/stats/orders-per-client", methods=["GET"], role=UserRole.MANAGER, operation="stats.orders_per_client")
 async def stats_orders_per_client():
-    return await ok(logic.orders_per_client(), "Orders per client")
+    return await ok(_report(lambda: logic.orders_per_client()), "Orders per client")
 
 
 @analytics.route("/stats/revenue-per-client", methods=["GET"], role=UserRole.MANAGER, operation="stats.revenue_per_client")
 async def stats_revenue_per_client():
-    return await ok(logic.revenue_per_client(), "Revenue per client")
+    return await ok(_report(lambda: logic.revenue_per_client()), "Revenue per client")
 
 
 @analytics.route("/stats/orders-per-item", methods=["GET"], role=UserRole.MANAGER, operation="stats.orders_per_item")
 async def stats_orders_per_item():
-    return await ok(logic.orders_per_item(), "Orders per item")
+    return await ok(_report(lambda: logic.orders_per_item()), "Orders per item")
 
 
 @analytics.route("/stats/order-value-distribution", methods=["GET"], role=UserRole.MANAGER, operation="stats.order_value_distribution")
 async def stats_order_value_distribution():
-    return await ok(logic.order_value_distribution(), "Order value distribution")
+    return await ok(_report(lambda: logic.order_value_distribution()), "Order value distribution")
 
 
 @analytics.route("/stats/repeat-customers", methods=["GET"], role=UserRole.MANAGER, operation="stats.repeat_customers")
 async def stats_repeat_customers():
-    return await ok(logic.repeat_customers(), "Repeat customers")
+    return await ok(_report(lambda: logic.repeat_customers()), "Repeat customers")

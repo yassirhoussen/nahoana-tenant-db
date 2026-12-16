@@ -16,7 +16,10 @@ What changes for a caller:
     aliases of it; an unknown list parameter is a 400;
   - `PATCH /status/<id>` also answers PUT and POST; `PATCH /<id>/override-status` refuses a status that doesn't exist.
 """
+import logging
 from datetime import date, datetime
+
+from botocore.exceptions import ClientError
 
 from quart import g, request
 
@@ -38,6 +41,8 @@ from src.utils.response import created, ok
 from src.utils.schema import Bool, Enum, ListOf, Money, Raw, Schema, Str, StrList
 from src.utils.utils import build_pagination
 from src.utils.caller import Caller
+
+logger = logging.getLogger(__name__)
 
 STATUS = Enum(order_service.ORDER_STATUSES)
 
@@ -144,6 +149,23 @@ class OrderHandler(BaseHandler):
         except ValueError:
             raise ValidationFailed(f"{name} must be an ISO date (2026-12-14)") from None
 
+    def _due_candidates(self, due_from, due_to):
+        """
+        The orders the list filters. With a delivery-date range and no cached whole list to filter in memory,
+        read only that range through DeliveryDateIndex instead of scanning every order. A table that does not
+        have the index yet (scripts/add_gsi.py not run) falls back to the scan.
+        """
+        if not (due_from or due_to) or self._cached_list() is not None:
+            return self.records()
+        try:
+            return OrderDAO.find_by_delivery_date_range(due_from, due_to)
+        except ClientError as e:
+            if e.response.get("Error", {}).get("Code") != "ValidationException":
+                raise
+            logger.warning("[missing_index] DeliveryDateIndex is not on %s: scanning (run scripts/add_gsi.py)",
+                           Order.get_table_name())
+            return self.records()
+
     async def list_records(self, query):
         start, end = self._day("from"), self._day("to")
         due_from, due_to = self._day("delivery_date_from"), self._day("delivery_date_to")
@@ -158,7 +180,7 @@ class OrderHandler(BaseHandler):
             how = (o.delivery_method or "").lower()
             return not method or (how.startswith("pickup") if method == "pickup" else how == method)
 
-        records = [o for o in self.records() if keep(o)]
+        records = [o for o in self._due_candidates(due_from, due_to) if keep(o)]
         if query.q:                                          # the id or number (the standard search) or the client's name
             names = order_service.client_names(records)
             wanted, query.q = query.q, ""
