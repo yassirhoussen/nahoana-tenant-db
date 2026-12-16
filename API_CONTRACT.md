@@ -367,7 +367,7 @@ This endpoint never returns a `400` for a non-matching pair — use `safe_to_mer
 ### POST `/<client_id>/merge`
 Execute a client merge. Re-points all orders, invoices, and payments from every secondary to the primary. Secondary records are **not deleted** — they remain queryable for audit with `status = "merged"` and `merged_into` set to the primary's `client_id`.
 
-All secondaries are validated before any write. If a write fails mid-merge, every already-saved record is rolled back atomically.
+All secondaries are validated before any write. If a write fails mid-merge, every already-moved record is put back and every secondary stays `active` (a failed `client_merged` audit event is recorded). The secondaries are marked `merged` and the `client_merged` event is written in one transaction, as the last step. At most 50 `secondary_ids` per call (`400` above).
 
 **Request**
 ```json
@@ -4257,7 +4257,7 @@ Handles custom-product / contact-us inquiries submitted via the shop front. Each
 
 ### POST `/inquiry`
 
-Submit a custom order inquiry. Saves the record first; emails are fire-and-forget and never block the response.
+Submit a custom order inquiry. Saves the record first; emails are fire-and-forget and never block the response. The customer's confirmation email (body and subject) is written in the tenant's language(s), French first when bilingual; the store notification stays English.
 
 **Request body**
 

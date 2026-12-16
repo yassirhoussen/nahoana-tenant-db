@@ -25,7 +25,7 @@ invoice, client, item or inquiry was not recorded.
      by hand; Paid also writes `order_status_advanced` for the order), `invoice_reconciled` (one summary event;
      every repair and the event are one transaction, `transact_save()` in `base_dao.py`).
    - clients: `store_credit_issued`, `store_credit_redeemed` (in the same transaction as the ledger entry),
-     `client_merged` (new type, written after the merge; refused merges write nothing).
+     `client_merged` (new type; since 2026-12-16 it is written in the same transaction that marks the secondaries merged, a failed merge writes a `failure` event, and a refused merge writes nothing).
    - preorder: `record_created` for the new client; the order goes through `order_service.create`.
 3. **Handler-added endpoints use the same helper**: category and discount set-status, client add-note and the
    inquiry status change call `save_audited(record, "update", before)`; the item components (options, sizes, images,
@@ -34,8 +34,9 @@ invoice, client, item or inquiry was not recorded.
 
 4. **The refund cascade is one transaction** (`PaymentLogic.refund`): the negative refund record, the original payment,
    the invoice and the order are written together with `refund`, `invoice_status_changed` and `order_canceled`
-   events; a refused transaction changes and records nothing. Still not atomic: `client_merged` (a merge can move
-   more records than one transaction holds, so it is rolled back by hand and the event is written after).
+   events; a refused transaction changes and records nothing. `client_merged` (2026-12-16): a merge can move more records
+   than one transaction holds, so the moves are undone by hand if the merge fails, but the commit step (secondaries marked merged
+   plus the event) is one transaction, so the event exists exactly when the merge took effect.
 
 ## Not audited, on purpose
 

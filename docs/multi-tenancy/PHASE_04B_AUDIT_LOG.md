@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Built and tested offline (2026-12-09), not deployed.** Events for every write were wired in the handler pass (done 2026-12-14, `AUDIT_COVERAGE_REQUEST.md`; the client merge event is the one exception) |
+| Status | **Built and tested offline (2026-12-09), not deployed.** Events for every write were wired in the handler pass (done 2026-12-14, `AUDIT_COVERAGE_REQUEST.md`) |
 | Scope | [Roadmap, Phase 4B](../MULTI_TENANCY_ROADMAP.md#phase-4b-audit-log) |
 | Previous / next | [Phase 4](PHASE_04_STAFF_AUTH_SHARED_CONSOLE.md) / [Phase 5](PHASE_05_LOCALIZATION.md) |
 | Requested by | `nahoana-tenant-admin/docs/AUDIT_LOG_BACKEND_REQUEST.md` (events, record shape, endpoints, acceptance) |
