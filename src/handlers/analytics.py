@@ -21,10 +21,10 @@ from src.business_logic import analytics_logic as logic
 from src.config.config import config
 from src.exceptions import ValidationFailed
 from src.models.constants import UserRole
-from src.utils.nh_blueprint import NhBlueprint
-from src.utils.response import ok
+from src.core.api.nh_blueprint import NhBlueprint
+from src.core.api.response import ok
 from src.services.cache import TTLCache
-from src.utils.caller import Caller
+from src.core.security.caller import Caller
 from src.utils.tenant_context import get_current_tenant
 
 analytics = NhBlueprint("analytics", __name__)

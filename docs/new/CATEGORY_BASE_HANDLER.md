@@ -60,7 +60,7 @@ must be shown by the response schema (a lookup would otherwise reveal it) and a 
 (same URL, same answer: one record, `404` when none). A non-unique field answers a page of records, with the
 list's own options (`limit`, `cursor`, `sort`, `order`, `q`, filters).
 
-Matching (`src/utils/lookup.py`): a scalar field is equal as text; a list field matches when it holds the value
+Matching (`src/core/api/lookup.py`): a scalar field is equal as text; a list field matches when it holds the value
 (`/notes/red`) or all of several comma-separated values (`/notes/red,blue`); `?exact=true` asks for exactly that
 set. A missing field never matches.
 
@@ -110,7 +110,7 @@ until logout/revoke/`expires_at`. Per container, like every cache here: another 
 only when the TTL ends. A GSI read (by-name with no cached list) is eventually consistent: a name created a
 moment ago may not be found there yet; the cached list and the by-id path don't have that gap.
 
-## Schemas are derived from the model (`src/utils/model_schema.py`)
+## Schemas are derived from the model (`src/core/model_helpers/model_schema.py`)
 
 A handler declares **only where it differs**; `create_schema`, `update_schema`, `response_schema` (and
 `bulk_update_schema` when `bulk_update_rules` exist) are built from the model's `__init__` unless the handler

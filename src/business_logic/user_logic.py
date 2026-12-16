@@ -28,8 +28,8 @@ from src.models.constants import ErrorCode
 from src.models.user import User, UserMFA, UserRole, UserStatus
 from src.models.user_claim import UserClaim
 from src.services.dynamodb_service import transact_write
-from src.utils import audit
-from src.utils.audit import AuditType
+from src.services import audit
+from src.services.audit import AuditType
 from src.utils.tenant_context import get_current_tenant_or_none
 from src.utils.utils import timebased_uuid
 

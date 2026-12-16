@@ -34,7 +34,7 @@ def __init__(self, name: str = None, status: str = "Active", cutoff_day: int = N
 
 - `str`, `int`, `bool`, `Decimal`, or a typed sub-object; a parameter **with no default is required on create**.
 - Nested structures are explicit classes with `to_dict()` / `from_dict()`, never dicts (typed models rule). Lists
-  convert with `typed_list(cls, values)` (`src/utils/model_fields.py`); fields set by handlers are properties whose
+  convert with `typed_list(cls, values)` (`src/core/model_helpers/model_fields.py`); fields set by handlers are properties whose
   setters convert dicts.
 - Dates: use `parse_datetime` / `model_fields` helpers in `from_dict()`; numbers come out of DynamoDB as `Decimal`,
   coerce what the API promises as `int` (the discount `min_quantity` bug).
@@ -82,7 +82,7 @@ class MarketHandler(BaseHandler):
 market_management = MarketHandler()               # an NhBlueprint: RouteRegistry mounts it
 ```
 
-### Field rules (`src/utils/schema.py`)
+### Field rules (`src/core/api/schema.py`)
 
 | Field | Use for |
 |---|---|
@@ -135,7 +135,7 @@ class EstimateRequest(Schema):                                          # valida
 
 @delivery_management.route("/estimate", methods=["POST"], role="MANAGER", ecom=True, operation="delivery.estimate")
 async def estimate_delivery():
-    message, data = await delivery_logic.estimate(await parse_body(EstimateRequest))   # src/utils/request_schema.py
+    message, data = await delivery_logic.estimate(await parse_body(EstimateRequest))   # src/core/api/request_schema.py
     return await success_response(message, data)
 ```
 
@@ -152,10 +152,10 @@ async def estimate_delivery():
 
 A request comes from a signed-in staff user (with a role), the tenant's admin key, the storefront key, the platform key
 or the console key before sign-in. `check_api_key()` decides which and leaves it on `g`; **handlers and business logic
-never read `g.api_scope`, `g.role` or `g.user`**. They ask `Caller.current()` (`src/utils/caller.py`):
+never read `g.api_scope`, `g.role` or `g.user`**. They ask `Caller.current()` (`src/core/security/caller.py`):
 
 ```python
-from src.utils.caller import Caller
+from src.core.security.caller import Caller
 
 caller = Caller.current()
 caller.acts_as_admin     # a staff user OR the tenant's admin key: "may do admin-only things" (discount line, order_status on create)

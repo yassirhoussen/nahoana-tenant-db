@@ -24,13 +24,13 @@ from src.exceptions import Forbidden, NotFound
 from src.handlers.base_handler import BaseHandler, DEFAULT_PATHS, endpoint
 from src.models.constants import UserRole
 from src.models.inquiry import Inquiry, InquiryStatus
-from src.utils.access_control import TOKEN_HEADER, order_access_allowed
-from src.utils.lookup import Lookup
-from src.utils.nh_blueprint import Alias
-from src.utils.request_schema import parse_body
-from src.utils.response import created, ok
-from src.utils.schema import Email, Enum, Schema, Str
-from src.utils.caller import Caller
+from src.core.security.access_control import TOKEN_HEADER, order_access_allowed
+from src.core.api.lookup import Lookup
+from src.core.api.nh_blueprint import Alias
+from src.core.api.request_schema import parse_body
+from src.core.api.response import created, ok
+from src.core.api.schema import Email, Enum, Schema, Str
+from src.core.security.caller import Caller
 
 STATUS = Enum((InquiryStatus.RECEIVED, InquiryStatus.READ, InquiryStatus.ACTIONED, InquiryStatus.COMPLETE))
 

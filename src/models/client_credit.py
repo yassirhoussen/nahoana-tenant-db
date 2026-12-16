@@ -1,7 +1,7 @@
 from datetime import datetime
 from decimal import Decimal
 from src.models.base_model import BaseModel
-from src.utils.model_fields import to_str
+from src.core.model_helpers.model_fields import to_str
 from src.utils import utils
 
 

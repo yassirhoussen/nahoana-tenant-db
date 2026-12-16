@@ -56,7 +56,7 @@ from src.models.tenant_settings import TenantSettings  # noqa: E402
 from src.models.user import User  # noqa: E402
 from src.models.user_claim import UserClaim  # noqa: E402
 from src.services import staff_email  # noqa: E402
-from src.utils.db_setup import setup_all_tables  # noqa: E402
+from src.business_logic.db_setup import setup_all_tables  # noqa: E402
 from src.utils.tenant_context import tenant_scope  # noqa: E402
 
 TMP = tempfile.mkdtemp(prefix="user-scripts-test-")

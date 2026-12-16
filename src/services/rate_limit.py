@@ -17,7 +17,7 @@ import logging
 from src.dao.auth_attempt_dao import AuthAttemptDAO
 from src.exceptions import RateLimited
 from src.models.constants import ErrorCode
-from src.utils import metrics
+from src.services import metrics
 
 logger = logging.getLogger(__name__)
 

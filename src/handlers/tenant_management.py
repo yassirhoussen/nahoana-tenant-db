@@ -10,7 +10,7 @@ Tenant information for the shared admin console (Phase 4 record 4.18).
 from quart import Blueprint
 
 from src.business_logic import auth_logic, platform_access
-from src.utils.response import error_response, success_response
+from src.core.api.response import error_response, success_response
 from src.utils.tenant_context import get_current_tenant
 
 tenant_management = Blueprint("tenant_management", __name__)

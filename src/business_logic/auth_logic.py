@@ -29,9 +29,9 @@ from src.models.user import UserMFA, UserRole
 from src.services import staff_email
 from src.services.dynamodb_service import update_item
 from src.services.dynamodb_service import transact_write
-from src.utils import audit
-from src.utils.audit import AuditType, Outcome
-from src.utils.password_rules import REASON_SAME_AS_CURRENT
+from src.services import audit
+from src.services.audit import AuditType, Outcome
+from src.core.security.password_rules import REASON_SAME_AS_CURRENT
 from src.utils.tenant_context import set_current_tenant
 
 logger = logging.getLogger(__name__)
@@ -397,7 +397,7 @@ def forgot_password(slug, username, ip):
 def reset_password(slug, username, code, new_password, ip):
     """Set a new password from a reset code. Generic 400 for any wrong code / username / slug.
     Never re-enables a disabled or deleted account; a locked one may reset (and is unlocked)."""
-    from src.utils.password_rules import check_password
+    from src.core.security.password_rules import check_password
 
     limit_ip(ip)
     generic = AuthError(GENERIC_RESET_ERROR, 400)
@@ -435,7 +435,7 @@ def reset_password(slug, username, code, new_password, ip):
 
 def change_password(user, session, current_password, new_password):
     """Signed-in password change. Ends the user's other sessions, keeps this one."""
-    from src.utils.password_rules import check_password
+    from src.core.security.password_rules import check_password
 
     if not check_password_hash(user.password_hash, str(current_password)):
         raise AuthError("Invalid current password", 400)

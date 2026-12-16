@@ -156,7 +156,7 @@ Python's `random` module is a Mersenne Twister — its output is predictable giv
 
 **Fix:**
 - OTP: `secrets.randbelow(900000) + 100000` (or `"".join(secrets.choice("0123456789") for _ in range(6))`) instead of `random.randint`.
-- Reset codes / temp passwords: `secrets.token_urlsafe(n)` (the codebase already does this correctly in `src/utils/access_control.py:9` for order tokens — reuse that pattern here instead of `timebased_uuid`).
+- Reset codes / temp passwords: `secrets.token_urlsafe(n)` (the codebase already does this correctly in `src/core/security/access_control.py:9` for order tokens — reuse that pattern here instead of `timebased_uuid`).
 - Delete the dead `uuid4()` call in `timebased_uuid` regardless, or replace the whole function.
 
 ---

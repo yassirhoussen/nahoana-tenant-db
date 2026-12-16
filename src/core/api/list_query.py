@@ -17,7 +17,7 @@ import base64
 import json
 from dataclasses import dataclass, field
 
-from src.utils.schema import FieldCode, FieldError
+from src.core.api.schema import FieldCode, FieldError
 from src.utils.utils import parse_pagination_params
 
 PAGING_PARAMS = ("limit", "cursor")

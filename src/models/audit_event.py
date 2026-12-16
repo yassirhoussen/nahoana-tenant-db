@@ -7,7 +7,7 @@ PlatformAuditEvent  platform table `PlatformAuditEvents` (day + event_id) for ev
 
 `event_id` is `<UTC timestamp to the microsecond>Z-<random>`, so ids sort by time and a time window is a
 key range (`between`) rather than a scan. Never store a password, OTP, reset code, token or gateway secret
-in any field: `changes` goes through `src.utils.audit.clean_changes()`.
+in any field: `changes` goes through `src.services.audit.clean_changes()`.
 """
 import secrets
 from datetime import datetime, timedelta, timezone
@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from src.models.base_model import BaseModel
 
 TIME_FORMAT = "%Y%m%dT%H%M%S%f"
-DEFAULT_RETENTION_DAYS = 400  # about 13 months; set from config in src.utils.audit
+DEFAULT_RETENTION_DAYS = 400  # about 13 months; set from config in src.services.audit
 
 
 def new_event_id(moment=None):

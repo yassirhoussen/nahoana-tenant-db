@@ -18,8 +18,8 @@ from src.dao.item_dao import ItemDAO
 from src.exceptions import Forbidden, NotFound, ValidationFailed
 from src.models.constants import ErrorCode, ItemStatus
 from src.models.customization_group import CustomizationChoice, CustomizationGroup
-from src.utils import audit
-from src.utils.features import feature_enabled
+from src.services import audit
+from src.business_logic.features import feature_enabled
 
 
 def _category_ids(item) -> list:

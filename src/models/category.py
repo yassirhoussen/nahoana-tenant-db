@@ -1,6 +1,6 @@
 from datetime import datetime
 from src.models.base_model import BaseModel
-from src.utils.model_fields import optional_int, parse_datetime
+from src.core.model_helpers.model_fields import optional_int, parse_datetime
 from src.models.constants import CategoryStatus
 
 

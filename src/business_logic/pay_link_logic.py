@@ -16,8 +16,8 @@ from src.dao.pay_link_consumption_dao import PayLinkConsumptionDAO
 from src.exceptions import AppError, Conflict, Forbidden, NotFound, PaymentRejectedError, ValidationFailed
 from src.models.constants import PaymentMethod, PaymentType
 from src.models.pay_link_consumption import PayLinkConsumption
-from src.utils import metrics
-from src.utils.pay_link_access_control import mint_pay_link_token
+from src.services import metrics
+from src.core.security.pay_link_access_control import mint_pay_link_token
 
 logger = logging.getLogger(__name__)
 

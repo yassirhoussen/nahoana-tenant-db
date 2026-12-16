@@ -21,7 +21,7 @@ Work the owner has deliberately postponed. Each entry says why it waits and wher
 
 **The situation.** All tenants share each table (`nh_Orders`, ...), keyed by `tenant_id`. A new GSI on a table is therefore one change that touches every tenant's rows at once, and the table is live.
 
-**What the code does today.** `POST /api/platform/setup-db` only creates missing tables (`_ensure_table` in `src/utils/db_setup.py`): a table that already exists is skipped, so **a GSI added to a model is not added to an existing table**. Queries on it would fail on prod until the index exists. That is the gap to close before the first such change.
+**What the code does today.** `POST /api/platform/setup-db` only creates missing tables (`_ensure_table` in `src/business_logic/db_setup.py`): a table that already exists is skipped, so **a GSI added to a model is not added to an existing table**. Queries on it would fail on prod until the index exists. That is the gap to close before the first such change.
 
 **Points the plan must cover** (to decide when the need appears):
 1. **Mechanism:** a DynamoDB `UpdateTable` that adds the index (one GSI per call, the table stays available; the index backfills on its own in the background and can take a long time on a big table). Run it from a script or a migration step, never from a request handler, and check the index is `ACTIVE` before any code that queries it is deployed.

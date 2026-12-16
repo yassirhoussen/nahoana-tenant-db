@@ -1,6 +1,6 @@
 from datetime import datetime
 from src.models.base_model import BaseModel
-from src.utils.model_fields import parse_datetime, to_iso
+from src.core.model_helpers.model_fields import parse_datetime, to_iso
 
 
 class InquiryEmailStatus:

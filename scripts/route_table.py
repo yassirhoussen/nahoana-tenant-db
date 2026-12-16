@@ -23,7 +23,7 @@ HEADER = "| Method | URL | Min. role | Storefront key | Alias of | Deprecated |\
 def handlers():
     """[(url prefix like '/api/discounts', handler)] for every mounted BaseHandler and service blueprint, in the manifest's order."""
     from src.handlers.base_handler import BaseHandler
-    from src.utils.route_registry import RouteRegistry
+    from src.core.api.route_registry import RouteRegistry
 
     manifest = RouteRegistry.manifest()
     discovered = RouteRegistry.discover()
@@ -34,7 +34,7 @@ def handlers():
 def rows(prefix, handler):
     """[(method, full url, role, ecom, alias_of, deprecation)]: canonical routes first, then aliases. `deprecation` is
     the manifest's `routes` entry ("since <date>, use <path>") or ''."""
-    from src.utils.route_registry import RouteRegistry
+    from src.core.api.route_registry import RouteRegistry
 
     entries = RouteRegistry.manifest().routes
     out = []

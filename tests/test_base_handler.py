@@ -40,10 +40,10 @@ from src.handlers.base_handler import BaseHandler, endpoint  # noqa: E402
 from src.models.category import Category  # noqa: E402
 from src.models.constants import CategoryStatus, UserRole  # noqa: E402
 from src.models.tenant import Tenant  # noqa: E402
-from src.utils.db_setup import setup_all_tables, setup_platform_tables  # noqa: E402
-from src.utils.response import ok  # noqa: E402
-from src.utils.route_registry import RouteRegistry as rr  # noqa: E402
-from src.utils.schema import Enum, Int, Schema, Str  # noqa: E402
+from src.business_logic.db_setup import setup_all_tables, setup_platform_tables  # noqa: E402
+from src.core.api.response import ok  # noqa: E402
+from src.core.api.route_registry import RouteRegistry as rr  # noqa: E402
+from src.core.api.schema import Enum, Int, Schema, Str  # noqa: E402
 from src.utils.tenant_context import clear_current_tenant, set_current_tenant, tenant_scope  # noqa: E402
 
 

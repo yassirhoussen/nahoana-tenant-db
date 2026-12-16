@@ -15,7 +15,7 @@ deliberately separate from the existing `X-Order-Token` gate. The doc itself
 says its pseudocode "isn't verified against the live `sw-db-lambda`
 codebase." This review traces every piece of API surface the plan assumes
 exists — `quart_app.py`, `src/config/config.py`,
-`src/utils/access_control.py`, `src/models/invoice.py`, `src/dao/*`,
+`src/core/security/access_control.py`, `src/models/invoice.py`, `src/dao/*`,
 `src/handlers/payment_management.py`, `src/business_logic/*`,
 `src/models/order.py`, and `src/models/constants.py` — against the real
 code. No implementation has happened yet; this is corrections-before-build.
@@ -354,7 +354,7 @@ Treat this as a checklist to fix before building.
    - **Cost of a separate table is low in this codebase** — confirmed by
      reading `src/dao/invoice_dao.py`/`order_dao.py`/`client_dao.py`: every
      DAO is a two-line `class XDAO(BaseDAO): model_cls = X` subclass, and
-     `src/utils/db_setup.py`'s `setup_all_tables()` list is a flat enumerated
+     `src/business_logic/db_setup.py`'s `setup_all_tables()` list is a flat enumerated
      list already covering 10 similarly narrow-purpose tables (including
      things like `Inquiries`, which is exactly this kind of
      "one row per customer-facing event, not folded into an existing core
@@ -645,7 +645,7 @@ failed) and belong on this repo's `TODO.md`.
   repo-wide grep for `pay-link`/`pay_link`/`PAY_LINK`/`X-Pay-Link-Token`; the
   only hits are the original plan doc and its companion docs. This is a
   clean greenfield build.
-- The existing `X-Order-Token` pattern (`src/utils/access_control.py`) is a
+- The existing `X-Order-Token` pattern (`src/core/security/access_control.py`) is a
   random opaque bearer secret hashed with SHA-256 and compared via
   `hmac.compare_digest` — genuinely different from the plan's self-describing
   `exp.hmac` token, and that's fine: the plan's token doesn't need to be a

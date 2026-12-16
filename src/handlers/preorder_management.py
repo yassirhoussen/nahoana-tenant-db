@@ -17,11 +17,11 @@ from src.business_logic.order_service import full_payload
 from src.exceptions import ValidationFailed
 from src.handlers.order_management import CreateOrder
 from src.models.constants import ErrorCode, UserRole
-from src.utils.nh_blueprint import NhBlueprint
-from src.utils.request_schema import parse_body
-from src.utils.response import created
-from src.utils.schema import Bool, Raw, Schema
-from src.utils.caller import Caller
+from src.core.api.nh_blueprint import NhBlueprint
+from src.core.api.request_schema import parse_body
+from src.core.api.response import created
+from src.core.api.schema import Bool, Raw, Schema
+from src.core.security.caller import Caller
 
 ORDER_FIELDS = tuple(n for n in CreateOrder.field_names() if n not in ("client_id", "order_id"))   # client_id is the client's, never the payload's
 

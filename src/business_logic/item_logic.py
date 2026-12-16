@@ -11,10 +11,10 @@ from src.exceptions import NotFound, RuleViolation, ValidationFailed
 from src.models.constants import ItemStatus
 from src.models.customization_group import CustomizationChoice, CustomizationGroup
 from src.models.item import ItemImage, ItemOption, ItemSize
-from src.utils import audit
-from src.utils.features import ensure_feature
-from src.utils.audit import AuditType
-from src.utils.schema import Bool, Enum, Int, Money, Obj, Str
+from src.services import audit
+from src.business_logic.features import ensure_feature
+from src.services.audit import AuditType
+from src.core.api.schema import Bool, Enum, Int, Money, Obj, Str
 
 
 # ----- audit: every change to an item (not only the standard verbs) leaves a record_updated event -------------------------

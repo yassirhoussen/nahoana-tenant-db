@@ -1,6 +1,6 @@
 """
 Read access to the audit log (Phase 4B). Deliberately not a BaseDAO: there is no save, update or delete
-here, because the log is append-only; records are written only through src.utils.audit.
+here, because the log is append-only; records are written only through src.services.audit.
 
 AuditLog          the current tenant's events (`AuditEvents`).
 PlatformAuditLog  events with no tenant (`PlatformAuditEvents`), read only with the platform key.

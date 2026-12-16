@@ -5,7 +5,7 @@ geocoding again. Moved out of the handler unchanged (src/handlers/market_managem
 import logging
 from datetime import date, datetime, time, timedelta
 
-from src.utils.address_calc import geocode_address
+from src.services.address_calc import geocode_address
 from src.utils.tenant_time import tenant_now, tenant_today
 
 logger = logging.getLogger(__name__)

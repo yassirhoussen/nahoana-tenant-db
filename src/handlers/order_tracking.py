@@ -13,10 +13,10 @@ from quart import request
 from src.business_logic import tracking_logic
 from src.dao.order_dao import OrderDAO
 from src.exceptions import Forbidden
-from src.utils.access_control import order_access_allowed
-from src.utils.nh_blueprint import Alias, NhBlueprint
-from src.utils.response import error_response, success_response
-from src.utils.caller import Caller
+from src.core.security.access_control import order_access_allowed
+from src.core.api.nh_blueprint import Alias, NhBlueprint
+from src.core.api.response import error_response, success_response
+from src.core.security.caller import Caller
 
 order_tracking = NhBlueprint("order_tracking", __name__)
 

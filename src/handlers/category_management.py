@@ -20,15 +20,15 @@ from src.handlers.base_handler import BaseHandler, endpoint
 from src.business_logic import customization_library, item_logic
 from src.exceptions import Conflict
 from src.handlers.item_management import GroupLinks, item_management
-from src.utils.features import require_feature
-from src.utils.request_schema import parse_body
+from src.business_logic.features import require_feature
+from src.core.api.request_schema import parse_body
 from src.models.category import Category
 from src.models.constants import CategoryStatus
-from src.utils.lookup import Lookup
-from src.utils.response import error_response, ok
-from src.utils.schema import Enum, Int, Str
+from src.core.api.lookup import Lookup
+from src.core.api.response import error_response, ok
+from src.core.api.schema import Enum, Int, Str
 
-# What differs from the standard schemas derived from the Category model (src/utils/model_schema.py): the
+# What differs from the standard schemas derived from the Category model (src/core/model_helpers/model_schema.py): the
 # constraints. `name`/`description`/`status`/`sort_order` are strings and a number, so only limits, the status
 # set and the sort_order feature are stated; the output schema (every field, `tenant_id` hidden) is entirely derived.
 STATUS = Enum(CategoryStatus)

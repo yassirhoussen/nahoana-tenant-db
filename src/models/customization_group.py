@@ -8,7 +8,7 @@ it. Orders snapshot the group and choice names when placed, so editing a shared 
 from datetime import datetime
 
 from src.models.base_model import BaseModel
-from src.utils.model_fields import parse_datetime, typed_list
+from src.core.model_helpers.model_fields import parse_datetime, typed_list
 from src.utils.utils import normalize_bool, safe_decimal, safe_int
 
 

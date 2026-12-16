@@ -21,7 +21,7 @@ from src.email_template.order_updated import generate_order_update_email
 from src.exceptions import NotFound, ValidationFailed
 from src.models.inquiry import Inquiry, InquiryEmailStatus, InquiryStatus
 from src.services.email_service import EmailService
-from src.utils.access_control import mint_order_link_token
+from src.core.security.access_control import mint_order_link_token
 
 logger = logging.getLogger(__name__)
 

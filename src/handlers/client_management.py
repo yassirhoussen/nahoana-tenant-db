@@ -22,11 +22,11 @@ from src.exceptions import ValidationFailed
 from src.handlers.base_handler import BaseHandler, endpoint
 from src.models.client import Client
 from src.models.constants import ClientStatus, ClientType
-from src.utils.features import require_feature
-from src.utils.lookup import Lookup
-from src.utils.request_schema import parse_body
-from src.utils.response import created, error_response, ok
-from src.utils.schema import Bool, DateTime, Email, Enum, Field, ListOf, Money, Obj, Phone, Schema, Str
+from src.business_logic.features import require_feature
+from src.core.api.lookup import Lookup
+from src.core.api.request_schema import parse_body
+from src.core.api.response import created, error_response, ok
+from src.core.api.schema import Bool, DateTime, Email, Enum, Field, ListOf, Money, Obj, Phone, Schema, Str
 
 STATUS = Enum((ClientStatus.ACTIVE, ClientStatus.INACTIVE, ClientStatus.DELETED))
 ADDRESS = Obj(

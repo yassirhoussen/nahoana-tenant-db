@@ -10,7 +10,7 @@ Anything that is not an AppError keeps going to the app's existing 500 handler.
 import logging
 
 from src.exceptions import AppError
-from src.utils.response import app_error_response
+from src.core.api.response import app_error_response
 
 logger = logging.getLogger(__name__)
 

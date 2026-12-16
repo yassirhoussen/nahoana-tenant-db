@@ -3,7 +3,7 @@ import logging
 import math
 
 from src.config.tenant_settings import delivery_pricing, store_coordinates
-from src.utils.address_calc import geocode_address, haversine_distance
+from src.services.address_calc import geocode_address, haversine_distance
 
 logger = logging.getLogger(__name__)
 

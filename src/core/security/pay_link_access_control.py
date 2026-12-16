@@ -2,8 +2,8 @@ import hmac
 import time
 
 from src.config.config import config
-from src.utils.caller import scope_of
-from src.utils.token_keys import sign_hex
+from src.core.security.caller import scope_of
+from src.core.security.token_keys import sign_hex
 from src.dao.invoice_dao import InvoiceDAO
 from src.dao.pay_link_consumption_dao import PayLinkConsumptionDAO
 from src.models.pay_link_consumption import PayLinkConsumption

@@ -40,8 +40,8 @@ from src.models.tenant_settings import TenantSettings  # noqa: E402
 from src.business_logic import invoice_logic  # noqa: E402
 from src.services import cache as cache_module, staff_email  # noqa: E402
 from src.services.active_sessions import ActiveSessions  # noqa: E402
-from src.utils.db_setup import setup_all_tables  # noqa: E402
-from src.utils.route_registry import RouteRegistry  # noqa: E402
+from src.business_logic.db_setup import setup_all_tables  # noqa: E402
+from src.core.api.route_registry import RouteRegistry  # noqa: E402
 from src.utils.tenant_context import tenant_scope  # noqa: E402
 
 CONSOLE = "console-test-key"
@@ -140,7 +140,7 @@ from src.models.client import Client  # noqa: E402
 from src.models.invoice import Invoice  # noqa: E402
 from src.models.order import Order  # noqa: E402
 from src.models.payment import Payment  # noqa: E402
-from src.utils.access_control import generate_access_token, hash_access_token  # noqa: E402
+from src.core.security.access_control import generate_access_token, hash_access_token  # noqa: E402
 
 ADDR = {"civic_number": "1", "street_name": "A St", "town": "B", "province": "NB", "postal_code": "E1E 1E1"}
 

@@ -7,7 +7,7 @@ from functools import wraps
 from quart import request
 
 from src.models.constants import ErrorCode
-from src.utils.response import error_response
+from src.core.api.response import error_response
 from src.utils.tenant_context import get_current_tenant
 
 FEATURES = ("customization", "partial_payment", "store_credit", "sort_order", "multi_category", "shared_customization_groups", "payment_due_dates", "inventory")

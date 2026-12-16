@@ -1,6 +1,6 @@
 from src.models.address import Address
 from src.models.constants import DeliveryMethod
-from src.utils.address_calc import geocode_address
+from src.services.address_calc import geocode_address
 import logging
 logger = logging.getLogger(__name__)
 

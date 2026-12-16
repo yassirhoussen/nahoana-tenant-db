@@ -31,7 +31,7 @@ from src.dao.audit_log_dao import AuditLog, PlatformAuditLog  # noqa: E402
 from src.dao.tenant_api_key_dao import TenantApiKeyDAO  # noqa: E402
 from src.dao.tenant_dao import TenantDAO  # noqa: E402
 from src.models.tenant import Tenant  # noqa: E402
-from src.utils.db_setup import setup_all_tables  # noqa: E402
+from src.business_logic.db_setup import setup_all_tables  # noqa: E402
 from src.utils.tenant_context import tenant_scope  # noqa: E402
 
 PLATFORM = "platform-test-key"

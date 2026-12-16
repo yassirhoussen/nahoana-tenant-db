@@ -6,7 +6,7 @@ import boto3
 from src.config.config import config
 from src.config.tenant_settings import current_settings
 from src.exceptions import SenderUnavailableError, TenantSettingsError
-from src.utils import metrics, rate_limit
+from src.services import metrics, rate_limit
 from src.utils.tenant_context import get_current_tenant_or_none
 
 

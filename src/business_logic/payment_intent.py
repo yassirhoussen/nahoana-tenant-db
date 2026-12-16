@@ -33,7 +33,7 @@ from src.dao.pay_link_consumption_dao import PayLinkConsumptionDAO
 from src.exceptions import AppError, ValidationFailed
 from src.models.constants import ErrorCode
 from src.models.pay_link_consumption import PayLinkConsumption
-from src.utils.token_keys import sign_hex
+from src.core.security.token_keys import sign_hex
 from src.utils.utils import decimal_2_places
 
 BELOW_MINIMUM, NOT_ALLOWED, OVER = "below_minimum_deposit", "not_an_allowed_amount", "over_balance"

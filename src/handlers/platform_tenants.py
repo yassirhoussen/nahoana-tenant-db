@@ -38,9 +38,9 @@ from src.models.constants import ErrorCode
 from src.models.tenant import TenantStatus
 from src.models.tenant_api_key import ApiKeyScope, ApiKeyStatus
 from src.models.tenant_settings import TenantSettings
-from src.utils import audit
-from src.utils.audit import AuditType, Outcome
-from src.utils.response import success_response
+from src.services import audit
+from src.services.audit import AuditType, Outcome
+from src.core.api.response import success_response
 from src.utils.tenant_context import tenant_scope
 
 logger = logging.getLogger(__name__)

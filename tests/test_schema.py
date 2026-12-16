@@ -1,5 +1,5 @@
 """
-Schemas (src/utils/schema.py) and list queries (src/utils/list_query.py).
+Schemas (src/core/api/schema.py) and list queries (src/core/api/list_query.py).
 
 Offline, no database. Run directly:
 
@@ -21,11 +21,11 @@ sys.path.insert(0, ".")
 os.environ.update(ENVIRONMENT="production", AWS_REGION="ca-central-1", AWS_DEFAULT_REGION="ca-central-1", TABLE_PREFIX="nh_test_")
 
 from src.exceptions import FieldValueError  # noqa: E402
-from src.utils import schema as schema_module  # noqa: E402
-from src.utils.list_query import ListQuery  # noqa: E402
+from src.core.api import schema as schema_module  # noqa: E402
+from src.core.api.list_query import ListQuery  # noqa: E402
 from datetime import datetime  # noqa: E402
 
-from src.utils.schema import (Bool, Coordinate, Date, DateTime, Enum, FieldCode, Int, ListOf, Money, Obj, Raw, Schema, Str,  # noqa: E402
+from src.core.api.schema import (Bool, Coordinate, Date, DateTime, Enum, FieldCode, Int, ListOf, Money, Obj, Raw, Schema, Str,  # noqa: E402
                               StrList)
 
 

@@ -26,8 +26,8 @@ from src.exceptions import AppError, Conflict, NotFound, RuleViolation, Validati
 from src.models.constants import ErrorCode, OrderStatus, StockMovementType
 from src.models.item import ItemOption
 from src.models.stock_movement import StockMovement
-from src.utils import metrics
-from src.utils.features import ensure_inventory, feature_enabled
+from src.services import metrics
+from src.business_logic.features import ensure_inventory, feature_enabled
 from src.utils.utils import normalize_bool, safe_int
 
 logger = logging.getLogger(__name__)

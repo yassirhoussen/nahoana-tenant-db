@@ -1,5 +1,5 @@
 """
-Schemas derived from a model (src/utils/model_schema.py) and BaseHandler's use of them. Offline, no AWS.
+Schemas derived from a model (src/core/model_helpers/model_schema.py) and BaseHandler's use of them. Offline, no AWS.
 
   python3 tests/test_model_schema.py
 """
@@ -15,8 +15,8 @@ from src.dao.category_dao import CategoryDAO  # noqa: E402
 from src.exceptions import HandlerDeclarationError  # noqa: E402
 from src.handlers.base_handler import BaseHandler  # noqa: E402
 from src.models.category import Category  # noqa: E402
-from src.utils import model_schema  # noqa: E402
-from src.utils.schema import Bool, Enum, Int, Money, Raw, Schema, Str  # noqa: E402
+from src.core.model_helpers import model_schema  # noqa: E402
+from src.core.api.schema import Bool, Enum, Int, Money, Raw, Schema, Str  # noqa: E402
 
 
 class Widget:

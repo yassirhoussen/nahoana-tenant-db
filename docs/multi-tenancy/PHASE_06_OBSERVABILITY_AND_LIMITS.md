@@ -45,7 +45,7 @@ Built on assumed defaults, so nothing waited on an answer. Confirm or change eac
 ## Resolution
 
 Built 2026-12-14:
-- `src/utils/structured_logging.py` (JSON lines, tenant filter, masking), `src/utils/metrics.py` (EMF), `src/utils/rate_limit.py`, `src/utils/tenant_alert.py`.
+- `src/services/structured_logging.py` (JSON lines, tenant filter, masking), `src/services/metrics.py` (EMF), `src/services/rate_limit.py`, `src/services/tenant_alert.py`.
 - `quart_app.py`: `begin_request`, `enforce_rate_limit` and `record_request_metrics` hooks; JSON logging installed at start-up.
 - `LimitSettings` (`limits` section) and `config["LIMITS"]`; `EmailService.send_email(capped=...)`; `OrdersCreated` and `PaymentsCreated` metrics.
 - `deploy/cloudwatch/alarms.yaml`.

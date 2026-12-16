@@ -1,5 +1,5 @@
 """
-NhBlueprint (src/utils/nh_blueprint.py) and how RouteRegistry publishes what it declares.
+NhBlueprint (src/core/api/nh_blueprint.py) and how RouteRegistry publishes what it declares.
 
 Offline. Run directly:
 
@@ -29,8 +29,8 @@ os.environ.update(
 from quart import Blueprint, Quart  # noqa: E402
 
 from src.exceptions import RouteManifestError  # noqa: E402
-from src.utils.nh_blueprint import Alias, NhBlueprint, RouteSpec  # noqa: E402
-from src.utils.route_registry import RouteRegistry as rr  # noqa: E402
+from src.core.api.nh_blueprint import Alias, NhBlueprint, RouteSpec  # noqa: E402
+from src.core.api.route_registry import RouteRegistry as rr  # noqa: E402
 
 RAW = {"schema": 1,
        "versions": {"v1": {"status": "deprecated", "sunset": "2027-12-01", "successor": "v2"}, "v2": {"status": "current"}},

@@ -48,7 +48,7 @@ from src.models.tenant import Tenant, TenantStatus  # noqa: E402
 from src.models.tenant_api_key import ApiKeyStatus, TenantApiKey  # noqa: E402
 from src.services import cache as _cache  # noqa: E402
 from src.services import dynamodb_service as ds  # noqa: E402
-from src.utils.db_setup import setup_all_tables, setup_platform_tables  # noqa: E402
+from src.business_logic.db_setup import setup_all_tables, setup_platform_tables  # noqa: E402
 from src.exceptions import TenantContextError, TenantIdError, TenantMismatchError  # noqa: E402
 from src.utils.tenant_context import tenant_scope  # noqa: E402
 

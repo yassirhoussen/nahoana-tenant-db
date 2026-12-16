@@ -1,7 +1,7 @@
 from datetime import datetime
 from src.models.base_model import BaseModel
 from src.models.constants import ItemStatus, ItemBundleType
-from src.utils.model_fields import typed_list
+from src.core.model_helpers.model_fields import typed_list
 from src.utils.utils import safe_decimal, safe_int, normalize_bool
 
 

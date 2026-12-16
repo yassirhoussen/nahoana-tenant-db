@@ -40,7 +40,7 @@ async def geocode_address(address):
     Raises ValueError when the tenant has used up its daily lookups (`limits.geocodes_per_day`); every
     caller already treats a failed lookup as "no coordinates" and falls back to the default delivery fee.
     """
-    from src.utils import metrics, rate_limit
+    from src.services import metrics, rate_limit
     from src.utils.tenant_context import get_current_tenant_or_none
     tenant = get_current_tenant_or_none()
     if tenant is not None and not rate_limit.geocode_allowed(tenant):

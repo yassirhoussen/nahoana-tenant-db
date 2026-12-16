@@ -19,7 +19,7 @@ API_CONTRACT.md sections 1, 7 and 8, each with its generated route table.
   strict "unknown filter is a 400" rule still holds for everything else.
 - `BaseHandler.dump_one(record)`: how a single record leaves a unique lookup / `GET /id/<id>` (clients add
   `duplicate_hint` there).
-- Schema fields `Email` and `Phone` (`src/utils/validators`).
+- Schema fields `Email` and `Phone` (`src/core/model_helpers/validators`).
 - `PaymentRejectedError` is now an `AppError`: raised under any route it becomes the standard error response, with
   its `code` / `payment_id` beside the message (`409 duplicate_transaction` is unchanged on the wire).
 

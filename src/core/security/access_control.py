@@ -4,8 +4,8 @@ import secrets
 import time
 
 from src.config.config import config
-from src.utils.caller import scope_of
-from src.utils.token_keys import sign_hex
+from src.core.security.caller import scope_of
+from src.core.security.token_keys import sign_hex
 
 TOKEN_HEADER = "X-Order-Token"
 

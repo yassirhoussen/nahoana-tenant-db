@@ -27,14 +27,14 @@ from src.exceptions import FieldValueError, NotFound, ValidationFailed
 from src.handlers.base_handler import DEFAULT_PATHS, BaseHandler, endpoint
 from src.models.constants import ItemStatus, StockMovementType
 from src.models.item import Item
-from src.utils.caller import Caller
-from src.utils.features import ensure_inventory, require_feature
-from src.utils.list_query import ListQuery
-from src.utils.lookup import Lookup
-from src.utils.nh_blueprint import Alias
-from src.utils.request_schema import parse_body
-from src.utils.response import created, ok
-from src.utils.schema import Enum, Field, FieldCode, Int, ListOf, Money, Obj, Raw, Schema, Str, StrList
+from src.core.security.caller import Caller
+from src.business_logic.features import ensure_inventory, require_feature
+from src.core.api.list_query import ListQuery
+from src.core.api.lookup import Lookup
+from src.core.api.nh_blueprint import Alias
+from src.core.api.request_schema import parse_body
+from src.core.api.response import created, ok
+from src.core.api.schema import Enum, Field, FieldCode, Int, ListOf, Money, Obj, Raw, Schema, Str, StrList
 from src.utils.utils import build_pagination, normalize_bool
 
 STATUS = Enum(ItemStatus)

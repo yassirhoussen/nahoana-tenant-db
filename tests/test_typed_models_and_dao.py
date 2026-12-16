@@ -65,7 +65,7 @@ from src.models.pay_link_consumption import PayLinkConsumption  # noqa: E402
 from src.models.payment_claim import PaymentClaim  # noqa: E402
 from src.models.tenant import Tenant  # noqa: E402
 from src.services import dynamodb_service as ds  # noqa: E402
-from src.utils.db_setup import setup_all_tables  # noqa: E402
+from src.business_logic.db_setup import setup_all_tables  # noqa: E402
 from src.utils.tenant_context import tenant_scope  # noqa: E402
 
 TENANTS = {}
@@ -452,7 +452,7 @@ def check_physical_schema():
     from src.models.discount import Discount
     from src.models.order import Order
     from src.models.tenant_api_key import TenantApiKey
-    from src.utils.db_setup import tenant_tables
+    from src.business_logic.db_setup import tenant_tables
 
     client = ds.get_dynamodb().meta.client
     for model in tenant_tables():

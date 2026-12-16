@@ -18,10 +18,10 @@ from src.exceptions import Forbidden, RuleViolation
 from src.models.constants import ErrorCode
 from src.handlers.base_handler import BaseHandler, endpoint
 from src.models.customization_group import CustomizationGroup
-from src.utils.features import feature_enabled
-from src.utils.lookup import Lookup
-from src.utils.response import created, ok
-from src.utils.schema import Bool, Enum, Int, ListOf, Money, Obj, Str
+from src.business_logic.features import feature_enabled
+from src.core.api.lookup import Lookup
+from src.core.api.response import created, ok
+from src.core.api.schema import Bool, Enum, Int, ListOf, Money, Obj, Str
 
 STATUS = Enum(("active", "inactive"))
 

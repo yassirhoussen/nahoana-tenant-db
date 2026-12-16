@@ -92,7 +92,7 @@ class NhBlueprint(Blueprint):
         live in `version` (since/until) are published, and a route that names a version the
         manifest doesn't list stops startup.
         """
-        from src.utils.route_registry import RouteRegistry   # imported here: route_registry imports this module
+        from src.core.api.route_registry import RouteRegistry   # imported here: route_registry imports this module
 
         for spec in self.specs:
             RouteRegistry.check_versions(spec.since, spec.until, manifest)

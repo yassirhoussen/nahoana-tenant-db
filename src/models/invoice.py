@@ -2,7 +2,7 @@ from datetime import datetime
 from decimal import Decimal
 from src.utils import utils
 from src.models.base_model import BaseModel
-from src.utils.model_fields import to_str, typed_list
+from src.core.model_helpers.model_fields import to_str, typed_list
 from src.models.constants import InvoiceStatus
 
 class InvoiceLineDiscount:

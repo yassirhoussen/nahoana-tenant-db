@@ -21,7 +21,7 @@ import inspect
 from decimal import Decimal
 
 from src.models.base_model import BaseModel
-from src.utils.schema import Bool, Field, Int, Money, Raw, Schema, Str
+from src.core.api.schema import Bool, Field, Int, Money, Raw, Schema, Str
 
 SERVER_OWNED = ("tenant_id", "created_at", "updated_at")
 SECRET_WORDS = ("password", "secret", "token", "hash")

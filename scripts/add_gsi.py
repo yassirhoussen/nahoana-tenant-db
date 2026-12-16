@@ -33,7 +33,7 @@ if not os.path.isfile(args.env_file):
 load_dotenv(args.env_file, override=True)
 
 from src.services.dynamodb_service import get_dynamodb, update_table_definition
-from src.utils import db_setup
+from src.business_logic import db_setup
 
 
 def main():

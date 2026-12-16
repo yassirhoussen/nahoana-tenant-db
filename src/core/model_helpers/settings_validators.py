@@ -8,7 +8,7 @@ required)) and call `validate_fields()` on a raw dict before it's stored.
 
 Use through the module, so a rule reads as what it checks:
 
-    from src.utils import settings_validators as check
+    from src.core.model_helpers import settings_validators as check
     RULES = {"email": (check.email, True), "rate": (check.decimal(0, 1), True)}
 """
 import re
@@ -293,7 +293,7 @@ def tax_region(v):
 
 def tax_regions(v):
     """A list of tax_region entries with no region listed twice."""
-    from src.utils.tax_regions import region_code
+    from src.business_logic.tax_regions import region_code
     regions = list_of(tax_region)(v)
     codes = [region_code(r["region"]) for r in regions]
     if len(codes) != len(set(codes)):

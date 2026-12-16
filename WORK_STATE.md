@@ -14,7 +14,7 @@ deployed to prod. The full suite is `for t in tests/test_*.py` with the scratchp
 ## Session log
 
 ### 2026-12-09: Phase 4 steps 4.2–4.7
-- New: `src/business_logic/auth_logic.py` (slug resolution, login, OTP challenge, tokens, refresh, lockout, limits, reset), `user_logic.py` (claims, rank guards, last admin, session ending), `src/config/route_roles.py`, `src/handlers/tenant_management.py`, `src/utils/features.py`, `password_rules.py`, `src/services/staff_email.py`; models `TenantSlug`, `StaffSession`, `AuthAttempt`, `UserClaim` (+ DAOs); `dynamodb_service.update_item`, `transact_write`, `enable_ttl`; scripts `tenant_users.py`, `backfill_user_claims.py`; `provision_tenant.py --slug`.
+- New: `src/business_logic/auth_logic.py` (slug resolution, login, OTP challenge, tokens, refresh, lockout, limits, reset), `user_logic.py` (claims, rank guards, last admin, session ending), `src/config/route_roles.py`, `src/handlers/tenant_management.py`, `src/business_logic/features.py`, `password_rules.py`, `src/services/staff_email.py`; models `TenantSlug`, `StaffSession`, `AuthAttempt`, `UserClaim` (+ DAOs); `dynamodb_service.update_item`, `transact_write`, `enable_ttl`; scripts `tenant_users.py`, `backfill_user_claims.py`; `provision_tenant.py --slug`.
 - Changed: `check_api_key()` (console branch, token validation, role table), `user_management.py` (rewritten again), `Tenant` (`slug`, `config_version`), `User` (login-tracking fields), VIEWER guards in `order_management.py` / `analytics.py`, IAM policies, `API_CONTRACT.md` v7.8, `CLAUDE.md`.
 - Decision worth knowing: staff calls use `g.api_scope = "admin"` (4.D5).
 - Tests: new `test_staff_auth`, `test_route_roles`, `test_user_scripts`; `test_user_routes` and `test_provision_tenant` extended. All 12 pass.
@@ -178,7 +178,7 @@ deployed to prod. The full suite is `for t in tests/test_*.py` with the scratchp
   script. 2.4 (one platform geocoding User-Agent) taken as the default.
 - Built: typed settings model `src/models/tenant_settings.py`
   (`TenantSettings` + section classes, after owner feedback 2.6: no opaque
-  dicts) read via `current_settings()` in `src/config/tenant_settings.py`, `src/utils/token_keys.py` (per-tenant token keys),
+  dicts) read via `current_settings()` in `src/config/tenant_settings.py`, `src/core/security/token_keys.py` (per-tenant token keys),
   `scripts/tenant_settings.py`, per-tenant sender in `EmailService`, all 10
   templates branded per tenant, business env vars removed from `config.py`
   (`SES_SHARED_SENDER`, `GEOCODING_USER_AGENT` added).
@@ -354,7 +354,7 @@ deployed to prod. The full suite is `for t in tests/test_*.py` with the scratchp
   `docs/multi-tenancy/STAFF_AUTH_OPEN_QUESTIONS_FOR_ADMIN.md`. Next: deploy the test function
   and create `alpha` / `beta` (each AWS step needs the owner's go-ahead).
 - 2026-12-09: sort_order gate (4.D14) and Phase 4B audit log built, offline-tested, not deployed:
-  `AuditEvents` / `PlatformAuditEvents`, `src/utils/audit.py`, `BaseDAO.save_with`, `GET /api/audit/events`
+  `AuditEvents` / `PlatformAuditEvents`, `src/services/audit.py`, `BaseDAO.save_with`, `GET /api/audit/events`
   (+ export, platform read), events for auth, passwords, users, payments, audit access. Orders, refunds,
   credit, invoices, tenant changes wait for the handler pass (backlog). Contract v7.10. Next: owner review,
   then the AWS steps (test deploy, `alpha` / `beta`) when approved.

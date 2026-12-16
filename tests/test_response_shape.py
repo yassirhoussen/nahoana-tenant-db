@@ -9,7 +9,7 @@ Every JSON response, success or error, is {"message": ..., "data": ...}
 (extra keys such as pagination, error_code or path sit beside them). The one
 exception is GET /api/health, the infrastructure probe: {"status": "ok"}.
 
-Two parts: a source scan (no raw jsonify outside src/utils/response.py, every
+Two parts: a source scan (no raw jsonify outside src/core/api/response.py, every
 success_response / error_response call awaited) and a run against the app for
 the responses that don't come from a handler (auth hook, error handlers).
 """
@@ -41,8 +41,8 @@ from quart_app import app  # noqa: E402
 from src.dao.tenant_api_key_dao import TenantApiKeyDAO  # noqa: E402
 from src.dao.tenant_dao import TenantDAO  # noqa: E402
 from src.models.tenant import Tenant  # noqa: E402
-from src.utils.response import created, ok  # noqa: E402
-from src.utils.db_setup import setup_all_tables, setup_platform_tables  # noqa: E402
+from src.core.api.response import created, ok  # noqa: E402
+from src.business_logic.db_setup import setup_all_tables, setup_platform_tables  # noqa: E402
 
 RESPONSE_HELPERS = {"success_response", "error_response", "ok", "created"}
 SOURCE_FILES = [*pathlib.Path("src").rglob("*.py"), pathlib.Path("quart_app.py")]
@@ -51,7 +51,7 @@ KEYS = {}
 
 def check_source():
     for path in SOURCE_FILES:
-        if path.as_posix() == "src/utils/response.py":
+        if path.as_posix() == "src/core/api/response.py":
             continue
         tree = ast.parse(path.read_text())
         awaited = {id(node.value) for node in ast.walk(tree) if isinstance(node, ast.Await)}

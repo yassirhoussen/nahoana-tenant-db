@@ -25,10 +25,10 @@ from src.dao.user_dao import UserDAO
 from src.exceptions import AuthError
 from src.models.user import UserRole, UserStatus
 from src.services import staff_email
-from src.utils import audit
-from src.utils.audit import AuditType
-from src.utils.payload_fields import split_fields
-from src.utils.response import auth_error_response, error_response, success_response
+from src.services import audit
+from src.services.audit import AuditType
+from src.core.model_helpers.payload_fields import split_fields
+from src.core.api.response import auth_error_response, error_response, success_response
 from src.utils.tenant_context import get_current_tenant
 from src.utils.utils import build_pagination, parse_pagination_params
 
@@ -139,7 +139,7 @@ async def resend_otp():
 @user_management.route("/password-rules", methods=["GET"])
 async def password_rules():
     """The password rules (lengths and reason codes), so pre-login forms need not copy the numbers."""
-    from src.utils.password_rules import rules
+    from src.core.security.password_rules import rules
 
     return await success_response("Password rules", rules())
 

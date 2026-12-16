@@ -17,7 +17,7 @@ against a real (non-local) backend. Requirements:
 
 Every model's `table_name` was a hardcoded class attribute (`table_name =
 "Orders"`, etc. in `src/models/*.py`), read directly by
-`src/services/dynamodb_service.py` and `src/utils/db_setup.py`. There was
+`src/services/dynamodb_service.py` and `src/business_logic/db_setup.py`. There was
 no environment-driven way to point one deployed function at a different
 set of tables than another — both `sw-db-lambda` and any second function
 sharing the same AWS account/region would read and write the exact same
@@ -52,7 +52,7 @@ of a staged/gated rollout.
 
 ### Table bootstrap
 
-No code change needed in `src/utils/db_setup.py` — `setup_all_tables()`
+No code change needed in `src/business_logic/db_setup.py` — `setup_all_tables()`
 already calls `model_cls.create_table()` using `cls.table_name`, which is
 now prefixed automatically for whichever function process it runs in.
 Operationally: after deploying to `test-sw-db-lambda` with

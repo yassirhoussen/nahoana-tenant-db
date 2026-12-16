@@ -15,8 +15,8 @@ from src.dao.payment_dao import PaymentDAO
 from src.exceptions import NotFound, ValidationFailed
 from src.models.client_credit import ClientCreditEntry
 from src.models.constants import ClientStatus
-from src.utils import audit
-from src.utils.audit import AuditType
+from src.services import audit
+from src.services.audit import AuditType
 
 logger = logging.getLogger(__name__)
 

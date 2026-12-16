@@ -20,9 +20,9 @@ from src.business_logic.user_logic import rank
 from src.config.config import config
 from src.dao.audit_log_dao import AuditLog, PlatformAuditLog
 from src.models.constants import ErrorCode, UserRole
-from src.utils import audit
-from src.utils.audit import AuditType, Outcome
-from src.utils.response import error_response, success_response
+from src.services import audit
+from src.services.audit import AuditType, Outcome
+from src.core.api.response import error_response, success_response
 from src.utils.utils import build_pagination, parse_pagination_params
 from src.utils.tenant_context import get_current_tenant
 

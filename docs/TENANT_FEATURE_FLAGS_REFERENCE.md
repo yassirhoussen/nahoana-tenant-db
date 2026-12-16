@@ -85,6 +85,6 @@ Two rules are checked when settings are written (`FeatureSettings.validate`, so 
 
 ## Adding a flag
 
-1. Add it to `FeatureSettings` (`RULES`, `__init__`, `to_dict`) and to `FEATURES` in `src/utils/features.py`; add a dependency rule in `FeatureSettings.validate` if it has one.
+1. Add it to `FeatureSettings` (`RULES`, `__init__`, `to_dict`) and to `FEATURES` in `src/business_logic/features.py`; add a dependency rule in `FeatureSettings.validate` if it has one.
 2. Enforce it where the feature is used (`require_feature` on a route, `ensure_feature` / `feature_enabled` in business logic); never "if flag" in a handler body that also holds other rules.
 3. Add a row and a section to this page (the test fails otherwise), the line in `docs/HOWTO/HOWTO_CREATE_TENANT.md`, `deploy/tenants/tenants.json` for the test tenants, and `set_flag_on` in `tests/test_postman_collections.py`.

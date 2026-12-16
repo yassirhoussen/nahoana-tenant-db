@@ -18,8 +18,8 @@ from src.models.constants import InvoiceStatus, OrderStatus, PaymentSource, Paym
 from src.models.client_credit import ClientCreditEntry
 from src.models.payment import Payment
 from src.services.email_service import EmailService
-from src.utils import audit, metrics
-from src.utils.audit import AuditType
+from src.services import audit, metrics
+from src.services.audit import AuditType
 
 logger = logging.getLogger(__name__)
 

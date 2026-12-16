@@ -1,5 +1,5 @@
 """
-Lookups, purge and the manifest's `deletes` (src/utils/lookup.py, BaseHandler find / purge, RouteRegistry).
+Lookups, purge and the manifest's `deletes` (src/core/api/lookup.py, BaseHandler find / purge, RouteRegistry).
 
 Offline, on moto (requirements-dev.txt). Run directly:
 
@@ -37,11 +37,11 @@ from src.models.tenant import Tenant  # noqa: E402
 from src.services import cache as cache_module  # noqa: E402
 from src.services.active_sessions import ActiveSessions  # noqa: E402
 from src.services.cache import CONTAINER, TTLCache  # noqa: E402
-from src.utils.db_setup import setup_all_tables, setup_platform_tables  # noqa: E402
-from src.utils.error_mapper import install_error_mapper  # noqa: E402
-from src.utils.lookup import Lookup, find_all, matches, wanted_values  # noqa: E402
-from src.utils.route_registry import RouteRegistry as rr  # noqa: E402
-from src.utils.schema import Raw, Schema, Str  # noqa: E402
+from src.business_logic.db_setup import setup_all_tables, setup_platform_tables  # noqa: E402
+from src.core.api.error_mapper import install_error_mapper  # noqa: E402
+from src.core.api.lookup import Lookup, find_all, matches, wanted_values  # noqa: E402
+from src.core.api.route_registry import RouteRegistry as rr  # noqa: E402
+from src.core.api.schema import Raw, Schema, Str  # noqa: E402
 from src.utils.tenant_context import clear_current_tenant, set_current_tenant, tenant_scope  # noqa: E402
 
 

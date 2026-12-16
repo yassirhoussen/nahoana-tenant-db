@@ -37,8 +37,8 @@ from quart import g, request
 
 from src.exceptions import Gone, NotFound, RouteManifestError
 from src.models.constants import ErrorCode
-from src.utils.response import ok
-from src.utils.route_registry import RouteManifest, RouteRegistry
+from src.core.api.response import ok
+from src.core.api.route_registry import RouteManifest, RouteRegistry
 from src.utils.tenant_context import get_current_tenant_or_none
 
 logger = logging.getLogger(__name__)

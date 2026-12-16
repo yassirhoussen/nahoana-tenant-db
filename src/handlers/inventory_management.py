@@ -12,8 +12,8 @@ With the feature off, every route answers 403 FEATURE_DISABLED.
 from src.dao.stock_movement_dao import StockMovementDAO
 from src.handlers.base_handler import BaseHandler
 from src.models.stock_movement import StockMovement
-from src.utils.features import ensure_inventory
-from src.utils.request_args import iso_date_arg
+from src.business_logic.features import ensure_inventory
+from src.core.api.request_args import iso_date_arg
 
 
 

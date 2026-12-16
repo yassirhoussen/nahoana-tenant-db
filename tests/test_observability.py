@@ -36,8 +36,8 @@ from src.exceptions import TenantMismatchError  # noqa: E402
 from src.models.tenant import Tenant  # noqa: E402
 from src.models.tenant_settings import TenantSettings  # noqa: E402
 from src.services.email_service import EmailService  # noqa: E402
-from src.utils import metrics, structured_logging  # noqa: E402
-from src.utils.db_setup import setup_all_tables  # noqa: E402
+from src.services import metrics, structured_logging  # noqa: E402
+from src.business_logic.db_setup import setup_all_tables  # noqa: E402
 from src.utils.tenant_context import tenant_scope  # noqa: E402
 
 
@@ -235,7 +235,7 @@ def check_email_cap():
 def check_staff_email_and_geocode_caps():
     import asyncio
     from unittest import mock as umock
-    from src.utils import address_calc
+    from src.services import address_calc
     with tenant_scope(T["busy"]):
         svc = EmailService()
         staff = [svc.send_email("x@example.test", "otp", "1", capped=False, staff=True)["success"] for _ in range(4)]

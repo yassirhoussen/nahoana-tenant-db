@@ -11,9 +11,9 @@ from src.business_logic.order_logic import OrderLogic
 from src.exceptions import Conflict, NotFound, ValidationFailed
 from src.models.constants import InvoiceStatus, OrderStatus, PaymentStage, PaymentStatus
 from src.models.invoice import Invoice, InvoiceItem, InvoiceTax
-from src.utils.model_fields import typed_list
-from src.utils import audit
-from src.utils.audit import AuditType
+from src.core.model_helpers.model_fields import typed_list
+from src.services import audit
+from src.services.audit import AuditType
 
 logger = logging.getLogger(__name__)
 

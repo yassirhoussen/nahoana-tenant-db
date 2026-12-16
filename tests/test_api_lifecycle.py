@@ -1,6 +1,6 @@
 """
-The app-level error mapper (src/utils/error_mapper.py) and the API version lifecycle
-(src/utils/api_lifecycle.py): Deprecation / Sunset headers, 410 for retired versions and routes, 404 for
+The app-level error mapper (src/core/api/error_mapper.py) and the API version lifecycle
+(src/core/api/api_lifecycle.py): Deprecation / Sunset headers, 410 for retired versions and routes, 404 for
 routes that don't exist yet in a version, and GET /api/versions.
 
 Offline, no database. Run directly:
@@ -25,11 +25,11 @@ from src.exceptions import (  # noqa: E402
     AppError, AuthError, Conflict, Forbidden, Gone, NotFound, RateLimited, RouteManifestError, RuleViolation,
     UserRuleError, ValidationFailed,
 )
-from src.utils.api_lifecycle import ApiLifecycle  # noqa: E402
-from src.utils.error_mapper import install_error_mapper  # noqa: E402
-from src.utils.nh_blueprint import NhBlueprint  # noqa: E402
-from src.utils.response import ok  # noqa: E402
-from src.utils.route_registry import RouteRegistry as rr  # noqa: E402
+from src.core.api.api_lifecycle import ApiLifecycle  # noqa: E402
+from src.core.api.error_mapper import install_error_mapper  # noqa: E402
+from src.core.api.nh_blueprint import NhBlueprint  # noqa: E402
+from src.core.api.response import ok  # noqa: E402
+from src.core.api.route_registry import RouteRegistry as rr  # noqa: E402
 
 RAW = {
     "schema": 1,

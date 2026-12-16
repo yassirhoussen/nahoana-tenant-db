@@ -10,7 +10,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 from src.models.tenant_settings import FeatureSettings  # noqa: E402
-from src.utils.features import FEATURES  # noqa: E402
+from src.business_logic.features import FEATURES  # noqa: E402
 
 DOC = open(os.path.join(ROOT, "docs", "TENANT_FEATURE_FLAGS_REFERENCE.md")).read()
 

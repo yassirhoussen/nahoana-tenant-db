@@ -29,10 +29,10 @@ from src.exceptions import Conflict, Gone, ValidationFailed
 from src.handlers.base_handler import BaseHandler, endpoint
 from src.models.constants import DiscountApplyType, DiscountScope, DiscountStatus, DiscountType
 from src.models.discount import Discount
-from src.utils.lookup import Lookup
-from src.utils.nh_blueprint import Alias
-from src.utils.response import error_response, ok
-from src.utils.schema import DateTime, Enum, Int, Money, Str, StrList
+from src.core.api.lookup import Lookup
+from src.core.api.nh_blueprint import Alias
+from src.core.api.response import error_response, ok
+from src.core.api.schema import DateTime, Enum, Int, Money, Str, StrList
 
 STATUS = Enum(DiscountStatus)
 SETTABLE_STATUSES = (DiscountStatus.ACTIVE, DiscountStatus.INACTIVE, DiscountStatus.SUSPENDED, DiscountStatus.CANCELED)

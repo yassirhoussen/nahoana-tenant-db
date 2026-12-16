@@ -21,7 +21,7 @@ from src.handlers.base_handler import BaseHandler  # noqa: E402
 from src.models.category import Category  # noqa: E402
 from src.services import cache as cache_module  # noqa: E402
 from src.services.cache import TTLCache  # noqa: E402
-from src.utils.schema import Schema, Str  # noqa: E402
+from src.core.api.schema import Schema, Str  # noqa: E402
 from src.utils.tenant_context import tenant_scope  # noqa: E402
 
 call, A = T.call, None

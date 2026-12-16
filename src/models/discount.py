@@ -1,7 +1,7 @@
 from datetime import datetime
 from decimal import Decimal
 from src.utils import utils
-from src.utils.model_fields import parse_datetime
+from src.core.model_helpers.model_fields import parse_datetime
 from src.models.base_model import BaseModel
 from src.models.constants import DiscountType, DiscountScope, DiscountStatus, DiscountApplyType
 

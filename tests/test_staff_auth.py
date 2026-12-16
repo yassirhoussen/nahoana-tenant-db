@@ -58,11 +58,11 @@ from src.models.staff_session import StaffSession  # noqa: E402
 from src.models.tenant import Tenant, TenantStatus  # noqa: E402
 from src.models.tenant_settings import TenantSettings  # noqa: E402
 from src.services import staff_email  # noqa: E402
-from src.utils.db_setup import setup_all_tables  # noqa: E402
+from src.business_logic.db_setup import setup_all_tables  # noqa: E402
 from src.utils.tenant_context import tenant_scope  # noqa: E402
 
-from src.utils.nh_blueprint import NhBlueprint  # noqa: E402
-from src.utils.response import ok  # noqa: E402
+from src.core.api.nh_blueprint import NhBlueprint  # noqa: E402
+from src.core.api.response import ok  # noqa: E402
 
 # A blueprint that declares its own contract, mounted on the real app (before its first request) to prove
 # check_api_key() reads what NhBlueprint routes declare. Not in route_roles.py or ECOM_ALLOWED_ROUTES.

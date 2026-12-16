@@ -3,8 +3,8 @@ from datetime import datetime
 from src.models.base_model import BaseModel
 from src.models.address import Address
 from src.models.constants import ClientType, ClientStatus
-from src.utils.model_fields import parse_datetime, to_iso, typed_list
-from src.utils.validators import is_valid_email, is_valid_phone_number
+from src.core.model_helpers.model_fields import parse_datetime, to_iso, typed_list
+from src.core.model_helpers.validators import is_valid_email, is_valid_phone_number
 
 
 class ClientNotes:

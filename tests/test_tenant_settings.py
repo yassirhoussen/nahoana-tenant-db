@@ -58,8 +58,8 @@ from src.models.item import Item  # noqa: E402
 from src.models.order import Order, OrderItem  # noqa: E402
 from src.models.tenant import Tenant  # noqa: E402
 from src.services.email_service import EmailService, resolve_sender  # noqa: E402
-from src.utils import access_control, pay_link_access_control  # noqa: E402
-from src.utils.db_setup import setup_all_tables  # noqa: E402
+from src.core.security import access_control, pay_link_access_control  # noqa: E402
+from src.business_logic.db_setup import setup_all_tables  # noqa: E402
 from src.utils.tenant_context import tenant_scope  # noqa: E402
 
 

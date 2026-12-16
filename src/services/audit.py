@@ -150,7 +150,7 @@ def verified_operator():
 def _caller_fields():
     """`actor_kind` (what Caller says: STAFF, PLATFORM_KEY, ...; `PLATFORM_OPERATOR` inside an entered tenant) and
     `operator`: the verified Nahoana operator, else (platform key, the setup-db bootstrap) the typed header."""
-    from src.utils.caller import Caller, CallerKind
+    from src.core.security.caller import Caller, CallerKind
     kind = Caller.current().kind
     if kind == CallerKind.NONE:
         return {}

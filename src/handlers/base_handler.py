@@ -2,7 +2,7 @@
 BaseHandler: a blueprint that serves the standard routes of one resource from its declarations.
 How to write one, and everything it does for you: docs/new/BASE_HANDLER.md.
 
-The model's annotated `__init__` also gives the schemas (src/utils/model_schema.py): declare `field_rules` only where a
+The model's annotated `__init__` also gives the schemas (src/core/model_helpers/model_schema.py): declare `field_rules` only where a
 field needs limits, an enum or a feature; `create_schema`/`update_schema`/`response_schema` only for a different shape.
 
 A resource with no special rules is a class with its model, DAO and schemas:
@@ -32,7 +32,7 @@ PUT or PATCH; `paths` sets the methods of any verb (a tuple, the first is canoni
     delete  DELETE /delete/<id>             soft: the record stays, `status` becomes "deleted"
     purge   DELETE /purge/<id>              hard: the record is removed (opt-in; role ADMIN; audited)
 
-Every write is **audited** (src/utils/audit.py): create, update and soft delete write a `record_created` /
+Every write is **audited** (src/services/audit.py): create, update and soft delete write a `record_created` /
 `record_updated` / `record_deleted` event (what changed, who, when) in the same transaction as the record, purge a
 `record_purged` one. `audit_verbs` limits which verbs do it (a handler whose business logic writes a richer event of
 its own, like an order cancel, leaves that verb out), `audit_hide` keeps fields out of the event and `audit_mask`
@@ -96,15 +96,15 @@ from src.config.config import config
 from src.exceptions import AppError, HandlerDeclarationError, PreconditionFailed, PreconditionRequired
 from src.models.constants import ErrorCode, UserRole
 from src.services.active_sessions import ActiveSessions
-from src.utils import audit
-from src.utils.audit import AuditType
-from src.utils import model_schema
-from src.utils.list_query import ListQuery
-from src.utils.lookup import Lookup, find_all
-from src.utils.nh_blueprint import Alias, NhBlueprint
-from src.utils.response import created, error_response, ok
-from src.utils.route_registry import RouteRegistry
-from src.utils.schema import Schema
+from src.services import audit
+from src.services.audit import AuditType
+from src.core.model_helpers import model_schema
+from src.core.api.list_query import ListQuery
+from src.core.api.lookup import Lookup, find_all
+from src.core.api.nh_blueprint import Alias, NhBlueprint
+from src.core.api.response import created, error_response, ok
+from src.core.api.route_registry import RouteRegistry
+from src.core.api.schema import Schema
 from src.utils.tenant_context import get_current_tenant_or_none
 from src.utils.utils import build_pagination
 
@@ -168,7 +168,7 @@ class BaseHandler(NhBlueprint):
     blueprint_name: ClassVar[str]                      # the key in route_manifest.json "blueprints"
     model: ClassVar[type]                              # a BaseModel subclass
     dao: ClassVar[type]                                # its BaseDAO subclass
-    # The four schemas below are DERIVED from the model unless the handler declares them (src/utils/model_schema.py).
+    # The four schemas below are DERIVED from the model unless the handler declares them (src/core/model_helpers/model_schema.py).
     response_schema: ClassVar[type] = None             # how a record leaves the API
     create_schema: ClassVar[type] = None               # what create accepts
     update_schema: ClassVar[type] = None               # what update accepts (partial)
@@ -213,7 +213,7 @@ class BaseHandler(NhBlueprint):
 
     @classmethod
     def _derive_schemas(cls) -> None:
-        """Fill in every schema the handler didn't declare, from the model (src/utils/model_schema.py)."""
+        """Fill in every schema the handler didn't declare, from the model (src/core/model_helpers/model_schema.py)."""
         id_field = cls.model.key_schema[0]["AttributeName"]
         try:
             derived = model_schema.derive(cls.model, id_field, readonly=cls.readonly, hidden=cls.hidden, show=cls.show,
@@ -422,7 +422,7 @@ class BaseHandler(NhBlueprint):
 
     def find_by(self, field: str, value, exact: bool = False) -> list:
         """
-        Every record whose `field` matches `value` (see src/utils/lookup.py: scalar equality; for a list
+        Every record whose `field` matches `value` (see src/core/api/lookup.py: scalar equality; for a list
         field one element or all of several comma-separated ones), reading as little as possible:
           1. the tenant's cached list, if this route may use it and one is there (no DB read; a miss in a
              complete cached list is a real miss);

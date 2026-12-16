@@ -53,8 +53,8 @@ from decimal import Decimal
 
 from src.config.config import config
 from src.exceptions import TenantSettingsError  # noqa: F401 (re-exported for callers of the model)
-from src.utils import settings_validators as check
-from src.utils.model_fields import typed_list
+from src.core.model_helpers import settings_validators as check
+from src.core.model_helpers.model_fields import typed_list
 
 
 class StoreAddress:
@@ -271,8 +271,8 @@ class TaxSettings:
         return list(self.components) or [TaxComponent(self.name, self.rate)]
 
     def region_components(self, region_code):
-        """The listed components for a region code (see src/utils/tax_regions.py), or None."""
-        from src.utils.tax_regions import region_code as normalise
+        """The listed components for a region code (see src/business_logic/tax_regions.py), or None."""
+        from src.business_logic.tax_regions import region_code as normalise
         for entry in self.regions:
             if normalise(entry.region) == region_code:
                 return list(entry.components)
@@ -1176,7 +1176,7 @@ class TenantSettings:
         when the tenant doesn't ship to the destination.
         """
         from src.exceptions import TaxRegionError
-        from src.utils.tax_regions import country_code, region_code
+        from src.business_logic.tax_regions import country_code, region_code
         home_country = country_code(self.store.address.country)
         home_region = region_code(self.store.address.state)
         dest_country = country_code(country) or home_country

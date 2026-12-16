@@ -18,12 +18,12 @@ from quart import request
 from src.business_logic import pay_link_logic
 from src.exceptions import Forbidden, ValidationFailed
 from src.models.constants import PaymentSource, PaymentStatus, UserRole
-from src.utils.nh_blueprint import NhBlueprint
-from src.utils.pay_link_access_control import validate_pay_link_token
-from src.utils.request_schema import parse_body
-from src.utils.response import created, ok
-from src.utils.schema import Enum, Money, Raw, Schema, Str
-from src.utils.caller import Caller
+from src.core.api.nh_blueprint import NhBlueprint
+from src.core.security.pay_link_access_control import validate_pay_link_token
+from src.core.api.request_schema import parse_body
+from src.core.api.response import created, ok
+from src.core.api.schema import Enum, Money, Raw, Schema, Str
+from src.core.security.caller import Caller
 
 
 class PayLinkPayment(Schema):

@@ -19,7 +19,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from src.config.tenant_settings import current_settings
-from src.utils.features import feature_enabled
+from src.business_logic.features import feature_enabled
 from src.utils.tenant_time import tenant_today
 from src.utils.utils import decimal_2_places
 

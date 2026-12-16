@@ -16,11 +16,11 @@ from src.dao.stock_count_dao import StockCountDAO
 from src.handlers.base_handler import BaseHandler, endpoint
 from src.models.constants import CountDecision
 from src.models.stock_count import StockCount
-from src.utils.caller import Caller
-from src.utils.features import ensure_inventory
-from src.utils.request_schema import parse_body
-from src.utils.response import created, ok
-from src.utils.schema import Enum, Int, ListOf, Obj, Schema, Str
+from src.core.security.caller import Caller
+from src.business_logic.features import ensure_inventory
+from src.core.api.request_schema import parse_body
+from src.core.api.response import created, ok
+from src.core.api.schema import Enum, Int, ListOf, Obj, Schema, Str
 
 
 class CountBody(Schema):

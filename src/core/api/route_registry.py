@@ -36,10 +36,10 @@ from quart import Blueprint
 
 from src.exceptions import RouteManifestError
 from src.services.cache import CONTAINER, PLATFORM_OWNER, TTLCache
-from src.utils.nh_blueprint import normalize as _normalize
+from src.core.api.nh_blueprint import normalize as _normalize
 
 if TYPE_CHECKING:
-    from src.utils.nh_blueprint import RouteSpec
+    from src.core.api.nh_blueprint import RouteSpec
 
 
 @dataclass(frozen=True)
@@ -64,7 +64,7 @@ class RouteManifest:
 
 
 class RouteRegistry:
-    MANIFEST_PATH = Path(__file__).resolve().parents[1] / "config" / "route_manifest.json"
+    MANIFEST_PATH = Path(__file__).resolve().parents[2] / "config" / "route_manifest.json"
     HANDLERS_PACKAGE = "src.handlers"
 
     SCHEMA_VERSION = 1

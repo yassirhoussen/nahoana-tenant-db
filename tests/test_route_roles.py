@@ -27,7 +27,7 @@ os.environ.update(
 
 from quart_app import app  # noqa: E402
 from src.config import route_roles as rr  # noqa: E402
-from src.utils.route_registry import RouteRegistry  # noqa: E402
+from src.core.api.route_registry import RouteRegistry  # noqa: E402
 
 METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 

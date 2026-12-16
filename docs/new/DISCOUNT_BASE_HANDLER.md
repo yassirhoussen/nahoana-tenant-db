@@ -31,7 +31,7 @@ New from the base: `PUT|POST /bulk-upsert` (matches on `code`), `DELETE /bulk-de
 
 - Required on create: `name`, `description`, `start_datetime`, `end_datetime`, `discount_value` (>= 0), `scope`.
 - `start_datetime` / `end_datetime`: ISO 8601 local date-time (`2026-12-01T09:00`, seconds optional). A bare date or a
-  time-zone offset (`Z`, `+02:00`) is refused (new `DateTime` field, `src/utils/schema.py`).
+  time-zone offset (`Z`, `+02:00`) is refused (new `DateTime` field, `src/core/api/schema.py`).
 - `type`: `percent` / `price` / `fixed`; a `percent` value is at most 100.
 - `scope` `item` needs `item_id`, `category` needs `category_id`, `associated_items` needs a non-empty
   `associated_item_ids` (new `StrList` field, duplicates dropped). Checked on the record **as it will be saved**, so a

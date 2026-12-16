@@ -19,9 +19,9 @@ from src.dao.stock_count_dao import StockCountDAO
 from src.exceptions import Conflict, Forbidden, NotFound, RuleViolation, ValidationFailed
 from src.models.constants import CountDecision, ErrorCode
 from src.models.stock_count import StockCount, StockCountLine
-from src.utils import audit, metrics
-from src.utils.audit import AuditType
-from src.utils.features import ensure_inventory
+from src.services import audit, metrics
+from src.services.audit import AuditType
+from src.business_logic.features import ensure_inventory
 
 logger = logging.getLogger(__name__)
 

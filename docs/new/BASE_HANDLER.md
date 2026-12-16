@@ -42,7 +42,7 @@ That serves list, get, find, create, update, delete with derived schemas, valida
 |---|---|
 | **Routes** | One vocabulary: `list get find create update delete purge bulk_create bulk_update bulk_upsert bulk_delete`, operation id `<resource>.<verb>`. `get` (`/id/<v>`) and `list` (`/list`) are *aliases* of `find` (`/<field>/<value>`): `NhBlueprint.route(..., aliases=[Alias])`. |
 | **HTTP methods** | A verb's `paths` entry may be a tuple of methods: `update`, `bulk_update`, `bulk_upsert` take **PUT and POST** by default (callers that can't send PUT/PATCH). Reads and deletes keep one. |
-| **Schemas** | Derived from the model (`src/utils/model_schema.py`): input, patch (+ key echo), output (hides `tenant_id`, secret-looking names). Unknown body fields are `400 VALIDATION_FAILED` with per-field `errors[]`. |
+| **Schemas** | Derived from the model (`src/core/model_helpers/model_schema.py`): input, patch (+ key echo), output (hides `tenant_id`, secret-looking names). Unknown body fields are `400 VALIDATION_FAILED` with per-field `errors[]`. |
 | **Reads** | Cheapest place first: the tenant's cached list, the key, the field's GSI, then a scan (`find_by`). Scalar or list fields (`?exact=true`). `ListQuery` does `q`, filters, sort, offset cursor. |
 | **Cache** | Manifest `cacheable` routes use the tenant's cached list only while the tenant has an active staff session; writes keep it current (`BaseDAO._after_write`); optional cross-container `CACHE_VERSION_STAMP`. `X-Cache` header. |
 | **Writes** | `create` 201; `update` partial; `delete` soft (`status="deleted"`); `purge` hard, ADMIN, audited in one transaction, `before_purge` can refuse (409). The manifest's `deletes` says which is soft or hard; startup fails on disagreement. |

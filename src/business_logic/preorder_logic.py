@@ -8,9 +8,9 @@ from src.business_logic import order_service
 from src.dao.client_dao import ClientDAO
 from src.exceptions import NotFound, ValidationFailed
 from src.models.client import Client
-from src.utils import audit
-from src.utils.access_control import client_identity_matches
-from src.utils.audit import AuditType
+from src.services import audit
+from src.core.security.access_control import client_identity_matches
+from src.services.audit import AuditType
 
 logger = logging.getLogger(__name__)
 

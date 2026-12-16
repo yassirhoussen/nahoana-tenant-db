@@ -51,7 +51,7 @@ from src.services import staff_email  # noqa: E402
 from src.models.tenant import Tenant  # noqa: E402
 from src.models.tenant_settings import TenantSettings  # noqa: E402
 from src.services import dynamodb_service as ds  # noqa: E402
-from src.utils.db_setup import setup_all_tables, setup_platform_tables  # noqa: E402
+from src.business_logic.db_setup import setup_all_tables, setup_platform_tables  # noqa: E402
 
 
 class FakeEmail:

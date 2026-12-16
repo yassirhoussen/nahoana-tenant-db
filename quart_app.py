@@ -23,7 +23,7 @@ class DecimalEncoder(json.JSONEncoder):
         return super().default(obj)
 
 
-# Blueprints are found and mounted by RouteRegistry.mount() (src/utils/route_registry.py),
+# Blueprints are found and mounted by RouteRegistry.mount() (src/core/api/route_registry.py),
 # from src/config/route_manifest.json.
 
 # import config file
@@ -36,12 +36,12 @@ from src.config.route_roles import CONSOLE_PUBLIC_ROUTES, LOGOUT_ROUTE, NON_STAF
 from src.business_logic.user_logic import rank
 from src.exceptions import AuthError
 from src.models.constants import ErrorCode
-from src.utils.response import auth_error_response, error_response, success_response
-from src.utils.api_lifecycle import ApiLifecycle
+from src.core.api.response import auth_error_response, error_response, success_response
+from src.core.api.api_lifecycle import ApiLifecycle
 from src.business_logic import platform_access
-from src.utils import audit, metrics, rate_limit, structured_logging
-from src.utils.error_mapper import install_error_mapper
-from src.utils.route_registry import RouteRegistry
+from src.services import audit, metrics, rate_limit, structured_logging
+from src.core.api.error_mapper import install_error_mapper
+from src.core.api.route_registry import RouteRegistry
 from src.utils.tenant_context import clear_current_tenant, get_current_tenant_or_none, set_current_tenant
 
 # Set up logging: JSON lines tagged with tenant_id, api_scope and request_id (Phase 6).
@@ -358,7 +358,7 @@ async def setup_platform_db():
     same tables, keyed by tenant_id). Platform key only; it only ever creates
     missing tables. Adding a tenant needs no table.
     """
-    from src.utils.db_setup import setup_all_tables
+    from src.business_logic.db_setup import setup_all_tables
 
     outcome = setup_all_tables()
     failed = bool(outcome["errors"])

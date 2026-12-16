@@ -17,13 +17,13 @@ routing**, not the class-with-`@route`-registry design below. What exists:
 
 | Piece | File | Notes |
 |---|---|---|
-| `NhBlueprint` | `src/utils/nh_blueprint.py` | `Blueprint.route()` plus optional `role`, `ecom`, `fields`, `many`, `operation`, `since`, `until`. Routes that declare nothing behave as before. |
-| `RouteRegistry` | `src/utils/route_registry.py` | Reads `src/config/route_manifest.json` (cached for the container's life), finds every blueprint in `src/handlers` and mounts it under each API version (`/api/v1/...`) plus the unversioned alias; `mount()` also publishes each `NhBlueprint`'s declared routes (`spec_for()`). |
+| `NhBlueprint` | `src/core/api/nh_blueprint.py` | `Blueprint.route()` plus optional `role`, `ecom`, `fields`, `many`, `operation`, `since`, `until`. Routes that declare nothing behave as before. |
+| `RouteRegistry` | `src/core/api/route_registry.py` | Reads `src/config/route_manifest.json` (cached for the container's life), finds every blueprint in `src/handlers` and mounts it under each API version (`/api/v1/...`) plus the unversioned alias; `mount()` also publishes each `NhBlueprint`'s declared routes (`spec_for()`). |
 | `TTLCache` | `src/services/cache.py` | The reusable cache; `BaseDAO` uses the default instance. |
-| `Schema`, `Str`, `Int`, `Bool`, `Money`, `Enum`, `Raw` | `src/utils/schema.py` | Hand-written typed schemas (no library). `parse()` collects errors; `dump()` is the only way a model leaves the API; a field can be tied to a tenant feature (`feature=`, `when_disabled="ignore"/"refuse"`). |
-| `ListQuery` | `src/utils/list_query.py` | The `?q`, filter, `?sort`/`?order` and offset-cursor logic every list handler repeated. |
+| `Schema`, `Str`, `Int`, `Bool`, `Money`, `Enum`, `Raw` | `src/core/api/schema.py` | Hand-written typed schemas (no library). `parse()` collects errors; `dump()` is the only way a model leaves the API; a field can be tied to a tenant feature (`feature=`, `when_disabled="ignore"/"refuse"`). |
+| `ListQuery` | `src/core/api/list_query.py` | The `?q`, filter, `?sort`/`?order` and offset-cursor logic every list handler repeated. |
 | `BaseHandler`, `@endpoint` | `src/handlers/base_handler.py` | An `NhBlueprint` that serves the five standard routes from declarations. |
-| `ok()`, `created()` | `src/utils/response.py` | Replace the `Ok` / `Created` result types: same envelope as `success_response`, data first. |
+| `ok()`, `created()` | `src/core/api/response.py` | Replace the `Ok` / `Created` result types: same envelope as `success_response`, data first. |
 
 Differences from the draft below: routes stay Quart routes (no `ctx` object, no result classes, no unit of work
 yet); the standard verbs are methods named `list_records`, `get_record`, `create_record`, `update_record`,
@@ -132,7 +132,7 @@ not registered through `@route` does not exist, so there is no unclassified rout
 `Caller` replaces `g.api_scope == "admin"` and `user_logic.Actor`: `caller.is_staff`, `caller.at_least(role)`,
 `caller.acts_as_admin`, and the rank guards of `user_logic` take a `Caller`.
 
-**As built (2026-12-14):** `src/utils/caller.py`, read with `Caller.current()` rather than from a `ctx` (there is no
+**As built (2026-12-14):** `src/core/security/caller.py`, read with `Caller.current()` rather than from a `ctx` (there is no
 `ctx` yet). Kinds: STAFF, TENANT_ADMIN_KEY, ECOM_KEY, PLATFORM_KEY, CONSOLE_PUBLIC, NONE; a link token (PAY_LINK,
 ORDER_LINK above) is not a kind, it is a credential the storefront key presents, checked by `order_access_allowed()` /
 `validate_pay_link_token()`. Every handler uses it; the `user_logic` rank guards still take `Actor` (to move). Purpose and

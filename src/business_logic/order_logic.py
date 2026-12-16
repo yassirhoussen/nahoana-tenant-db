@@ -17,7 +17,7 @@ from src.dao.discount_dao import DiscountDAO
 from src.dao.item_dao import ItemDAO
 from src.dao.client_dao import ClientDAO
 from src.dao.payment_dao import PaymentDAO
-from src.utils.address_calc import geocode_address, haversine_distance
+from src.services.address_calc import geocode_address, haversine_distance
 from src.utils.utils import decimal_2_places, normalize_bool
 import logging
 logger = logging.getLogger(__name__)

@@ -2,7 +2,7 @@ from datetime import datetime
 
 from src.models.base_model import BaseModel
 from src.models.tenant_settings import TenantSettings
-from src.utils.model_fields import to_iso
+from src.core.model_helpers.model_fields import to_iso
 
 
 class TenantStatus:

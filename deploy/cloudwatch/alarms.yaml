@@ -1,5 +1,5 @@
 # CloudWatch alarms for the platform (Phase 6, docs/multi-tenancy/PHASE_06_OBSERVABILITY_AND_LIMITS.md).
-# The metrics come from src/utils/metrics.py (Embedded Metric Format, namespace Nahoana/TenantDb);
+# The metrics come from src/services/metrics.py (Embedded Metric Format, namespace Nahoana/TenantDb);
 # the platform-wide alarms use the dimensionless series, one alarm per tenant would use TenantId.
 #
 #   aws cloudformation deploy --stack-name nahoana-tenant-db-alarms \

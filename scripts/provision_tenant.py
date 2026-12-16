@@ -158,7 +158,7 @@ def missing_tables():
     from src.models.tenant_api_key import TenantApiKey
     from src.models.tenant_slug import TenantSlug
     from src.services.dynamodb_service import get_dynamodb
-    from src.utils.db_setup import tenant_tables
+    from src.business_logic.db_setup import tenant_tables
 
     client = get_dynamodb().meta.client
     missing = []

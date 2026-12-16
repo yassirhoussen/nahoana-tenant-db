@@ -18,7 +18,7 @@ class TenantMismatchError(RuntimeError):
 
     def __init__(self, *args):
         super().__init__(*args)
-        from src.utils.tenant_alert import report_mismatch  # deferred: that module imports the tenant context
+        from src.services.tenant_alert import report_mismatch  # deferred: that module imports the tenant context
         report_mismatch(str(self))
 
 

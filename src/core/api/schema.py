@@ -26,7 +26,7 @@ from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 
 from src.exceptions import FieldValueError
-from src.utils.validators import is_valid_email, is_valid_phone_number
+from src.core.model_helpers.validators import is_valid_email, is_valid_phone_number
 
 
 class FieldCode:
@@ -131,7 +131,7 @@ class Bool(Field):
 
 
 class Email(Str):
-    """A text that must look like an email address (`src/utils/validators.py`)."""
+    """A text that must look like an email address (`src/core/model_helpers/validators.py`)."""
 
     def clean(self, value):
         value = super().clean(value)
@@ -397,5 +397,5 @@ class Schema:
 
     @staticmethod
     def _feature_on(name: str) -> bool:
-        from src.utils.features import feature_enabled   # needs the request's tenant
+        from src.business_logic.features import feature_enabled   # needs the request's tenant
         return feature_enabled(name)

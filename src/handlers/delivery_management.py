@@ -10,10 +10,10 @@ What changes for a caller: a missing address field is `400 VALIDATION_FAILED` wi
 `missing: [...]`), and a field the API doesn't know is refused.
 """
 from src.business_logic import delivery_logic
-from src.utils.nh_blueprint import NhBlueprint
-from src.utils.request_schema import parse_body
-from src.utils.response import success_response
-from src.utils.schema import Coordinate, Schema, Str
+from src.core.api.nh_blueprint import NhBlueprint
+from src.core.api.request_schema import parse_body
+from src.core.api.response import success_response
+from src.core.api.schema import Coordinate, Schema, Str
 
 delivery_management = NhBlueprint("delivery_management", __name__)
 

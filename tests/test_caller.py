@@ -1,5 +1,5 @@
 """
-`Caller` (src/utils/caller.py): one typed answer to "who is calling", replacing `g.get("api_scope")` / `g.get("role")`.
+`Caller` (src/core/security/caller.py): one typed answer to "who is calling", replacing `g.get("api_scope")` / `g.get("role")`.
 Offline, no AWS:
 
     python3 tests/test_caller.py
@@ -12,7 +12,7 @@ sys.path.insert(0, ".")
 from quart import Quart, g  # noqa: E402
 
 from src.models.constants import UserRole  # noqa: E402
-from src.utils.caller import Caller, CallerKind, scope_of  # noqa: E402
+from src.core.security.caller import Caller, CallerKind, scope_of  # noqa: E402
 
 
 class User:

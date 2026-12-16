@@ -27,7 +27,7 @@ from src.models.staff_session import StaffSession
 from src.models.tenant_api_key import TenantApiKey
 from src.services.dynamodb_service import _all_pages, _tenant_key_condition, check_tenant_items, delete_item, get_table, \
     scan_by_attribute
-from src.utils.db_setup import tenant_tables
+from src.business_logic.db_setup import tenant_tables
 from src.utils.tenant_context import tenant_scope
 
 logger = logging.getLogger(__name__)

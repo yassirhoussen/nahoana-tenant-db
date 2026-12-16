@@ -47,7 +47,7 @@ from src.models.order import Order, OrderItem  # noqa: E402
 from src.models.tenant import Tenant  # noqa: E402
 from src.models.tenant_settings import TenantSettings  # noqa: E402
 from src.business_logic import order_service  # noqa: E402
-from src.utils.db_setup import setup_all_tables  # noqa: E402
+from src.business_logic.db_setup import setup_all_tables  # noqa: E402
 from src.utils.money import format_money  # noqa: E402
 from src.utils.tenant_context import tenant_scope  # noqa: E402
 

@@ -132,7 +132,7 @@ protected by two independent barriers.
 
 **Key files:** `quart_app.py`, `src/models/base_model.py`, every model,
 `src/dao/base_dao.py`, `src/services/dynamodb_service.py`,
-`src/utils/db_setup.py`, new `src/utils/tenant_context.py`,
+`src/business_logic/db_setup.py`, new `src/utils/tenant_context.py`,
 `src/models/tenant.py`, `src/models/tenant_api_key.py`,
 `src/dao/tenant_dao.py`, `src/dao/tenant_api_key_dao.py`.
 
@@ -212,7 +212,7 @@ calculations use its own settings.
   `pay_link_access_control.py`). A tenant with `legacy_token_secret` signs
   with the raw master secret.
 - **Geocoding:** replace the User-Agent `py-sw-online-order`
-  (`src/utils/address_calc.py:35`) with a platform value (`GEOCODING_USER_AGENT`).
+  (`src/services/address_calc.py:35`) with a platform value (`GEOCODING_USER_AGENT`).
 
 **Exit criteria**
 1. A grep finds no tenant-specific value in `config.py` or the templates.

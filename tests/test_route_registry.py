@@ -1,5 +1,5 @@
 """
-Route manifest and automatic blueprint registration (RouteRegistry in src/utils/route_registry.py,
+Route manifest and automatic blueprint registration (RouteRegistry in src/core/api/route_registry.py,
 src/config/route_manifest.json).
 
 Offline. Run directly:
@@ -35,7 +35,7 @@ os.environ.update(
 from quart import Blueprint, Quart  # noqa: E402
 
 from src.exceptions import RouteManifestError  # noqa: E402
-from src.utils.route_registry import RouteRegistry as rr  # noqa: E402
+from src.core.api.route_registry import RouteRegistry as rr  # noqa: E402
 
 RAW = json.loads(rr.manifest_path().read_text(encoding="utf-8"))
 

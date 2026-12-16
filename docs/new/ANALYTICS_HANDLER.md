@@ -10,7 +10,7 @@ Handler pass, 2026-12-14. Tests: `tests/test_analytics_handler.py`. Postman: `po
 | `GET /api/stats/revenue`, `/revenue-by-source`, `/by-market` | MANAGER |
 | `GET /api/stats/stats/...` (10 reports) | MANAGER |
 
-- Filters are parsed by `parse_filter` (`src/utils/filters.py`): no filter value means no filter; reports that need a
+- Filters are parsed by `parse_filter` (`src/core/api/filters.py`): no filter value means no filter; reports that need a
   `year` say so with a 400.
 - The ~45 placeholder routes that only answered a stub are removed; the order statistics under `/stats/stats/...` now
   work. `_median` replaces the quartile code that crashed on a single value.

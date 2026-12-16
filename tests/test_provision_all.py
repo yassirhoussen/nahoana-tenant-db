@@ -36,7 +36,7 @@ from src.dao.tenant_dao import TenantDAO  # noqa: E402
 from src.dao.user_dao import UserDAO  # noqa: E402
 from src.models.tenant_api_key import TenantApiKey  # noqa: E402
 from src.services import cache  # noqa: E402
-from src.utils.db_setup import setup_all_tables  # noqa: E402
+from src.business_logic.db_setup import setup_all_tables  # noqa: E402
 from src.utils.tenant_context import tenant_scope  # noqa: E402
 
 TMP = tempfile.mkdtemp(prefix="provision-all-")

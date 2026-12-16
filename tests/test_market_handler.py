@@ -42,8 +42,8 @@ from src.models.tenant_settings import TenantSettings  # noqa: E402
 from src.business_logic import market_logic  # noqa: E402
 from src.services import cache as cache_module, staff_email  # noqa: E402
 from src.services.active_sessions import ActiveSessions  # noqa: E402
-from src.utils.db_setup import setup_all_tables  # noqa: E402
-from src.utils.route_registry import RouteRegistry  # noqa: E402
+from src.business_logic.db_setup import setup_all_tables  # noqa: E402
+from src.core.api.route_registry import RouteRegistry  # noqa: E402
 from src.utils.tenant_context import tenant_scope  # noqa: E402
 
 CONSOLE = "console-test-key"

@@ -2,7 +2,7 @@ from datetime import datetime
 from src.models.address import Address
 from src.models.base_model import BaseModel
 from src.models.constants import MarketType, MarketStatus
-from src.utils.model_fields import parse_datetime, to_iso, typed_list
+from src.core.model_helpers.model_fields import parse_datetime, to_iso, typed_list
 
 
 class MarketMessage(BaseModel):

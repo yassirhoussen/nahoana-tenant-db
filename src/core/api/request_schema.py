@@ -3,7 +3,7 @@ from quart import request
 
 from src.exceptions import ValidationFailed
 from src.models.constants import ErrorCode
-from src.utils.schema import Schema
+from src.core.api.schema import Schema
 
 
 async def parse_body(schema: type[Schema]) -> dict:

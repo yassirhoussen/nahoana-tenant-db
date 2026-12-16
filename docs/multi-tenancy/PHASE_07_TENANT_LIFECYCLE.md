@@ -68,7 +68,7 @@ Built 2026-12-14:
 - `src/handlers/platform_tenants.py`: list, get, suspend, reactivate, issue key, revoke key, export, offboard, delete (`/api/platform/tenants`).
 - `src/business_logic/tenant_lifecycle.py`: `export_tenant`, `export_exists`, `delete_tenant_data`; `ExportFailedError` in `src/exceptions/tenant_exceptions.py`.
 - `Tenant`: statuses `offboarding` and `deleted`, fields `offboarded_at`, `delete_after`, `export_location`, `deleted_at`.
-- Audit: `actor_kind`, `operator` on both audit models (filters, CSV columns), `platform_operator()` and the caller fields in `src/utils/audit.py`, new event types (`tenant_key_issued`, `tenant_key_revoked`, `tenant_exported`, `tenant_offboarding`, `tenant_deleted`, `platform_read`), platform reads recorded.
+- Audit: `actor_kind`, `operator` on both audit models (filters, CSV columns), `platform_operator()` and the caller fields in `src/services/audit.py`, new event types (`tenant_key_issued`, `tenant_key_revoked`, `tenant_exported`, `tenant_offboarding`, `tenant_deleted`, `platform_read`), platform reads recorded.
 - Config `LIFECYCLE` (`OFFBOARDING_BUCKET`, `OFFBOARDING_KMS_KEY_ID`, `OFFBOARDING_RETENTION_DAYS`, `KEY_ROTATION_DAYS`); error codes `OPERATOR_REQUIRED`, `RETENTION_NOT_REACHED`, `EXPORT_FAILED`, `TENANT_STATE`.
 - `deploy/s3/` policy files; `API_CONTRACT.md` 7.24 and 7.25; `tests/test_platform_tenants.py`.
 

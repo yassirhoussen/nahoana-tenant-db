@@ -47,7 +47,7 @@ Each model declares a class attribute such as `table_name = "Orders"`.
 
 - `src/dao/base_dao.py`: `_cache_ns`, `batch_get`, `hard_delete`, …
 - `src/services/dynamodb_service.py`: `get_table()` and others
-- `src/utils/db_setup.py`
+- `src/business_logic/db_setup.py`
 - `BaseModel.delete()` and `BaseModel.generate_object_id()`
 
 So one running Lambda can only ever see one set of tables. `TABLE_PREFIX`
@@ -286,7 +286,7 @@ The script:
 
 1. Upserts the `Tenants` row with its settings.
 2. Creates all the tenant's tables by reusing `setup_all_tables()`
-   (`src/utils/db_setup.py`) with the tenant context set. This includes
+   (`src/business_logic/db_setup.py`) with the tenant context set. This includes
    `PaymentClaims`, which must exist before the tenant takes any gateway
    payment.
 3. Generates one admin key and one ecom key, prints them **once**, and

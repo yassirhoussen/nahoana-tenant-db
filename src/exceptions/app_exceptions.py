@@ -1,6 +1,6 @@
 """
 The application's error hierarchy: raise one of these anywhere under a route and the error mapper
-(src/utils/error_mapper.py) turns it into the standard response, `{"message", "data": null,
+(src/core/api/error_mapper.py) turns it into the standard response, `{"message", "data": null,
 "error_code"?, ...extra}` with the exception's HTTP status. Handlers need no try/except for them.
 
     raise NotFound("Category not found")
