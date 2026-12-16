@@ -4,7 +4,7 @@
 `PARTIAL_PAYMENT_SCHEDULE_REQUEST.md`. Full design context in
 `sw-admin-console/docs/STORE_CREDIT_DESIGN.md`.
 **Requested:** 2026-06-26
-**Status:** Design only — no implementation yet on either repo.
+**Status:** Built in `nahoana-tenant-db` (store credit: `ClientCreditEntry`, issue/redeem, audit events). Originally a design-only request from sw-admin-console, 2026-06-26.
 
 ## Why
 

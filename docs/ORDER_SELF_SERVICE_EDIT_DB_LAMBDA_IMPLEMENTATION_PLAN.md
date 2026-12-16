@@ -52,7 +52,7 @@ to 3).
 > different argument), `await`ed, per the already-shipped
 > `POST /invoices/<invoice_id>/resync` handler.
 
-**Status:** `full` is reserved but not issuable today — the live mint endpoint
+**Status (updated 2026-12-15): built.** `full` scope, `PUT /orders/update/<id>/items` and `PUT .../tip` exist in this repo. The text below is the original pre-build status: `full` was reserved but not issuable — the live mint endpoint
 (`GET /api/orders/<order_id>/link-token`) `400`s on `scope=full` (PR #19 /
 integration guide §3). `sw-admin-console`'s `full_self_service` tenant mode
 already mints `pay`-scope tokens as a placeholder

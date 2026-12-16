@@ -48,3 +48,23 @@ Items the records list as not built or deferred, and that are not blocking go-li
 | Fork | `sw-db-lambda` request docs left behind at fork time | Decide whether they are requests to this backend. | `TODO.md` |
 
 The product ideas inherited from `sw-db-lambda` (inventory, reporting, loyalty, carrier integrations, SQS worker and the others) stay in `TODO.md` under "Open items carried over from sw-db-lambda"; they are not multi-tenancy work.
+
+## Future phases that move to their own repository
+
+| Phase | What | Why separate | What this repo does meanwhile |
+|---|---|---|---|
+| **8: Usage metering and billing data** | A monthly record per tenant of orders, payments (count and volume), emails and API calls, with a platform report and CSV. | A different Lambda keeps metering failures out of customer requests and keeps this repo free of counters and a usage API. **It needs its own repository, and that repository does its own analysis of the work needed** (measures, month boundary, idempotency, cost, corrections, report consumers, its role and read access) before anything is built. | Nothing. It keeps the metrics (`Requests`, `OrdersCreated`, `PaymentsCreated`, `EmailsSent`, `EmailsFailed`, `EmailsCapped`) and the tenant-stamped records stable. Contract and open questions: [PHASE_08_USAGE_METERING.md](multi-tenancy/PHASE_08_USAGE_METERING.md). |
+
+## Inherited designs and requests not built (reviewed 2026-12-15)
+
+Found by comparing the docs inherited from `sw-db-lambda` with the code. None has code in this repo.
+
+| Item | Source doc | Note |
+|---|---|---|
+| **Handler pass** | `docs/HANDLER_UPDATE_BACKLOG.md`, `docs/new/API_HANDLER_STANDARD.md` | Own item. Port the remaining handlers to `BaseHandler` in one pass (orders, items, analytics, discounts, markets, notifications, categories, preorders, pay-link, delivery). Clients, invoices and payments are done. Contract changes ship as one new major version of `API_CONTRACT.md`. |
+| Inventory management | `docs/new/INVENTORY_MANAGEMENT_DESIGN.md` | Design only. No stock tracking; `order_logic.py` still has the availability placeholder. |
+| Item in several categories | `docs/ITEM_MULTI_CATEGORY_REQUEST.md` | No `category_ids`; an item has one `category_id`. |
+| Shared customization group library | `docs/new/CUSTOMIZATION_GROUP_LIBRARY_REQUEST.md` | Groups are still embedded per item. |
+| Partial-payment schedule (installments) | `docs/PARTIAL_PAYMENT_SCHEDULE_REQUEST.md` | Only the `partial_payment` setting and flag exist; no schedule logic. |
+| Requests never copied from sw-db-lambda | sw-db-lambda `docs/` (untracked there) | Cohort report, consent record, conversion funnel, customer LTV, payment idempotency, profit/loss, reporting, username update. Decide per request whether it applies, then copy and design. Payment idempotency: check what it asks beyond the atomic duplicate-transaction claim. |
+| Product ideas | `TODO.md` `[idea]` items | `DeliveryDateIndex`, waitlist/sold-out, bulk order status, soft-delete recovery, signed tracking URL, push notifications, SQS worker, per-user JWT, shift/business hours, loyalty, favorites/reorder, carriers, sales/prep-reminder emails, cohort/product/discount analytics, Quart to Starlette. |

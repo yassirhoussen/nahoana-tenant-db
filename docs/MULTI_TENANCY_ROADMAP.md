@@ -462,6 +462,8 @@ one runner command and re-running it changes nothing.
 
 ## Phase 8: Usage metering and billing data
 
+> **Moved (owner, 2026-12-15): a future release in its own repo and Lambda, which runs its own analysis of the work needed.** Nothing below is built in `nahoana-tenant-db`; this repo only keeps the contract in [the Phase 8 record](multi-tenancy/PHASE_08_USAGE_METERING.md). The scope below is the original idea, kept for reference.
+
 **Goal:** we know what each tenant used each month, so tenants can be
 invoiced. Invoicing itself stays outside this backend.
 
@@ -505,7 +507,7 @@ records actually created per tenant.
 - Phase 5 complete **if** the tenant's tax or language setup differs from
   what Phase 2 settings can express (a single tax rate, the existing
   bilingual templates).
-- Phase 8 and the rest of Phase 7 may follow within an agreed window after
+- Phase 8 (now a separate repo, a future release) and the rest of Phase 7 may follow within an agreed window after
   go-live.
 
 **Exit criteria:** the tenant takes real orders and payments for two weeks

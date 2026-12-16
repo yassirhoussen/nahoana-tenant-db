@@ -3,7 +3,7 @@
 **Audience:** the `nahoana-tenant-db` backend team.
 **From:** the owner of `nahoana-tenant-admin`.
 **Drafted:** 2026-12-09.
-**Status:** waiting for the backend's review. Read together with
+**Status:** built (Phase 4B, see `docs/multi-tenancy/PHASE_04B_AUDIT_LOG.md`). Originally: waiting for the backend's review. Read together with
 [`STAFF_AUTH_MULTI_TENANT_REQUEST.md`](./STAFF_AUTH_MULTI_TENANT_REQUEST.md)
 (answers Q12, Q14 and Q15). No console code is requested yet.
 
