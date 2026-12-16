@@ -17,7 +17,9 @@ STAGE="both"
 APPROVE_PROD=""
 ARCH=""                    # x86_64 | arm64; empty = read from the target function(s)
 LAMBDA_PYTHON="3.15"       # runtime of both functions (Phase 3 record 3.5)
-COMPILE="auto"             # true | auto | false: ship precompiled bytecode (see "Precompile" below)
+COMPILE="true"             # true | auto | false: ship precompiled bytecode (see "Precompile" below). Default true: a build that cannot compile fails.
+KEEP_SOURCES="false"       # true | false: keep the .py files next to the bytecode (default false: ship .pyc only, smaller zip)
+SMOKE="true"               # true | false: invoke GET /api/health on each function right after its deploy
 
 # -------------------------
 # Argument parsing
@@ -48,7 +50,13 @@ COMPILE="auto"             # true | auto | false: ship precompiled bytecode (see
 #                               never for the build machine (Phase 3 record 3.D3).
 #                               When deploying, every target function must have this
 #                               architecture and runtime python$LAMBDA_PYTHON.
-#   --compile true|auto|false  (default: auto) — ship precompiled bytecode (.pyc) for the app and every
+#   --keep_sources true|false  (default: false) — when bytecode was compiled, the .py files are removed from the
+#                               zip: only .pyc ships (Python imports sourceless .pyc next to where the .py was).
+#                               Smaller zip; tracebacks lose source lines. Ignored with --compile false.
+#   --smoke true|false         (default: true) — after each deploy, invoke GET /api/health on that function
+#                               (API Gateway v2 / function-URL event through Mangum) and fail the script if it
+#                               does not answer 200 {"status":"ok"}. Catches a broken import at once.
+#   --compile true|auto|false  (default: true) — ship precompiled bytecode (.pyc) for the app and every
 #                               dependency next to the sources. Lambda's /var/task is read-only, so without
 #                               this Python recompiles every module on EVERY cold start (measured on the
 #                               full dependency set: import about 2.7 s without, about 1.2 s with).
@@ -56,7 +64,12 @@ COMPILE="auto"             # true | auto | false: ship precompiled bytecode (see
 #                               it is built with python$LAMBDA_PYTHON on PATH, else in the public AWS Lambda
 #                               image for that runtime if docker is available. auto: do that, and if neither
 #                               exists warn and ship sources only (still correct, only slower to start);
-#                               true: fail instead; false: sources only.
+#                               true (default): fail instead; false: sources only.
+#                               Bytecode does not depend on the CPU (x86_64 or arm64): it depends only on the
+#                               Python version. After compiling, every .pyc is checked against that version's
+#                               magic number and for the unchecked-hash flag. The Linux x86-64 part is
+#                               guaranteed separately: dependencies are installed as manylinux wheels for --arch
+#                               (read from the target function) and every .so is checked as ELF for that arch.
 #   --sync_env true|false      (default: false) — legacy alias for --env_action push|skip
 #   --env_action <mode>        (default: skip, or push if --sync_env true)
 #       push         Merge the stage's env file into Lambda's env vars — local values win
@@ -84,6 +97,8 @@ while [[ $# -gt 0 ]]; do
     --build)           BUILD="$2";             shift 2 ;;
     --deploy)           DEPLOY="$2";            shift 2 ;;
     --compile)          COMPILE="$2";           shift 2 ;;
+    --smoke)            SMOKE="$2";             shift 2 ;;
+    --keep_sources)     KEEP_SOURCES="$2";      shift 2 ;;
     --stage)            STAGE="$2";             shift 2 ;;
     --func_name)        FUNCTION_NAME="$2";     shift 2 ;;
     --test_func_name)   TEST_FUNCTION_NAME="$2";shift 2 ;;
@@ -298,12 +313,32 @@ if [ "$BUILD" = "true" ]; then
   if [ "$COMPILE" != "false" ]; then
     COMPILED="no"
     if command -v "python$LAMBDA_PYTHON" >/dev/null 2>&1; then
-      "python$LAMBDA_PYTHON" -m compileall -q -j 0 --invalidation-mode unchecked-hash lambda_package && COMPILED="yes"
+      "python$LAMBDA_PYTHON" -m compileall -q -j 0 -b --invalidation-mode unchecked-hash lambda_package && COMPILED="yes"
     elif command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
       docker run --rm --entrypoint python -v "$PWD/lambda_package:/pkg" "public.ecr.aws/lambda/python:$LAMBDA_PYTHON" \
-        -m compileall -q -j 0 --invalidation-mode unchecked-hash /pkg && COMPILED="yes"
+        -m compileall -q -j 0 -b --invalidation-mode unchecked-hash /pkg && COMPILED="yes"
     fi
     if [ "$COMPILED" = "yes" ]; then
+      # Every .pyc must carry the runtime's magic number and be unchecked-hash (flags == 1).
+      if command -v "python$LAMBDA_PYTHON" >/dev/null 2>&1; then PYC_PY="python$LAMBDA_PYTHON"; PYC_DOCKER=""; else PYC_PY="python"; PYC_DOCKER="yes"; fi
+      PYC_CHECK='import importlib.util,pathlib,sys
+magic=importlib.util.MAGIC_NUMBER; bad=[]; n=0
+for f in pathlib.Path(sys.argv[1]).rglob("*.pyc"):
+    n+=1; h=f.read_bytes()[:8]
+    if h[:4]!=magic or int.from_bytes(h[4:8],"little")!=1: bad.append(str(f))
+print(n, len(bad)); sys.exit(1 if bad else 0)'
+      if [ -n "$PYC_DOCKER" ]; then
+        docker run --rm --entrypoint python -v "$PWD/lambda_package:/pkg" "public.ecr.aws/lambda/python:$LAMBDA_PYTHON" -c "$PYC_CHECK" /pkg >/dev/null \
+          || { echo "❌ Some .pyc do not match the python$LAMBDA_PYTHON runtime (magic number / unchecked-hash)" >&2; exit 1; }
+      else
+        "$PYC_PY" -c "$PYC_CHECK" lambda_package >/dev/null \
+          || { echo "❌ Some .pyc do not match the python$LAMBDA_PYTHON runtime (magic number / unchecked-hash)" >&2; exit 1; }
+      fi
+      if [ "$KEEP_SOURCES" != "true" ]; then
+        # -b wrote each module as <name>.pyc beside its <name>.py: drop the sources (data files stay).
+        find lambda_package -type f -name "*.py" -delete
+        echo "✂️  Sources removed: only bytecode ships ($(find lambda_package -name '*.py' | wc -l | tr -d ' ') .py left)"
+      fi
       echo "⚡ Precompiled bytecode for python$LAMBDA_PYTHON added ($(find lambda_package -name '*.pyc' | wc -l | tr -d ' ') files)"
     elif [ "$COMPILE" = "true" ]; then
       echo "❌ --compile true, but neither python$LAMBDA_PYTHON nor a running docker was found to build bytecode for the runtime" >&2
@@ -350,6 +385,24 @@ deploy_to_function() {
     --function-name "$func_name" \
     --region "$AWS_REGION"
   echo "✅ Function update confirmed: $func_name"
+  smoke_test_function "$func_name"
+}
+
+# Invoke GET /api/health through the function's own handler (API Gateway v2 / function-URL event).
+smoke_test_function() {
+  local func_name="$1"
+  [ "$SMOKE" = "true" ] || return 0
+  local out; out="$(mktemp)"
+  local event='{"version":"2.0","rawPath":"/api/health","rawQueryString":"","headers":{"host":"smoke.local"},"requestContext":{"http":{"method":"GET","path":"/api/health","sourceIp":"127.0.0.1","protocol":"HTTP/1.1","userAgent":"build_lambda-smoke"},"stage":"$default"},"isBase64Encoded":false}'
+  if ! aws lambda invoke --function-name "$func_name" --region "$AWS_REGION" \
+        --cli-binary-format raw-in-base64-out --payload "$event" "$out" >/dev/null 2>&1 \
+     || ! python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); b=json.loads(r.get("body") or "{}"); sys.exit(0 if r.get("statusCode")==200 and b.get("status")=="ok" else 1)' "$out"; then
+    echo "❌ Smoke test failed on $func_name (GET /api/health did not return 200 ok). Response:" >&2
+    head -c 600 "$out" >&2; echo >&2
+    rm -f "$out"; exit 1
+  fi
+  rm -f "$out"
+  echo "🩺 Smoke test passed on $func_name (GET /api/health = 200)"
 }
 
 # -------------------------
