@@ -17,9 +17,12 @@ from quart import g
 
 from src.dao.category_dao import CategoryDAO
 from src.handlers.base_handler import BaseHandler, endpoint
+from src.business_logic import customization_library, item_logic
 from src.dao.item_dao import ItemDAO
 from src.exceptions import Conflict
-from src.handlers.item_management import item_management
+from src.handlers.item_management import GroupLinks, item_management
+from src.utils.features import require_feature
+from src.utils.request_schema import parse_body
 from src.models.category import Category
 from src.models.constants import CategoryStatus
 from src.utils.lookup import Lookup
@@ -55,6 +58,7 @@ class CategoryHandler(BaseHandler):
         "name": Lookup(index="NameIndex", unique=True),                                  # the cached list, else the NameIndex
         "status": Lookup(aliases=("/list/status/<value>",), values=STATUS.allowed),
     }
+    readonly = ("customization_group_ids",)        # changed only through PUT /<id>/customization-groups
     ecom_verbs = ("list",)                  # the storefront key lists categories, as before
     label = "Category"
     resource = "categories"
@@ -69,7 +73,7 @@ class CategoryHandler(BaseHandler):
 
     def before_purge(self, category):
         """A category that still has items can't be removed (soft delete it instead)."""
-        if ItemDAO.find_by_attribute("category_id", category.category_id):
+        if item_logic.items_of(category.category_id):
             raise Conflict("This category still has items: move or remove them first, or delete it instead of purging it")
 
     def next_sort_order(self):
@@ -95,6 +99,17 @@ class CategoryHandler(BaseHandler):
         return await item_management._find_view(field="category_id", value=category_id)
 
     # ----- status -----------------------------------------------------------------------------------
+
+    @endpoint("/<category_id>/customization-groups", methods=["PUT"], operation="categories.link_groups")
+    @require_feature("customization")
+    async def link_groups(self, category_id):
+        """Offer library groups on every item of this category (`action`: add, remove or set; default add). An item can opt out."""
+        category = self.dao.get({"category_id": category_id})
+        if not category:
+            return await self._not_found()
+        data = await parse_body(GroupLinks)
+        customization_library.associate_category(category, data["group_ids"], data.get("action", "add"))
+        return await ok(self.response_schema.dump(category), "Customization groups updated")
 
     @endpoint("/update/<category_id>/status/<status>", methods=["PUT", "POST"], operation="categories.set_status")
     async def set_status(self, category_id, status):

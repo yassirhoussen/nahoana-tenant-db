@@ -55,9 +55,6 @@ transplant directly — would need its own design if ever prioritized.
 
 ## Ideas & Roadmap
 
-### [idea] Item Multi-Category Support
-`Item.category_id` is a single scalar: an item can belong to one category only, and the `CategoryIndex` lookup is a full-table scan in practice. Design (new `ItemCategoryLinks` join table with a per-`(item, category)` `sort_order`, compat shim for `category_id`): `docs/ITEM_MULTI_CATEGORY_REQUEST.md`. Not started. (The shared customization group library is built, phase 1: `docs/new/CUSTOMIZATION_GROUP_LIBRARY_REQUEST.md`; category-level groups with per-item exclusions are phase 2, in `docs/FUTURE_RELEASES.md`.)
-
 ### [idea] Sales Reporting — Hourly / Daily / Monthly Email Summaries
 Automated sales summary emails sent on a schedule (hourly, daily, monthly). Reports include gross sales, net sales, tax, tips, discounts, fees, top-selling items/categories, customer counts (new vs. returning), and hourly sales breakdown. Design should mirror the Square-style daily summary format.
 

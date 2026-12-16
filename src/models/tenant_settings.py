@@ -541,11 +541,14 @@ class FeatureSettings:
         "prep_sheet": (check.boolean, False),
         "order_calendar": (check.boolean, False),
         "sort_order": (check.boolean, False),
+        "multi_category": (check.boolean, False),
+        "shared_customization_groups": (check.boolean, False),
         "order_self_service_mode": (check.one_of(SelfServiceMode.ALL), False),
     }
 
     def __init__(self, customization=True, partial_payment=False, store_credit=False,
                  order_board=False, prep_sheet=False, order_calendar=False, sort_order=True,
+                 multi_category=False, shared_customization_groups=False,
                  order_self_service_mode=SelfServiceMode.PAY_ONLY):
         self.customization = customization
         self.partial_payment = partial_payment
@@ -554,6 +557,8 @@ class FeatureSettings:
         self.prep_sheet = prep_sheet
         self.order_calendar = order_calendar
         self.sort_order = sort_order
+        self.multi_category = multi_category                              # an item may belong to several categories
+        self.shared_customization_groups = shared_customization_groups    # one customization group may serve several items / categories
         self.order_self_service_mode = order_self_service_mode
 
     def to_dict(self):
@@ -565,6 +570,8 @@ class FeatureSettings:
             "prep_sheet": self.prep_sheet,
             "order_calendar": self.order_calendar,
             "sort_order": self.sort_order,
+            "multi_category": self.multi_category,
+            "shared_customization_groups": self.shared_customization_groups,
             "order_self_service_mode": self.order_self_service_mode,
         }
 
@@ -576,7 +583,14 @@ class FeatureSettings:
 
     @classmethod
     def validate(cls, data, prefix="features.", require_complete=True):
-        return check.validate_fields(cls, data, prefix, require_complete)
+        errors = check.validate_fields(cls, data, prefix, require_complete)
+        if isinstance(data, dict) and not errors:
+            # Sharing a group needs groups: it can't be on while customization is explicitly off.
+            sharing = check.boolean(data["shared_customization_groups"]) if data.get("shared_customization_groups") not in (None, "") else False
+            custom = check.boolean(data["customization"]) if data.get("customization") not in (None, "") else True
+            if sharing and not custom:
+                errors.append(f"{prefix}shared_customization_groups: needs {prefix}customization to be on")
+        return errors
 
 
 class PartialPaymentSettings:

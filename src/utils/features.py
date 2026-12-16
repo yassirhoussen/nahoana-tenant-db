@@ -10,7 +10,7 @@ from src.models.constants import ErrorCode
 from src.utils.response import error_response
 from src.utils.tenant_context import get_current_tenant
 
-FEATURES = ("customization", "partial_payment", "store_credit", "sort_order")
+FEATURES = ("customization", "partial_payment", "store_credit", "sort_order", "multi_category", "shared_customization_groups")
 
 # order_self_service_mode -> the highest order-view link scope a tenant allows.
 SELF_SERVICE_SCOPE_CEILING = {
@@ -22,6 +22,13 @@ SELF_SERVICE_SCOPE_CEILING = {
 
 def feature_enabled(name):
     return bool(getattr(get_current_tenant().settings.features, name))
+
+
+def ensure_feature(name, message=None):
+    """For a rule inside business logic (not a whole route): 403 FEATURE_DISABLED when the tenant has `name` off."""
+    from src.exceptions import Forbidden
+    if not feature_enabled(name):
+        raise Forbidden(message or f"The {name.replace('_', ' ')} feature is not enabled for this workspace", error_code=ErrorCode.FEATURE_DISABLED)
 
 
 def require_feature(name):

@@ -1,6 +1,6 @@
 # Shared Customization Group Library — Request
 
-**Status (2026-12-16): phase 1 built in `nahoana-tenant-db`** (library table, item and option links, usage, duplicate, migration script; contract 7.32; tests `tests/test_customization_library.py`). Phase 2 (category-level groups with per-item exclusions) is not built: see "Decisions" and `docs/FUTURE_RELEASES.md`. The sections below are the original request (written for sw-db-lambda); where the build differs, "Decisions" says so.
+**Status (2026-12-16): phase 1 built in `nahoana-tenant-db`** (library table, item and option links, usage, duplicate, migration script; contract 7.32; tests `tests/test_customization_library.py`). Phase 2 (category-level groups with per-item exclusions) is built too (contract 7.34; `tests/test_item_multi_category.py`): see "Phase 2" below. The sections below are the original request (written for sw-db-lambda); where the build differs, "Decisions" says so.
 
 ## Request
 
@@ -158,7 +158,11 @@ Editing a shared group changes it for every item that uses it (orders already pl
 - There is no migration script: the embedded form and `scripts/migrate_customization_groups_to_standalone.py` were removed, since no tenant had embedded groups.
 - Deploy order: `POST /api/platform/setup-db` (creates `CustomizationGroups`) before the code; the Lambda roles' `nh_*` table patterns already cover it.
 
-### Phase 2 (not built)
+### Phase 2 (built 2026-12-16)
 
 `Category.customization_group_ids` plus `Item.excluded_customization_group_ids`; effective groups become: category groups minus the item's exclusions, plus the item's, plus the selected option's, each group once. For an item in several categories (see `ITEM_MULTI_CATEGORY_REQUEST.md`) the union of its categories' groups; an exclusion is per item and group. Also: re-validate Draft orders against an edited required group with a clear error.
+
+Sharing a group between several items or categories is gated by the tenant feature `shared_customization_groups` (default off; contract 7.35): off, a group has one owner (one item, or one category) and a second link answers `403 FEATURE_DISABLED`; duplicate makes a private copy.
+
+**As built:** `Category.customization_group_ids` (read-only on the category routes; changed by `PUT /api/categories/<id>/customization-groups`, `action` add/remove/set); `Item.excluded_customization_group_ids` (changed by `PUT /api/items/<id>/excluded-customization-groups`). `customization_library._ids` resolves category groups (of every category of the item) minus the item's exclusions, then the item's own links (never excluded), then the selected option's. An item read marks an inherited group `from_category`; `usage` lists `categories` and flags `via_category`. The Draft error for a required group added later now says why and what to do (it stays a `422` from the same check; no new revalidation job). Inactive or deleted categories are not skipped (a category link behaves like an item link: kept, never cascaded).
 

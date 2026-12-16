@@ -86,9 +86,9 @@ def check_handler_uses_it():
     class Bare(BaseHandler):
         blueprint_name = "category_management"
         model, dao = Category, CategoryDAO
-    assert Bare.create_schema.field_names() == ("name", "description", "status", "sort_order"), Bare.create_schema.field_names()
+    assert Bare.create_schema.field_names() == ("name", "description", "status", "sort_order", "customization_group_ids"), Bare.create_schema.field_names()
     assert Bare.update_schema.partial and "category_id" in Bare.update_schema.field_names()
-    assert set(Bare.response_schema.field_names()) == {"category_id", "name", "description", "status", "sort_order", "created_at", "updated_at", "is_active"}
+    assert set(Bare.response_schema.field_names()) == {"category_id", "name", "description", "status", "sort_order", "customization_group_ids", "created_at", "updated_at", "is_active"}
     assert Bare.bulk_update_schema is None, "no bulk rules: bulk-update uses the update schema"
 
     class Ruled(Bare):

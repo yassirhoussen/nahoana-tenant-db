@@ -9,7 +9,7 @@ def build():
     return collection(
         "nahoana-tenant-db: items (BaseHandler)",
         "Create an item, read it every way, update it, add an option, soft-delete it. See docs/HOWTO/HOWTO_POSTMAN.md.",
-        {"item_id": "", "sku": "", "etag": "", "category_id": ""},
+        {"item_id": "", "sku": "", "etag": "", "category_id": "", "category_id_2": ""},
         c["health"],
         folder(
             "1. Create",
@@ -41,6 +41,23 @@ def build():
             req("Update (POST twin)", "POST", "/api/items/update/{{item_id}}", expect=200, body={"description": "Twelve flavours"}),
             req("Update: unknown field (400)", "PUT", "/api/items/update/{{item_id}}", expect=400, body={"oops": 1}),
             req("Update: not found (404)", "PUT", "/api/items/update/items_missing", expect=404, body={"price": "1.00"}),
+        ),
+        folder(
+            "3b. Several categories",
+            req("Create a second category (saves category_id_2)", "POST", "/api/categories/create", expect=201, body={"name": "Postman Gifts {{$timestamp}}"},
+                save={"category_id_2": "data.category_id"}),
+            req("Put the item in both (add)", "PUT", "/api/items/update/category", expect=200,
+                body={"item_ids": ["{{item_id}}"], "category_ids": ["{{category_id_2}}"], "action": "add"}),
+            req("The item lists both categories (category_ids)", "GET", "/api/items/id/{{item_id}}", expect=200),
+            req("It is listed in the second category", "GET", "/api/items/list/category/{{category_id_2}}", expect=200),
+            req("Update with category_ids (set both again)", "PUT", "/api/items/update/{{item_id}}", expect=200,
+                body={"category_ids": ["{{category_id}}", "{{category_id_2}}"]}),
+            req("Take it out of the second (remove)", "PUT", "/api/items/update/category", expect=200,
+                body={"item_ids": ["{{item_id}}"], "category_ids": ["{{category_id_2}}"], "action": "remove"}),
+            req("Can't remove the last category (400)", "PUT", "/api/items/update/category", expect=400,
+                body={"item_ids": ["{{item_id}}"], "category_ids": ["{{category_id}}"], "action": "remove"}),
+            req("Unknown category (404)", "PUT", "/api/items/update/category", expect=404,
+                body={"item_ids": ["{{item_id}}"], "category_ids": ["categories_missing"], "action": "add"}),
         ),
         folder(
             "4. Delete (soft)",

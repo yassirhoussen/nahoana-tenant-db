@@ -316,6 +316,8 @@ def check_inline_groups():
 
 if __name__ == "__main__":
     setup()
+    set_flag("a", True, "shared_customization_groups")
+    set_flag("b", True, "shared_customization_groups")
     check_library_crud()
     flavors, filling, iid, small, big = check_links_and_reads()
     check_ordering(flavors, filling, iid, small, big)

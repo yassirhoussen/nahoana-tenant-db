@@ -384,8 +384,8 @@ class OrderLogic:
                     applies = line["item_id"] in associated_ids
 
                 case DiscountScope.CATEGORY:
-                    applies = line.get("category_id") == getattr(
-                        discount, "category_id", None
+                    applies = getattr(discount, "category_id", None) in (
+                        line.get("category_ids") or [line.get("category_id")]
                     )
 
                 case DiscountScope.ORDER:
@@ -555,6 +555,7 @@ class OrderLogic:
                 line = {
                     "item_id": item.item_id,
                     "category_id": item.category_id,
+                    "category_ids": item.category_ids,
                     "name": item.name,
                     "quantity": quantity,
                     "option_id": oi.option_id if oi.option_id else "",
@@ -965,7 +966,10 @@ class OrderLogic:
                 is_required = is_required.lower() in ("true", "1", "yes")
 
             if is_required and group_id not in submitted_by_group_id:
-                raise ValueError(f"Missing required customization group: '{group_name}' for item '{item_name}'")
+                raise ValueError(
+                    f"Missing required customization group: '{group_name}' for item '{item_name}'. "
+                    "If the order was started before this group was added to the item, reopen the item and choose it, "
+                    "or take the item off the order.")
 
         for cg_entry in submitted:
             group_id = cg_entry["customization_group_id"]

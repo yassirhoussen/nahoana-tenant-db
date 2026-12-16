@@ -189,6 +189,11 @@ def check_validation():
                  "features.loyalty", "partial_payment.schedule", "partial_payment.min_deposit_percent",
                  "links.order_view_expiry_seconds", "board.default_window_days", "payments.gateways"):
         assert any(e.startswith(path + ":") for e in errors), (path, errors)
+    # sharing groups needs customization on (absent counts as on, the default)
+    assert TenantSettings.validate({"features": {"shared_customization_groups": True, "customization": False}}, require_complete=False)
+    assert TenantSettings.validate({"features": {"shared_customization_groups": "true", "customization": "false"}}, require_complete=False)
+    assert TenantSettings.validate({"features": {"shared_customization_groups": True}}, require_complete=False) == []
+    assert TenantSettings.validate({"features": {"shared_customization_groups": False, "customization": False}}, require_complete=False) == []
     print("PASS check_validation")
 
 

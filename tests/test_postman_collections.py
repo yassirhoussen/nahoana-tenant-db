@@ -302,6 +302,8 @@ if __name__ == "__main__":
     environment.update(platform_key="platform-test-key", operator_tenant_slug="ops", operator_username="pmoperator", operator_password=PASSWORD,
                        target_tenant_id="a", operator_tenant_id="ops")
     set_flag_on("a", "customization")
+    set_flag_on("a", "multi_category")
+    set_flag_on("a", "shared_customization_groups")
     super_token = session_for("a", "pmsuper", "SUPER_ADMIN")
     for name in (sys.argv[1:] or ["discounts", "markets", "delivery", "tracking", "clients", "invoices", "payments", "orders", "preorders", "items", "stats", "notifications", "pay-link", "platform", "auth", "customization-groups", "users", "audit", "tenants"]):
         run(name, {**environment, **({"access_token": super_token} if name == "audit" else {}), **(seed_money_orders() if name in ("invoices", "payments", "pay-link") else {})})

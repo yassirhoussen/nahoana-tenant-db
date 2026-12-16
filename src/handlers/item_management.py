@@ -16,6 +16,8 @@ What changes for a caller:
   - the PUT routes also answer POST; booleans accept the strings the console posts ("true", "false").
 Storefront key: `GET /list`, `GET /id/<id>`, `GET /list/category/<category_id>`, as before.
 """
+import copy as _copy
+
 from quart import g, request
 
 from src.business_logic import customization_library, item_logic
@@ -54,7 +56,9 @@ class FlexBool(Field):
 
 class MoveItems(Schema):
     item_ids = StrList(required=True, max_items=500)
-    category_id = Str(required=True, allow_blank=False, max_length=64)
+    category_id = Str(allow_blank=False, max_length=64)           # legacy: move to this one category
+    category_ids = StrList(max_items=50)                          # with `action`
+    action = Enum(("add", "remove", "set"))
 
 
 class Associated(Schema):
@@ -150,6 +154,7 @@ class ItemHandler(BaseHandler):
         "description": Str(max_length=5000, nullable=True),
         "short_description": Str(max_length=1000, nullable=True),
         "category_id": Str(max_length=64, nullable=True),
+        "category_ids": StrList(max_items=50),       # every category of the item; the first (or the current primary) stays `category_id`
         "status": STATUS,
         "item_type": Enum(("single", "combo", "trio")),
         "is_taxable": FlexBool(),
@@ -172,7 +177,7 @@ class ItemHandler(BaseHandler):
         "category_id": Lookup(index="CategoryIndex"),
         "status": Lookup(values=STATUS.allowed),
     }
-    readonly = ("customization_group_ids",)        # only the association routes change which library groups an item uses
+    readonly = ("customization_group_ids", "extra_categories", "excluded_customization_group_ids")        # only the association routes change which library groups an item uses
     deleted_status = ItemStatus.DELETED
     ecom_verbs = ("list", "get")
     label = "Item"
@@ -182,18 +187,25 @@ class ItemHandler(BaseHandler):
 
     def build(self, data):
         inline = (data or {}).pop("customization_groups", None)
+        item_logic.check_categories((data or {}).get("category_ids"))
         item = super().build(data)
+        item_logic.ensure_multi_category([], item.category_ids)
         if inline:
             item.customization_group_ids = customization_library.create_inline(inline)
         if item.sort_order is None:
             item.sort_order = item_logic.next_sort_order(item.category_id, g.get("bulk_scope"))
+        item_logic.fill_positions(item, g.get("bulk_scope"))
         item_logic.append_option_sort_order(item.options)
         return item
 
     def apply(self, item, data):
         kept = {o.option_id: list(o.customization_group_ids) for o in item.options}
         inline = data.pop("customization_groups", None)     # older consoles post groups inline: each becomes a library group
+        item_logic.check_categories(data.get("category_ids"))
+        categories_before = list(item.category_ids)
         super().apply(item, data)
+        item_logic.ensure_multi_category(categories_before, item.category_ids)
+        item_logic.fill_positions(item, g.get("bulk_scope"))
         if inline:
             item.customization_group_ids = list(item.customization_group_ids) + customization_library.create_inline(inline)
         if "options" in data:
@@ -216,15 +228,28 @@ class ItemHandler(BaseHandler):
             records = [i for i in records if i.is_front_visible == wanted]
         return await super()._page(records, query)
 
+    def find_by(self, field, value, exact=False):
+        if field == "category_id" and not exact:
+            return [i for i in self.records() if i.in_category(value)]      # primary or extra category
+        return super().find_by(field, value, exact)
+
     async def find_records(self, field, value, query, exact):
         if field == "category_id":
+            category_id = value
             found = self.find_by(field, value, exact)
-            if not found:                                   # the console also passes a category NAME here
+            if not found and CategoryDAO.get({"category_id": value}) is None:   # the console also passes a category NAME here
                 category = CategoryDAO.find_by_attribute("name", value)
                 if not category:
                     raise NotFound("Category not found")
-                found = self.find_by(field, category[0].category_id, exact)
-            return await self._page(found, query)
+                category_id = category[0].category_id
+                found = self.find_by(field, category_id, exact)
+            # In a category's list each item shows its position in that category.
+            shown = []
+            for item in found:
+                copy = _copy.copy(item)
+                copy.sort_order = item.position_in(category_id) if item.in_category(category_id) else item.sort_order
+                shown.append(copy)
+            return await self._page(shown, query)
         return await super().find_records(field, value, query, exact)
 
     def _query(self):
@@ -264,8 +289,9 @@ class ItemHandler(BaseHandler):
     @endpoint("/update/category", methods=["PUT", "POST"], operation="items.move_category")
     async def move_category(self):
         data = await parse_body(MoveItems)
-        items = item_logic.move_to_category(data["item_ids"], data["category_id"])
-        return await ok({"item": [i.to_dict() for i in items], "category_id": data["category_id"]}, "Items updated successfully")
+        items = item_logic.move_to_category(data["item_ids"], data.get("category_id"), data.get("category_ids"), data.get("action"))
+        return await ok({"item": [i.to_dict() for i in items], "category_id": data.get("category_id"),
+                         "category_ids": data.get("category_ids")}, "Items updated successfully")
 
     @endpoint("/update/<item_id>/<status>", methods=["PUT", "POST"], operation="items.set_status")
     async def set_status(self, item_id, status):
@@ -356,6 +382,14 @@ class ItemHandler(BaseHandler):
         data = await parse_body(GroupLinks)
         item = customization_library.associate(self._item(item_id), data["group_ids"], data.get("action", "add"))
         return await ok(self.dump_one(item), "Customization groups updated")
+
+    @endpoint("/<item_id>/excluded-customization-groups", methods=["PUT"], operation="items.exclude_groups")
+    @require_feature("customization")
+    async def exclude_groups(self, item_id):
+        """Opt this item out of groups its categories offer (`action`: add, remove or set; default add)."""
+        data = await parse_body(GroupLinks)
+        item = customization_library.exclude_for_item(self._item(item_id), data["group_ids"], data.get("action", "add"))
+        return await ok(self.dump_one(item), "Excluded customization groups updated")
 
     @endpoint("/<item_id>/options/<option_id>/customization-groups", methods=["PUT"], operation="items.link_option_groups")
     @require_feature("customization")

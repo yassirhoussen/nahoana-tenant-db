@@ -149,6 +149,23 @@ class ItemOption(BaseModel):
         )
 
 
+class ItemCategory(BaseModel):
+    """One more category an item belongs to, with the item's own position in it (the primary one is `Item.category_id` + `Item.sort_order`)."""
+    base_table_name = "ItemCategories"
+    key_schema = [{"AttributeName": "category_id", "KeyType": "HASH"}]
+
+    def __init__(self, category_id=None, sort_order=None):
+        self.category_id = category_id
+        self.sort_order = int(sort_order) if sort_order not in (None, "") else None
+
+    def to_dict(self):
+        return {"category_id": self.category_id, "sort_order": self.sort_order}
+
+    @classmethod
+    def from_dict(cls, data):
+        return cls(category_id=data.get("category_id"), sort_order=data.get("sort_order"))
+
+
 class Item(BaseModel):
     base_table_name = "Items"
     ITEM_ID_PREFIX = "item_"
@@ -198,6 +215,9 @@ class Item(BaseModel):
         sort_order=None,
         customization_group_ids=None,
         customization_groups: list = None,      # input only, never stored: groups sent inline become library groups (ItemHandler)
+        extra_categories=None,
+        category_ids: list = None,              # every category of the item, the first being the primary `category_id`
+        excluded_customization_group_ids=None,
     ):
         # Owning tenant: always the request's tenant, never a payload value.
         # Set once; see BaseModel.current_tenant_id() / __setattr__.
@@ -209,7 +229,8 @@ class Item(BaseModel):
         self.description = description
         self.short_description = short_description or ""
         self.images = images
-        self.category_id = category_id
+        self._extra_categories = []
+        self._category_id = category_id
         self.options = options
         self.sizes = sizes
         self.sku = sku
@@ -225,6 +246,59 @@ class Item(BaseModel):
         self.sort_order = sort_order
         # Library groups (CustomizationGroups table) offered whatever the option; set through the association routes.
         self.customization_group_ids = list(dict.fromkeys(customization_group_ids or []))
+        # Category groups (Category.customization_group_ids) this item opts out of.
+        self.excluded_customization_group_ids = list(dict.fromkeys(excluded_customization_group_ids or []))
+        self.extra_categories = extra_categories
+        if category_ids:
+            self.category_ids = category_ids
+
+    # ----- categories: one primary (`category_id`, `sort_order`) and any number of extras ---------------------------------
+
+    @property
+    def category_id(self):
+        return self._category_id
+
+    @category_id.setter
+    def category_id(self, value):
+        self._category_id = value
+        self._extra_categories = [e for e in self._extra_categories if e.category_id != value]
+
+    @property
+    def extra_categories(self):
+        return self._extra_categories
+
+    @extra_categories.setter
+    def extra_categories(self, value):
+        self._extra_categories = [e for e in typed_list(ItemCategory, value) if e.category_id and e.category_id != self._category_id]
+
+    @property
+    def category_ids(self) -> list:
+        return [c for c in [self._category_id] + [e.category_id for e in self._extra_categories] if c]
+
+    @category_ids.setter
+    def category_ids(self, value):
+        """Replace the item's categories. The primary stays when still listed, else the first becomes it; a position already
+        held is kept, a new category has none yet (the handler appends it to the end)."""
+        ids = list(dict.fromkeys(str(v) for v in value or [] if v))
+        if not ids:
+            return
+        held = {e.category_id: e.sort_order for e in self._extra_categories}
+        if self._category_id:
+            held[self._category_id] = self.sort_order
+        primary = self._category_id if self._category_id in ids else ids[0]
+        if primary != self._category_id:
+            self._category_id = primary
+            self.sort_order = held.get(primary)
+        self._extra_categories = [ItemCategory(c, held.get(c)) for c in ids if c != primary]
+
+    def in_category(self, category_id) -> bool:
+        return bool(category_id) and category_id in self.category_ids
+
+    def position_in(self, category_id):
+        """The item's sort_order inside one category (None when unset or not a member)."""
+        if category_id == self._category_id:
+            return self.sort_order
+        return next((e.sort_order for e in self._extra_categories if e.category_id == category_id), None)
 
     @property
     def is_active(self):
@@ -294,6 +368,11 @@ class Item(BaseModel):
             "description": self.description,
             "short_description": self.short_description,
             "category_id": self.category_id,
+            "category_ids": self.category_ids,
+            "categories": [{"category_id": self.category_id, "sort_order": self.sort_order}] * bool(self.category_id)
+                          + [e.to_dict() for e in self._extra_categories],
+            "extra_categories": [e.to_dict() for e in self._extra_categories],
+            "excluded_customization_group_ids": list(self.excluded_customization_group_ids),
             "sku": self.sku,
             "related_items": self.related_items,
             "options": self._sorted_options(self.options),
@@ -345,6 +424,9 @@ class Item(BaseModel):
             # the constructor still default to True (see __init__).
             is_front_visible=data["is_front_visible"] if "is_front_visible" in data else False,
             customization_group_ids=data.get("customization_group_ids") or [],
+            extra_categories=data.get("extra_categories") or [],
+            category_ids=data.get("category_ids") or None,
+            excluded_customization_group_ids=data.get("excluded_customization_group_ids") or [],
             sort_order=(
                 int(data["sort_order"])
                 if data.get("sort_order") not in (None, "")

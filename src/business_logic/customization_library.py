@@ -3,24 +3,38 @@ The customization group library (docs/new/CUSTOMIZATION_GROUP_LIBRARY_REQUEST.md
 shared by items and options.
 
 Where an item's groups come from, in one place (`groups_for`):
-  1. the groups the item points at (`Item.customization_group_ids`): offered whatever the option;
-  2. the groups the selected option points at (`ItemOption.customization_group_ids`): offered only with that option.
+  1. the groups of every category the item is in (`Category.customization_group_ids`), minus the ones the item opts out of
+     (`Item.excluded_customization_group_ids`): offered whatever the option;
+  2. the groups the item points at (`Item.customization_group_ids`): offered whatever the option (never excluded);
+  3. the groups the selected option points at (`ItemOption.customization_group_ids`): offered only with that option.
 A group reached twice appears once. A group that no longer exists is skipped.
 
 Ordering reads, price and snapshot use this module and nothing else to find a group, so the order logic does not care
 where a group is stored. A group that is inactive is still returned (with its status) so validation can refuse it.
 """
+from src.dao.category_dao import CategoryDAO
 from src.dao.customization_group_dao import CustomizationGroupDAO
 from src.dao.item_dao import ItemDAO
-from src.exceptions import NotFound, ValidationFailed
-from src.models.constants import ItemStatus
+from src.exceptions import Forbidden, NotFound, ValidationFailed
+from src.models.constants import ErrorCode, ItemStatus
 from src.models.customization_group import CustomizationChoice, CustomizationGroup
 from src.utils import audit
+from src.utils.features import feature_enabled
+
+
+def _category_ids(item) -> list:
+    """Library group ids the item inherits from its categories, less its exclusions."""
+    out = []
+    for category_id in getattr(item, "category_ids", None) or []:
+        category = CategoryDAO.get({"category_id": category_id})
+        out.extend(getattr(category, "customization_group_ids", None) or [])
+    skipped = set(getattr(item, "excluded_customization_group_ids", None) or [])
+    return [i for i in dict.fromkeys(out) if i not in skipped]
 
 
 def _ids(item, option_id=None) -> list:
-    """Library group ids that apply: the item's, then the selected option's (all options' when option_id is None)."""
-    found = list(getattr(item, "customization_group_ids", None) or [])
+    """Library group ids that apply: the categories', the item's, then the selected option's (all options' when option_id is None)."""
+    found = _category_ids(item) + list(getattr(item, "customization_group_ids", None) or [])
     for option in getattr(item, "options", None) or []:
         if option_id is None or option.option_id == option_id:
             found.extend(getattr(option, "customization_group_ids", None) or [])
@@ -28,8 +42,8 @@ def _ids(item, option_id=None) -> list:
 
 
 def _option_ids_by_group(item) -> dict:
-    """{group_id: [option_id, ...]} for groups an option (and not the item) points at."""
-    item_level = set(getattr(item, "customization_group_ids", None) or [])
+    """{group_id: [option_id, ...]} for groups an option (and not the item or a category) points at."""
+    item_level = set(getattr(item, "customization_group_ids", None) or []) | set(_category_ids(item))
     out = {}
     for option in getattr(item, "options", None) or []:
         for group_id in getattr(option, "customization_group_ids", None) or []:
@@ -54,7 +68,9 @@ def present(item, data: dict) -> dict:
     """The item as it leaves the API: `customization_groups` lists its groups, each marked `library: true` and carrying
     `option_ids` (the options it is limited to; empty = every option)."""
     only_for = _option_ids_by_group(item)
-    shown = [{**g, "library": True, "option_ids": only_for.get(g["customization_group_id"], [])} for g in groups_for(item)]
+    inherited = set(_category_ids(item)) - set(getattr(item, "customization_group_ids", None) or [])
+    shown = [{**g, "library": True, "option_ids": only_for.get(g["customization_group_id"], []),
+              "from_category": g["customization_group_id"] in inherited} for g in groups_for(item)]
     shown.sort(key=lambda g: g.get("sort_order") or 0)
     for group in shown:
         group["choices"].sort(key=lambda c: c.get("sort_order") or 0)
@@ -79,11 +95,32 @@ def _changed(current: list, group_ids: list, action: str) -> list:
     raise ValidationFailed("action must be add, remove or set")
 
 
+def _owners(group_id) -> set:
+    """Who offers a group: items (directly or through an option) and categories."""
+    owners = {("item", i.item_id) for i in ItemDAO.scan()
+              if group_id in (i.customization_group_ids or []) or any(group_id in (o.customization_group_ids or []) for o in i.options)}
+    owners |= {("category", c.category_id) for c in CategoryDAO.scan() if group_id in (c.customization_group_ids or [])}
+    return owners
+
+
+def _ensure_not_shared(group_ids, owner, current) -> None:
+    """Without the `shared_customization_groups` feature a group serves one item or one category: refuse a link that would make a second owner."""
+    if feature_enabled("shared_customization_groups"):
+        return
+    for group_id in group_ids:
+        if group_id not in current and _owners(group_id) - {owner}:
+            raise Forbidden("Sharing a customization group between items or categories is not enabled for this workspace",
+                            error_code=ErrorCode.FEATURE_DISABLED)
+
+
 def associate(item, group_ids: list, action: str = "add", option_id: str = None):
     """Point the item (or one of its options) at library groups; `set` replaces the list. The item is saved with its audit event."""
     if action != "remove":
         _existing_groups(group_ids)
     before = audit.snapshot(item)
+    if action != "remove":
+        held = set(item.customization_group_ids) | {g for o in item.options for g in o.customization_group_ids}
+        _ensure_not_shared(group_ids, ("item", item.item_id), held)
     if option_id is None:
         item.customization_group_ids = _changed(item.customization_group_ids, group_ids, action)
     else:
@@ -96,18 +133,42 @@ def associate(item, group_ids: list, action: str = "add", option_id: str = None)
     return item
 
 
+def associate_category(category, group_ids: list, action: str = "add"):
+    """Offer library groups on every item of a category (`add`, `remove` or `set`); saved with its audit event."""
+    from src.dao.category_dao import CategoryDAO as dao
+    if action != "remove":
+        _existing_groups(group_ids)
+    before = audit.snapshot(category)
+    if action != "remove":
+        _ensure_not_shared(group_ids, ("category", category.category_id), set(category.customization_group_ids))
+    category.customization_group_ids = _changed(category.customization_group_ids, group_ids, action)
+    audit.save_changed(dao, category, before, "category", category.category_id)
+    return category
+
+
+def exclude_for_item(item, group_ids: list, action: str = "add"):
+    """Opt an item out of category groups (`add`, `remove` or `set`); only a group offered through a category needs this."""
+    before = audit.snapshot(item)
+    item.excluded_customization_group_ids = _changed(item.excluded_customization_group_ids, group_ids, action)
+    audit.save_changed(ItemDAO, item, before, "item", item.item_id)
+    return item
+
+
 # ----- who uses a group ----------------------------------------------------------------------------------------------------
 
 def usage(group_id: str) -> dict:
-    """Items and options pointing at a group, and whether it is orphaned (no active item uses it). Reads every item once."""
+    """Items, options and categories pointing at a group, and whether it is orphaned (no active item gets it). Reads every item once."""
+    categories = {c.category_id: c for c in CategoryDAO.scan() if group_id in (c.customization_group_ids or [])}
     uses = []
     for item in ItemDAO.scan():
         via_item = group_id in (item.customization_group_ids or [])
         via_options = [o.option_id for o in item.options if group_id in (o.customization_group_ids or [])]
-        if via_item or via_options:
+        via_category = [c for c in item.category_ids if c in categories] and group_id not in (item.excluded_customization_group_ids or [])
+        if via_item or via_options or via_category:
             uses.append({"item_id": item.item_id, "name": item.name, "status": item.status,
-                         "all_options": via_item, "option_ids": via_options})
+                         "all_options": bool(via_item or via_category), "option_ids": via_options, "via_category": bool(via_category and not via_item)})
     return {"customization_group_id": group_id, "used_by": uses,
+            "categories": [{"category_id": c.category_id, "name": c.name, "status": c.status} for c in categories.values()],
             "orphaned": not any(u["status"] == ItemStatus.ACTIVE for u in uses)}
 
 

@@ -12,6 +12,8 @@
 
 | Version | Date | Author | Summary |
 |---|---|---|---|
+| 7.35 | 2026-12-16 | Romy Lai (yha) | **Two tenant feature flags, off by default:** `features.multi_category` (an item in more than one category) and `features.shared_customization_groups` (a library group offered to more than one item or category). Off: the writes that would do it answer `403 FEATURE_DISABLED`; data that already exists stays and is read as before. `GET /tenants/current` `features` carries both. A tenant that used either on 7.34 must set the flag on. |
+| 7.34 | 2026-12-16 | Romy Lai (yha) | **Item in several categories; groups offered by a category.** Item: `category_ids` (create/update), `category_ids`/`categories`/`extra_categories` on reads, own `sort_order` per category, `GET /list/category/<id>` lists every member (an existing empty category answers an empty list, not `404`), `PUT /update/category` takes `category_ids` + `action` (the legacy `category_id` body still moves). A `category`-scope discount matches any of the item's categories. Library phase 2: `Category.customization_group_ids`, `PUT /api/categories/<id>/customization-groups`, `PUT /api/items/<id>/excluded-customization-groups`, `from_category` on item groups, `categories` and `via_category` in `usage`. `category_id` and `sort_order` keep meaning the primary category. |
 | 7.33 | 2026-12-16 | Romy Lai (yha) | **Embedded customization groups removed.** `Item.customization_groups` is no longer stored: every group is a library record. Read shape unchanged (`customization_groups[]`, each with `library: true` and `option_ids`). An inline `customization_groups[]` in an item create/update body is still accepted and creates linked library groups. The migration script was removed (nothing to migrate). Postman collections added: customization-groups, users, audit, tenants. |
 | 7.32 | 2026-12-16 | Romy Lai (yha) | **Customization group library (phase 1: items and options).** New resource `/api/customization-groups` (list, get, create, update, soft delete, `usage`, `duplicate`); `PUT /api/items/<id>/customization-groups` and `PUT /api/items/<id>/options/<option_id>/customization-groups` point an item or one option at library groups (`add`/`remove`/`set`). `GET` item answers `customization_groups[]` as before, plus `library` and `option_ids` on library groups, and `customization_group_ids` on the item and its options. The nested `/api/items/<id>/customization-groups...` routes keep working and now create and edit library groups. No existing request or response shape changed (an inline `customization_groups[]` in an item body still works: it creates library groups). Needs the new `CustomizationGroups` table (`POST /api/platform/setup-db`) before the code is deployed. |
 | 7.31 | 2026-12-16 | Romy Lai (yha) | **Client merge commit is atomic with its audit event; inquiry confirmation follows the tenant's languages.** `POST /api/clients/<id>/merge`: the secondaries are marked `merged` and the `client_merged` event is written in one transaction after the records are moved; a merge that fails after the moves puts them back, leaves every secondary `active` and records a failed `client_merged` event. At most 50 `secondary_ids` per call (`400` above). `POST /api/notifications/inquiry`: the customer's confirmation email (body and subject) is written in the tenant's language(s), French first when bilingual, like the order emails. No request or response shape changed. |
@@ -1587,6 +1589,7 @@ Customizations are **snapshotted** at order time — `choice_name` and `group_na
 | PUT | `/api/items/<item_id>/customization-groups/<group_id>/choices/<choice_id>` | MANAGER | no |  |  |
 | POST | `/api/items/<item_id>/customization-groups/<group_id>/choices/bulk-update` | MANAGER | no |  |  |
 | PUT | `/api/items/<item_id>/customization-groups/<group_id>/choices/bulk-update` | MANAGER | no |  |  |
+| PUT | `/api/items/<item_id>/excluded-customization-groups` | MANAGER | no |  |  |
 | PUT | `/api/items/<item_id>/options/<option_id>/customization-groups` | MANAGER | no |  |  |
 | POST | `/api/items/bulk-create` | MANAGER | no |  |  |
 | POST | `/api/items/bulk-update` | MANAGER | no |  |  |
@@ -1668,6 +1671,7 @@ Create one or more items. Accepts a single object or an array.
 |---|---|---|
 | `is_front_visible` | `true` | When `false`, the item is excluded from front-end listing endpoints when `?front_visible=true` is used |
 | `customization_groups` | `[]` | Inline customization groups with nested choices; each group and choice follows the same schema as the standalone customization endpoints |
+| `category_ids` | `[category_id]` | *(7.34)* Every category the item is in; the first is the primary `category_id` (kept when still listed). Sent on create and update; the read answer also has `categories: [{category_id, sort_order}]`. An item has its own `sort_order` in each category (a category's list shows the position in that category). |
 | `sort_order` | append-to-end | Nullable integer controlling display order within `category_id`. If omitted, defaults to `max(sort_order among items in the same category_id) + 1` (`0` if the category has none yet) — never `0` outright, so a new item never jumps to the front of its category. |
 
 **Response `201`**
@@ -1786,11 +1790,15 @@ Update item status directly via URL.
 ---
 
 ### PUT `/update/category`
-Batch-assign items to a category.
+Change the categories of several items at once; all change or none (`404` naming the first missing item or category).
 
 **Request**
 ```json
 { "item_ids": ["items_abc", "items_def"], "category_id": "categories_xyz" }
+```
+Legacy body: every item moves to that one category (its other categories are dropped). With `category_ids` and `action` (`add`, `remove` or `set`) the items gain, lose or get exactly those categories; an item can't be left in none (`400`).
+```json
+{ "item_ids": ["items_abc"], "category_ids": ["categories_a", "categories_b"], "action": "add" }
 ```
 
 ---
@@ -2083,6 +2091,8 @@ All writes need the tenant feature `customization` (`403 FEATURE_DISABLED` other
 
 A `customization_groups[]` array sent inline in an item create or update body is still accepted: each entry becomes a library group and is linked to the item.
 
+**Groups offered by a category (7.34).** `PUT /api/categories/<category_id>/customization-groups` (body as the item link route: `group_ids`, `action` add/remove/set; `404` for an unknown group, `403` when the `customization` feature is off) offers the groups on every item of that category, whatever the option. An item in several categories gets the groups of all of them. An item opts out of one with `PUT /api/items/<item_id>/excluded-customization-groups` (same body; `excluded_customization_group_ids` on the item is read-only otherwise); an exclusion never hides a group linked directly to the item or to one of its options. The item read marks an inherited group `"from_category": true`; the category read has `customization_group_ids`. `GET /usage/<id>` also returns `categories` and flags items that get the group through a category with `via_category: true`. A required group added to a category after a Draft order was started fails that order's next check with the usual `422`, now saying so and what to do.
+
 ## 5. Categories
 
 **Prefix:** `/api/categories`
@@ -2092,6 +2102,7 @@ A `customization_groups[]` array sent inline in an item create or update body is
 <!-- route-table:categories -->
 | Method | URL | Min. role | Storefront key | Alias of | Deprecated |
 |---|---|---|---|---|---|
+| PUT | `/api/categories/<category_id>/customization-groups` | MANAGER | no |  |  |
 | GET | `/api/categories/<field>/<value>` | VIEWER | no |  |  |
 | POST | `/api/categories/bulk-create` | MANAGER | no |  |  |
 | DELETE | `/api/categories/bulk-delete` | MANAGER | no |  |  |
@@ -3486,7 +3497,7 @@ The signed-in tenant's settings subset: the public block above plus `status`, `f
 ### Route access by role
 The full route -> minimum-role table is `src/config/route_roles.py` (kept in `nahoana-tenant-db`; `nahoana-tenant-admin` reviews it). Summary: **VIEWER** reads orders, clients, items, categories, markets, the dashboard (money fields withheld: `total_revenue`, `revenue_recognition`, `top_items`, `revenue_by_period`, `total_clients`), and may only advance an order along `GET /orders/next_statuses/<id>` (never `Canceled`) via `PATCH /orders/status/<id>`, plus own-account actions. **MANAGER** also writes orders, clients, items, categories, discounts, markets, invoices and payments, mints link tokens, reads the other stats. **ADMIN** also manages users, and `PATCH /orders/<id>/override-status`. **SUPER_ADMIN** also `POST /invoices/<id>/reconcile-status`. Storefront-only routes (`/api/pay-link/<id>` read and payments, `POST /notifications/inquiry`, `/api/tracking/...`) are never available to a staff session.
 
-**Feature gates.** A write through a feature the tenant has switched off in `settings.features` is refused, whoever calls, with `403` `error_code: "FEATURE_DISABLED"`: `PATCH /orders/<id>/partial-payment` (`partial_payment`), `POST /clients/<id>/credit` and `POST /payments/redeem-credit` (`store_credit`), and the customization-group and choice writes (`customization`).
+**Feature gates.** A write through a feature the tenant has switched off in `settings.features` is refused, whoever calls, with `403` `error_code: "FEATURE_DISABLED"`: `PATCH /orders/<id>/partial-payment` (`partial_payment`), `POST /clients/<id>/credit` and `POST /payments/redeem-credit` (`store_credit`), and the customization-group and choice writes (`customization`). Two flags, both **off by default**, gate sharing (7.35): `multi_category` refuses (`403`) putting an item in more than one category (`category_ids` with two or more ids on create/update, `PUT /items/update/category` that would leave an item in two or more; an item already in several keeps them and can still be edited or reduced), and `shared_customization_groups` refuses linking a library group that already serves another item or category to a second one (`PUT /items/<id>/customization-groups`, the option route, `PUT /categories/<id>/customization-groups`; `POST /customization-groups/duplicate/<id>` makes a private copy that is not shared). Both appear in `features` on `GET /tenants/current`. `shared_customization_groups: true` is refused (`400` from the settings validation, `features.shared_customization_groups: needs features.customization to be on`) when `customization` is false in the same settings object.
 
 ---
 

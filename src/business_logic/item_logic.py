@@ -4,6 +4,7 @@ components (options, sizes, images), associated items, status changes, and custo
 parse and answer; nothing here knows `request` or `g`.
 """
 from src.business_logic import customization_library
+from src.dao.category_dao import CategoryDAO
 from src.dao.customization_group_dao import CustomizationGroupDAO
 from src.dao.item_dao import ItemDAO
 from src.exceptions import NotFound, RuleViolation, ValidationFailed
@@ -11,6 +12,7 @@ from src.models.constants import ItemStatus
 from src.models.customization_group import CustomizationChoice, CustomizationGroup
 from src.models.item import ItemImage, ItemOption, ItemSize
 from src.utils import audit
+from src.utils.features import ensure_feature
 from src.utils.audit import AuditType
 from src.utils.schema import Bool, Enum, Int, Money, Obj, Str
 
@@ -29,20 +31,47 @@ def _save(item, before):
 # ----- sort order: append to the end, scoped as the model says ---------------------------------------------------------
 
 
+def items_of(category_id) -> list:
+    """Every item that belongs to a category, as its primary or as one of its extra categories."""
+    return [i for i in ItemDAO.scan() if i.in_category(category_id)] if category_id else []
+
+
 def next_sort_order(category_id, scope=None) -> int:
     """
-    max(sort_order) + 1 among the items of one category (0 when none is set): `Item.sort_order` only means something
-    inside one category. `scope` (a dict that lives for one bulk request) remembers the next value per category, so a
-    bulk create reads each category once and numbers its rows in order.
+    max(position) + 1 among the items of one category (0 when none is set). An item's position is its own inside that
+    category (`Item.position_in`), so one item can sit at different places in the categories it belongs to. `scope` (a dict
+    that lives for one bulk request) remembers the next value per category, so a bulk create reads each category once and
+    numbers its rows in order.
     """
     if scope is not None and category_id in scope:
         scope[category_id] += 1
         return scope[category_id] - 1
-    existing = [i.sort_order for i in ItemDAO.find_by_attribute("category_id", category_id) if i.sort_order is not None] if category_id else []
+    existing = [p for p in (i.position_in(category_id) for i in items_of(category_id)) if p is not None]
     value = (max(existing) + 1) if existing else 0
     if scope is not None:
         scope[category_id] = value + 1
     return value
+
+
+def check_categories(category_ids) -> None:
+    """Every category an item is put in must exist (404 naming the first that does not)."""
+    for category_id in category_ids or []:
+        if CategoryDAO.get({"category_id": category_id}) is None:
+            raise NotFound(f"Category not found: {category_id}")
+
+
+def ensure_multi_category(before: list, after: list) -> None:
+    """More than one category for an item needs the `multi_category` feature; an item already in several keeps them (only a change is refused)."""
+    if len(after) > 1 and list(after) != list(before):
+        ensure_feature("multi_category", "Putting an item in more than one category is not enabled for this workspace")
+
+
+def fill_positions(item, scope=None) -> None:
+    """Give each extra category the item has no position in yet the next number of that category (append to the end)."""
+    for extra in item.extra_categories:
+        if extra.sort_order is None:
+            extra.sort_order = next_sort_order(extra.category_id, scope)
+    item.extra_categories = list(item.extra_categories)
 
 
 def append_option_sort_order(options, new=None) -> None:
@@ -189,17 +218,52 @@ def set_status(item, status: str):
     return item
 
 
-def move_to_category(item_ids: list, category_id: str) -> list:
-    """Every item moves or none does: all are found first (404 naming the first missing one)."""
+def move_to_category(item_ids: list, category_id: str = None, category_ids: list = None, action: str = None) -> list:
+    """
+    Every item changes or none does: all are found first (404 naming the first missing one).
+    Legacy body (`category_id` only, no action): the item moves to that one category (any other membership is dropped).
+    With `category_ids` and `action`: `add` puts the item in more categories, `remove` takes it out of some, `set` replaces
+    its categories; an item must stay in at least one.
+    """
     items = []
     for item_id in item_ids:
         item = ItemDAO.get({"item_id": item_id})
         if not item:
             raise NotFound(f"Item with ID {item_id} not found")
         items.append(item)
+    if action is None:
+        if not category_id:
+            raise ValidationFailed("category_id is required")
+    else:
+        if not category_ids:
+            raise ValidationFailed("category_ids is required with an action")
+        if action != "remove":
+            check_categories(category_ids)
+    plans = []
     for item in items:
+        if action is None:
+            plans.append([category_id])
+        elif action == "add":
+            plans.append(list(dict.fromkeys([*item.category_ids, *category_ids])))
+        elif action == "set":
+            plans.append(list(dict.fromkeys(category_ids)))
+        elif action == "remove":
+            left = [c for c in item.category_ids if c not in set(category_ids)]
+            if not left:
+                raise ValidationFailed(f"Item {item.item_id} would be left in no category")
+            plans.append(left)
+        else:
+            raise ValidationFailed("action must be add, remove or set")
+    scope = {}
+    for item, plan in zip(items, plans):
         before = _snap(item)
-        item.category_id = category_id
+        ensure_multi_category(item.category_ids, plan)
+        if action is None:
+            item.category_id = category_id
+            item.extra_categories = []
+        else:
+            item.category_ids = plan
+        fill_positions(item, scope)
         _save(item, before)
     return items
 

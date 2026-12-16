@@ -183,7 +183,7 @@ def check_crud():
     status, body = call("POST", "/api/categories/create", A, {"name": "Macarons", "description": "Boxes", "status": "active"})
     assert status == 201 and body["message"] == "Category created successfully", body
     first = body["data"]
-    assert set(first) == {"category_id", "name", "description", "is_active", "status", "sort_order", "created_at", "updated_at"}, first
+    assert set(first) == {"category_id", "name", "description", "is_active", "status", "sort_order", "customization_group_ids", "created_at", "updated_at"}, first
     assert first["is_active"] is True and first["sort_order"] == 0 and first["name"] == "Macarons"
     assert "tenant_id" not in first, "tenant_id never leaves the API"
     second = make(A, name="Pastries")

@@ -10,7 +10,7 @@ def build():
         "nahoana-tenant-db: customization group library (BaseHandler)",
         "A group is created once and linked to many items (or to one option of an item). Needs the tenant's `customization` "
         "feature switched on. See docs/HOWTO/HOWTO_POSTMAN.md.",
-        {"group_id": "", "copy_id": "", "item_id": "", "option_id": "", "etag": ""},
+        {"group_id": "", "copy_id": "", "item_id": "", "option_id": "", "etag": "", "category_id": ""},
         c["health"],
         folder(
             "1. Create",
@@ -50,6 +50,22 @@ def build():
                 body={"group_ids": ["custgroups_missing"]}),
             req("Unlink the group from the item", "PUT", "/api/items/{{item_id}}/customization-groups", expect=200,
                 body={"group_ids": ["{{group_id}}"], "action": "remove"}),
+        ),
+        folder(
+            "4b. Offered by a category",
+            req("Create a category (saves category_id)", "POST", "/api/categories/create", expect=201, body={"name": "Postman Group Cat {{$timestamp}}"},
+                save={"category_id": "data.category_id"}),
+            req("Put the item in it", "PUT", "/api/items/update/category", expect=200,
+                body={"item_ids": ["{{item_id}}"], "category_ids": ["{{category_id}}"], "action": "add"}),
+            req("Offer the group on the whole category", "PUT", "/api/categories/{{category_id}}/customization-groups", expect=200,
+                body={"group_ids": ["{{group_id}}"], "action": "add"}),
+            req("The item now shows it (from_category: true)", "GET", "/api/items/id/{{item_id}}", expect=200),
+            req("Opt the item out", "PUT", "/api/items/{{item_id}}/excluded-customization-groups", expect=200,
+                body={"group_ids": ["{{group_id}}"], "action": "add"}),
+            req("Opt back in", "PUT", "/api/items/{{item_id}}/excluded-customization-groups", expect=200,
+                body={"group_ids": ["{{group_id}}"], "action": "remove"}),
+            req("Category link: unknown group (404)", "PUT", "/api/categories/{{category_id}}/customization-groups", expect=404,
+                body={"group_ids": ["custgroups_missing"]}),
         ),
         folder(
             "5. Usage and copy",
