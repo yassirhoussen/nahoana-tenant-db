@@ -61,7 +61,7 @@ Found by comparing the docs inherited from `sw-db-lambda` with the code. None ha
 
 | Item | Source doc | Note |
 |---|---|---|
-| **Handler pass** | `docs/HANDLER_UPDATE_BACKLOG.md`, `docs/new/API_HANDLER_STANDARD.md` | Own item. Also fold in the shared offset-cursor pagination helper (`paginate_filtered_list(all_items, limit, cursor)`; about 11 copies of the base64/JSON offset block remain in unported handlers) and normalise the raw `jsonify` envelopes left in `item_management.py`. Port the remaining handlers to `BaseHandler` in one pass (orders, items, analytics, discounts, markets, notifications, categories, preorders, pay-link, delivery). Clients, invoices and payments are done. Contract changes ship as one new major version of `API_CONTRACT.md`. |
+| Handler pass leftovers | `docs/HANDLER_UPDATE_BACKLOG.md` | The pass itself is done (2026-12-14; every handler ported, pagination is shared in `src/utils/list_query.py`, no raw `jsonify` left). Still open: Phase 5 money formats and email wording in the handlers, and the client merge's audit event (the merge cannot be one transaction). |
 | Inventory management | `docs/new/INVENTORY_MANAGEMENT_DESIGN.md` | Design only. No stock tracking; `order_logic.py` still has the availability placeholder. |
 | Item in several categories | `docs/ITEM_MULTI_CATEGORY_REQUEST.md` | No `category_ids`; an item has one `category_id`. |
 | Shared customization group library | `docs/new/CUSTOMIZATION_GROUP_LIBRARY_REQUEST.md` | Groups are still embedded per item. |

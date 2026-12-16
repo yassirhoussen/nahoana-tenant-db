@@ -26,7 +26,7 @@ Answer these before or during the phase, then move each one into the table above
 - The configuration checklist: [`../PROD_GO_LIVE_CONFIGURATION.md`](../PROD_GO_LIVE_CONFIGURATION.md) (every Lambda, environment, IAM, DynamoDB, SES and CloudWatch change, with the state read from prod on 2026-12-14).
 
 - The go-live gate in the roadmap: Phases 1, 2, 3, 4 and 6, plus suspend and key rotation from Phase 7.
-- **The handler pass** (owner, 2026-12-09; proposed to run before this phase, decision S4): review all API code and port every handler to one schema and template, including the `BaseHandler`. Specs: [`../new/API_HANDLER_STANDARD.md`](../new/API_HANDLER_STANDARD.md), [`../new/BASE_HANDLER_SPEC.md`](../new/BASE_HANDLER_SPEC.md); work list: [`../HANDLER_UPDATE_BACKLOG.md`](../HANDLER_UPDATE_BACKLOG.md). The first external tenant should never see the old routes.
+- **The handler pass** (done 2026-12-14; owner, 2026-12-09; proposed to run before this phase, decision S4): review all API code and port every handler to one schema and template, including the `BaseHandler`. Specs: [`../new/API_HANDLER_STANDARD.md`](../new/API_HANDLER_STANDARD.md), [`../new/BASE_HANDLER_SPEC.md`](../new/BASE_HANDLER_SPEC.md); work list: [`../HANDLER_UPDATE_BACKLOG.md`](../HANDLER_UPDATE_BACKLOG.md). The first external tenant should never see the old routes.
 
 ## Decisions made while building
 

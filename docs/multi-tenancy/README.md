@@ -15,7 +15,7 @@ here says **what happened**:
 | 2 | [Settings and branding](PHASE_02_SETTINGS_AND_BRANDING.md) | Done 2026-12-07 (follow-ups open) | 0 |
 | 3 | [Provisioning and test environment](PHASE_03_PROVISIONING_AND_TEST_ENV.md) | Done 2026-12-08 (prod role policy before first prod deploy) | 0 |
 | 4 | [Staff auth for the shared admin console](PHASE_04_STAFF_AUTH_SHARED_CONSOLE.md) | Built and tested offline 2026-12-09 (not deployed; 4 open questions) | 4 |
-| 4B | [Audit log](PHASE_04B_AUDIT_LOG.md) | Built and tested offline, not deployed; some events wait for the handler pass | 5 |
+| 4B | [Audit log](PHASE_04B_AUDIT_LOG.md) | Built and tested offline, not deployed; events for every write wired in the handler pass (2026-12-14) | 5 |
 | 5 | [Localization](PHASE_05_LOCALIZATION.md) | Built and tested offline 2026-12-14 (time zone and distance units left) | 0 |
 | 6 | [Observability and limits](PHASE_06_OBSERVABILITY_AND_LIMITS.md) | Built and tested offline 2026-12-14 (alarms and dashboards not deployed; defaults to confirm) | 4 |
 | 7 | [Tenant lifecycle](PHASE_07_TENANT_LIFECYCLE.md) ([design: Nahoana as super-admin on every tenant](TENANT_LIFECYCLE_DESIGN.md)) | First part built (platform API, offboarding, caller recording); operator identity awaiting owner decisions | 4 |

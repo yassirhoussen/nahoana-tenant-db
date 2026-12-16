@@ -368,7 +368,7 @@ without its record, and activity that bypasses `nahoana-tenant-admin` is recorde
 - Unknown-tenant login attempts: a platform-level table, read with the platform key.
 - Retention (400 days, TTL) and volume: decided, see the phase record.
 
-**Status (2026-12-09):** built and tested offline for authentication, passwords, users, payments and audit access; orders, refunds, credit and tenant changes are wired in the handler pass.
+**Status (2026-12-09):** built and tested offline for authentication, passwords, users, payments and audit access; orders, refunds, credit and tenant changes were wired in the handler pass (done 2026-12-14, `AUDIT_COVERAGE_REQUEST.md`).
 
 **Exit criteria:** see `nahoana-tenant-admin/docs/AUDIT_LOG_BACKEND_REQUEST.md`
 (acceptance) and the phase record.
@@ -489,7 +489,7 @@ records actually created per tenant.
 
 **Goal:** a real external business is live.
 
-**Before this phase: the handler pass** (review of all API code, every handler ported to one schema and template, `BaseHandler` implemented). Specs: [`new/API_HANDLER_STANDARD.md`](new/API_HANDLER_STANDARD.md), [`new/BASE_HANDLER_SPEC.md`](new/BASE_HANDLER_SPEC.md); work list: [`HANDLER_UPDATE_BACKLOG.md`](HANDLER_UPDATE_BACKLOG.md).
+**Before this phase: the handler pass (done 2026-12-14)** (review of all API code, every handler ported to one schema and template, `BaseHandler` implemented). Specs: [`new/API_HANDLER_STANDARD.md`](new/API_HANDLER_STANDARD.md), [`new/BASE_HANDLER_SPEC.md`](new/BASE_HANDLER_SPEC.md); work list: [`HANDLER_UPDATE_BACKLOG.md`](HANDLER_UPDATE_BACKLOG.md).
 
 **Scope:** a go-live runbook (`docs/RUNBOOK_TENANT_GO_LIVE.md`) covering:
 - prod deploy

@@ -1,6 +1,6 @@
 # BaseHandler specification (DRAFT, to be implemented in the handler pass)
 
-**Status:** `BaseHandler` is built (`src/handlers/base_handler.py`) and clients, invoices and payments are ported (2026-12-14). The rest of the handlers are ported in the handler pass; specification dated 2026-12-09. Originally: implemented when all handlers are
+**Status:** `BaseHandler` is built (`src/handlers/base_handler.py`) and every handler was ported in the handler pass (2026-12-14, `HANDLER_UPDATE_BACKLOG.md`); specification dated 2026-12-09. Originally: implemented when all handlers are
 reviewed and ported (the **handler pass**), after the last functional phase and before Phase 9
 ([`../HANDLER_UPDATE_BACKLOG.md`](../HANDLER_UPDATE_BACKLOG.md)).
 **Companion to:** [`API_HANDLER_STANDARD.md`](API_HANDLER_STANDARD.md) (the contract and the template;
