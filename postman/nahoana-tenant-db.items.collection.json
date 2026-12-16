@@ -2,7 +2,7 @@
   "info": {
     "name": "nahoana-tenant-db: items (BaseHandler)",
     "_postman_id": "a5975f6d-6d54-5df1-a6b7-d23c2ee64292",
-    "description": "Create an item, read it every way, update it, add an option, soft-delete it. See docs/HOWTO/HOWTO_POSTMAN.md.",
+    "description": "Create an item, read it every way, update it, add an option, soft-delete it. Folder 3b (several categories) needs the tenant's `multi_category` feature on: with it off those requests answer 403 FEATURE_DISABLED. See docs/HOWTO/HOWTO_POSTMAN.md.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [

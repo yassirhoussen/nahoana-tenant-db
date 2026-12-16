@@ -102,6 +102,8 @@
           "prep_sheet": true,
           "order_calendar": true,
           "sort_order": true,
+          "multi_category": true,
+          "shared_customization_groups": true,
           "order_self_service_mode": "pay_only"
         },
         "partial_payment": {
@@ -234,6 +236,8 @@
           "prep_sheet": true,
           "order_calendar": true,
           "sort_order": true,
+          "multi_category": true,
+          "shared_customization_groups": true,
           "order_self_service_mode": "pay_only"
         },
         "partial_payment": {
@@ -366,6 +370,8 @@
           "prep_sheet": true,
           "order_calendar": true,
           "sort_order": true,
+          "multi_category": true,
+          "shared_customization_groups": true,
           "order_self_service_mode": "pay_only"
         },
         "partial_payment": {

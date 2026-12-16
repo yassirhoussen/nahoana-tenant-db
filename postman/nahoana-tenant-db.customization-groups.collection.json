@@ -2,7 +2,7 @@
   "info": {
     "name": "nahoana-tenant-db: customization group library (BaseHandler)",
     "_postman_id": "9da3d64c-dbad-5fee-8b93-108d79360ac8",
-    "description": "A group is created once and linked to many items (or to one option of an item). Needs the tenant's `customization` feature switched on. See docs/HOWTO/HOWTO_POSTMAN.md.",
+    "description": "A group is created once and linked to many items (or to one option of an item, or to a whole category). Needs the tenant's `customization` feature on; linking one group to a second item or category also needs `shared_customization_groups` on (otherwise 403 FEATURE_DISABLED), and putting the item in a second category needs `multi_category`. See docs/HOWTO/HOWTO_POSTMAN.md.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [

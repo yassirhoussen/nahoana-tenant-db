@@ -8,8 +8,9 @@ def build():
              "choices": [{"name": "Madagascar Vanilla"}, {"name": "Strawberry", "price_modifier": "0.50"}]}
     return collection(
         "nahoana-tenant-db: customization group library (BaseHandler)",
-        "A group is created once and linked to many items (or to one option of an item). Needs the tenant's `customization` "
-        "feature switched on. See docs/HOWTO/HOWTO_POSTMAN.md.",
+        "A group is created once and linked to many items (or to one option of an item, or to a whole category). Needs the tenant's "
+        "`customization` feature on; linking one group to a second item or category also needs `shared_customization_groups` on "
+        "(otherwise 403 FEATURE_DISABLED), and putting the item in a second category needs `multi_category`. See docs/HOWTO/HOWTO_POSTMAN.md.",
         {"group_id": "", "copy_id": "", "item_id": "", "option_id": "", "etag": "", "category_id": ""},
         c["health"],
         folder(

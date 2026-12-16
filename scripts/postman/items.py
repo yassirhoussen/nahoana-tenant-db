@@ -8,7 +8,7 @@ def build():
             "is_front_visible": True, "is_taxable": True}
     return collection(
         "nahoana-tenant-db: items (BaseHandler)",
-        "Create an item, read it every way, update it, add an option, soft-delete it. See docs/HOWTO/HOWTO_POSTMAN.md.",
+        "Create an item, read it every way, update it, add an option, soft-delete it. Folder 3b (several categories) needs the tenant's `multi_category` feature on: with it off those requests answer 403 FEATURE_DISABLED. See docs/HOWTO/HOWTO_POSTMAN.md.",
         {"item_id": "", "sku": "", "etag": "", "category_id": "", "category_id_2": ""},
         c["health"],
         folder(

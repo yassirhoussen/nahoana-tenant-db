@@ -20,12 +20,12 @@ to the test Lambda's URL with an API key.
 | `nahoana-tenant-db.payments.collection.json` | Payments (generated): create, reads, refunds, cancel/fail, store credit. Needs orders (section 6). |
 | `nahoana-tenant-db.orders.collection.json` | Orders (generated): create (tip line, no catalogue needed), reads, storefront token, edit, status, link token, cancel. |
 | `nahoana-tenant-db.preorders.collection.json` | Preorders (generated): client + order in one call, identity rule, the read-back with the token. |
-| `nahoana-tenant-db.items.collection.json` | Items (generated): create, reads, aliases, update, soft delete. |
+| `nahoana-tenant-db.items.collection.json` | Items (generated): create, reads, aliases, update, several categories (needs `multi_category`), soft delete. |
 | `nahoana-tenant-db.stats.collection.json` | Analytics (generated): dashboard, revenue, the order statistics. |
 | `nahoana-tenant-db.notifications.collection.json` | Inquiries (generated): storefront submit, staff inbox, status. |
 | `nahoana-tenant-db.pay-link.collection.json` | Pay links (generated): mint, payer's page, pay once. Needs an order (section 6). |
 | `nahoana-tenant-db.auth.collection.json` | Staff authentication (generated): sign in (with MFA), refresh, logout, password reset, refused cases. See [HOWTO_STAFF_AUTHENTICATION.md](HOWTO_STAFF_AUTHENTICATION.md). |
-| `nahoana-tenant-db.customization-groups.collection.json` | Customization group library (generated): create, read, update, link to an item and to one option, usage, duplicate, soft delete. The tenant's `customization` feature must be on. |
+| `nahoana-tenant-db.customization-groups.collection.json` | Customization group library (generated): create, read, update, link to an item and to one option, usage, duplicate, soft delete. The tenant's `customization` feature must be on; sharing one group (second item, or a category) needs `shared_customization_groups`. |
 | `nahoana-tenant-db.users.collection.json` | Staff users (generated): create, list, change role / MFA / status, unlock, end sessions, delete. |
 | `nahoana-tenant-db.audit.collection.json` | Audit log (generated): tenant events and CSV export (SUPER_ADMIN bearer), platform events (platform key). |
 | `nahoana-tenant-db.tenants.collection.json` | Workspace info (generated): public branding by slug, current workspace settings. |

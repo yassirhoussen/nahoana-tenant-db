@@ -237,7 +237,8 @@
                 "current"
               ],
               "query": []
-            }
+            },
+            "description": "`features` lists the switches, among them `multi_category` and `shared_customization_groups` (both off unless the tenant has them on)."
           },
           "event": [
             {
@@ -245,7 +246,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"status is 200\", function () { pm.expect([200]).to.include(pm.response.code); });"
+                  "pm.test(\"status is 200\", function () { pm.expect([200]).to.include(pm.response.code); });",
+                  "pm.test(\"features carry the two sharing switches\", function () { const f = pm.response.json().data.features; pm.expect(f).to.have.property(\"multi_category\"); pm.expect(f).to.have.property(\"shared_customization_groups\"); });"
                 ]
               }
             }

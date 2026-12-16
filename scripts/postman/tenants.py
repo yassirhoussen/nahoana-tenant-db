@@ -18,7 +18,9 @@ def build():
         folder(
             "2. Current workspace (staff session)",
             c["login"],
-            req("Current workspace: settings, features, store", "GET", "/api/tenants/current", key="console_key", bearer=True, expect=200),
+            req("Current workspace: settings, features, store", "GET", "/api/tenants/current", key="console_key", bearer=True, expect=200,
+                desc="`features` lists the switches, among them `multi_category` and `shared_customization_groups` (both off unless the tenant has them on).",
+                tests=["pm.test(\"features carry the two sharing switches\", function () { const f = pm.response.json().data.features; pm.expect(f).to.have.property(\"multi_category\"); pm.expect(f).to.have.property(\"shared_customization_groups\"); });"]),
             req("Current workspace, admin key", "GET", "/api/tenants/current", expect=200),
         ),
     )
