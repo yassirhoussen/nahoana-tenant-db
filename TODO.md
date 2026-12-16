@@ -21,6 +21,7 @@ Phases come from `docs/MULTI_TENANCY_ROADMAP.md`, which holds the scope and exit
 - `[missing]` Phase 6 (limits, logs, metrics: built, tested offline and live on the test function, **not deployed to prod**): owner to confirm the default numbers (6.Q1), the alarm recipients (6.Q2), log retention (6.Q3) and prod reserved concurrency (6.Q4); apply `deploy/cloudwatch/alarms.yaml` (needs an SNS topic); copy `API_CONTRACT.md` (7.23) to the consumer repos. Dashboard per tenant and Lambda concurrency isolation: `docs/FUTURE_RELEASES.md`.
 - `[missing]` Phase 7 (tenant lifecycle: built, tested offline, **not deployed**): get the front end and admin console to validate key rotation (checklist in the Phase 7 doc); copy `API_CONTRACT.md` 7.24 to 7.30 to the consumer repos. Deferred items (PITR, restore, migration runner, API tenant creation): `docs/FUTURE_RELEASES.md`. Record: `docs/multi-tenancy/PHASE_07_TENANT_LIFECYCLE.md`.
 - `[future]` Phase 8: usage metering moves to its own repo and Lambda, with its own analysis; nothing to build here. `docs/FUTURE_RELEASES.md`, `docs/multi-tenancy/PHASE_08_USAGE_METERING.md`.
+- `[missing]` Port `src/handlers/user_management.py` (484 lines, plain Blueprint, 9 broad `except Exception`, 3 bare `get_json`) to `BaseHandler` / `NhBlueprint` with schemas: the last handler off the standard (`docs/HANDLER_UPDATE_BACKLOG.md`, section A).
 - `[missing]` Phase 9: first production tenant (go-live runbook and gate)
 - `[missing]` Phase 10: Sweet Vanilla migration
 - `[missing]` **Copy `API_CONTRACT.md` to `nahoana-core-front`** per the API Contract Sync rule. __BACKLOG__: deferred by the owner on 2026-12-07 until setup is complete (Phase 1 record, 1.4). The owner applies it in that repo.
@@ -133,13 +134,9 @@ Payment provider webhooks (Square, Helcim) should live in their own Lambda, isol
 
 ## API Ideas — Operations & Staff-Facing
 
-### Inventory & Stock Tracking (BUILT 2026-12-16, see `docs/INVENTORY_MANAGEMENT_REQUEST.md`; the text below is the original idea)
-Items currently have no stock count. Add `stock_quantity` to the `Item` model and expose:
-
-- `POST /api/items/<id>/stock/adjust` — adjust stock with a reason (`restock`, `sale`, `waste`, `manual`). Append to an audit log.
-- `GET /api/items/low-stock?threshold=N` — list items at or below threshold.
-- Decrement stock automatically when an order moves to `Confirmed`.
-- Pairs with the waitlist/sold-out idea below and the sales report digest.
+### Inventory & Stock Tracking (BUILT 2026-12-16)
+Built: ledger, order sync, atomic blocking, stale-draft release, stock counts with discrepancy sign-off (`docs/INVENTORY_MANAGEMENT_REQUEST.md`, `docs/INVENTORY_STOCK_COUNT_REQUEST.md`, contract 7.39 and 7.40).
+Left: `[missing]` a scheduled trigger for `POST /api/orders/release-stale-drafts`; `[missing]` write the opening count in the item's own transaction; `[idea]` per-option availability, a console stock report page, waitlist for sold-out items. Details: `docs/FUTURE_RELEASES.md`.
 
 ### [idea] Prep Queue / Kitchen View
 A lightweight endpoint for the production floor, separate from the full order management flow.
@@ -213,4 +210,4 @@ Extend `GET /api/stats/` with customer lifecycle metrics:
 ### [idea] Discount Effectiveness Analytics
 `GET /api/discounts/<id>/analytics` — redemption count, total revenue influenced, average order size with vs. without the discount, and net margin impact (revenue gained vs. discount cost). Discounts are currently applied but never measured.
 
-- **Customization library deploy (2026-12-16):** run `POST /api/platform/setup-db` on test then prod before deploying (creates `CustomizationGroups`); run `scripts/add_gsi.py` for `DeliveryDateIndex` on prod `Orders`; copy `API_CONTRACT.md` 7.31–7.33 to the consumer repos. Phase 2 (category-level groups) is in `docs/FUTURE_RELEASES.md`.
+- **Customization library deploy (2026-12-16):** run `POST /api/platform/setup-db` on test then prod before deploying (creates `CustomizationGroups`); run `scripts/add_gsi.py` for `DeliveryDateIndex` on prod `Orders`; copy `API_CONTRACT.md` 7.31–7.40 to the consumer repos; run setup-db for `StockMovements` and `StockCounts` too. Phase 2 (category-level groups) is in `docs/FUTURE_RELEASES.md`.

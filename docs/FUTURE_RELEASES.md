@@ -58,7 +58,7 @@ The product ideas inherited from `sw-db-lambda` (inventory, reporting, loyalty, 
 
 ## Inherited designs and requests not built (reviewed 2026-12-15)
 
-Built 2026-12-16 and removed from this list: inventory management (`docs/INVENTORY_MANAGEMENT_REQUEST.md`; left for later: per-option availability, expiry of stock held by abandoned drafts, an atomic block on insufficient stock, the console's report page), partial-payment schedule (due dates and reminders stay for the worker repo), item in several categories, customization groups at category level (`docs/ITEM_MULTI_CATEGORY_REQUEST.md`, `docs/new/CUSTOMIZATION_GROUP_LIBRARY_REQUEST.md`).
+Built 2026-12-16 and removed from this list: inventory management (`docs/INVENTORY_MANAGEMENT_REQUEST.md`; stock counts with sign-off, the atomic block and the stale-draft release followed on 2026-12-16 in `docs/INVENTORY_STOCK_COUNT_REQUEST.md`; left for later: per-option availability, a scheduled trigger for the stale-draft release, writing the opening count in the item's own transaction, the console's report page), partial-payment schedule (due dates and reminders stay for the worker repo), item in several categories, customization groups at category level (`docs/ITEM_MULTI_CATEGORY_REQUEST.md`, `docs/new/CUSTOMIZATION_GROUP_LIBRARY_REQUEST.md`).
 
 Found by comparing the docs inherited from `sw-db-lambda` with the code. None has code in this repo.
 

@@ -58,11 +58,15 @@ def _check_movement(movement_type, delta, reason, order_id, user_id):
         raise ValidationFailed("a movement carries an order_id (sale, return) or a user_id (manual), never both and never neither")
 
 
-def record(item_id, option_id, movement_type, delta, *, reason=None, order_id=None, user_id=None, enforce_block=False):
+def record(item_id, option_id, movement_type, delta, *, reason=None, order_id=None, user_id=None, enforce_block=False,
+           count_id=None, with_movement=None):
     """
     Write one movement and update the option's quantity_on_hand atomically. Returns (movement, quantity_on_hand,
     low_stock_alert_triggered). The ledger never refuses a negative balance (it records what happened); `enforce_block`
-    (an order pre-flight only) refuses a sale that would take the count below zero when the tenant blocks on insufficient stock.
+    (an order pre-flight only) refuses a sale that would take the count below zero when the tenant blocks on insufficient stock:
+    the check runs on the count read for this very write, which is saved only if still unchanged, so it is atomic.
+    `with_movement(movement)`, when given, returns the transaction op (or a list of them) written together with the movement (a stock
+    count's sign-off saves the count's line and its audit event in the same transaction); it is called again on every retry.
     """
     ensure_feature("inventory", "Inventory management is not enabled for this workspace")
     _check_movement(movement_type, delta, reason, order_id, user_id)
@@ -78,12 +82,18 @@ def record(item_id, option_id, movement_type, delta, *, reason=None, order_id=No
         before = option.quantity_on_hand or 0
         after = before + delta
         if enforce_block and after < 0:
-            raise AppError(f"Not enough stock: {before} on hand", 409, ErrorCode.INSUFFICIENT_STOCK, data={"on_hand": before})
+            raise AppError(f"Not enough stock for {option.name or option_id}: {before} on hand", 409, ErrorCode.INSUFFICIENT_STOCK,
+                           data={"short": [{"item_id": item_id, "option_id": option_id, "option_name": option.name,
+                                            "requested_more": -delta, "on_hand": before}]})
         option.quantity_on_hand = after
         movement = StockMovement(item_id=item_id, option_id=option_id, movement_type=movement_type, delta=delta,
-                                 resulting_balance=after, reason=(reason or "").strip() or None, order_id=order_id, user_id=user_id)
+                                 resulting_balance=after, reason=(reason or "").strip() or None, order_id=order_id, user_id=user_id, count_id=count_id)
         stored = item.updated_at.isoformat()
-        if ItemDAO.save_if_unchanged(item, stored, ("put", StockMovement, movement, None)) is not None:
+        ops = [("put", StockMovement, movement, None)]
+        if with_movement is not None:
+            more = with_movement(movement)
+            ops.extend(more if isinstance(more, list) else [more])
+        if ItemDAO.save_if_unchanged(item, stored, *ops) is not None:
             triggered = _crossed(option, before, after)
             if triggered:
                 _alert(item, option, after)
@@ -179,6 +189,31 @@ def check_stock(order_id, items) -> None:
                        409, ErrorCode.INSUFFICIENT_STOCK, data={"short": short})
 
 
+def _apply(order_id, wanted, *, enforce_block=False, problems=None) -> None:
+    """
+    Write the sale / return rows that bring the ledger from what `order_id` holds to `wanted`. With `problems` (a list) a row that fails
+    is reported there and the rest still go; without it the first failure is raised. With `enforce_block` a sale that would take the
+    count below zero is refused atomically (409 INSUFFICIENT_STOCK).
+    """
+    sold = _sold(order_id)
+    keys = sorted(set(wanted) | set(sold))
+    tracked = _tracked(keys)
+    for key in keys:
+        if key not in tracked:
+            continue           # not tracked (any more): no stock to move
+        diff = wanted.get(key, 0) - sold.get(key, 0)
+        if diff == 0:
+            continue
+        try:
+            record(key[0], key[1], StockMovementType.SALE if diff > 0 else StockMovementType.RETURN, -diff, order_id=order_id,
+                   enforce_block=enforce_block and diff > 0)
+        except Exception as e:  # noqa: BLE001
+            if problems is None:
+                raise
+            problems.append({"item_id": key[0], "option_id": key[1], "error": str(e)})
+            logger.error("stock sync failed for order %s, %s/%s: %s", order_id, key[0], key[1], e, exc_info=True)
+
+
 def sync_order(order) -> list:
     """
     Make the ledger say what `order` now holds. Call it after any save of the order. Returns the problems it met (each also logged
@@ -188,26 +223,51 @@ def sync_order(order) -> list:
         return []
     problems = []
     try:
-        wanted, sold = _wanted(order.orderItems, order.status), _sold(order.order_id)
-        keys = sorted(set(wanted) | set(sold))
-        tracked = _tracked(keys)
-        for key in keys:
-            if key not in tracked:
-                continue           # not tracked (any more): no stock to move
-            diff = wanted.get(key, 0) - sold.get(key, 0)
-            if diff == 0:
-                continue
-            try:
-                record(key[0], key[1], StockMovementType.SALE if diff > 0 else StockMovementType.RETURN, -diff, order_id=order.order_id)
-            except Exception as e:  # noqa: BLE001
-                problems.append({"item_id": key[0], "option_id": key[1], "error": str(e)})
-                logger.error("stock sync failed for order %s, %s/%s: %s", order.order_id, key[0], key[1], e, exc_info=True)
+        _apply(order.order_id, _wanted(order.orderItems, order.status), problems=problems)
     except Exception as e:  # noqa: BLE001
         problems.append({"error": str(e)})
         logger.error("stock sync failed for order %s: %s", order.order_id, e, exc_info=True)
     if problems:
         metrics.emit("InventorySyncFailed")
     return problems
+
+
+def _blocking() -> bool:
+    return feature_enabled("inventory") and bool(current_settings().inventory.block_on_insufficient_stock)
+
+
+def reserve(order, previous=None) -> None:
+    """
+    With `inventory.block_on_insufficient_stock`, take the order's stock BEFORE the order is saved, each unit check atomic with its write
+    (409 INSUFFICIENT_STOCK when the count would go below zero). `previous` is `(items, status)` the order is stored with, None for a
+    new order. If anything is refused the ledger is put back to `previous` and the error is raised; if the order save then fails,
+    the caller calls `release()`. Without blocking this does nothing: the post-save `sync_order` does the work. Two orders racing for
+    the last unit: the second one's write sees the first's count and is refused.
+    """
+    if not _blocking():
+        return
+    check_stock(order.order_id, order.orderItems)           # the friendly message: every short line at once (not the guard)
+    try:
+        _apply(order.order_id, _wanted(order.orderItems, order.status), enforce_block=True)
+    except Exception:
+        release(order.order_id, previous)
+        raise
+
+
+def release(order_id, previous=None) -> None:
+    """Put the ledger back to what the order was stored with (`(items, status)`), or to nothing for an order that was never saved."""
+    if not _blocking():
+        return
+    try:
+        _apply(order_id, _wanted(*previous) if previous else {})
+    except Exception as e:  # noqa: BLE001
+        logger.error("could not put stock back for order %s: %s", order_id, e, exc_info=True)
+        metrics.emit("InventorySyncFailed")
+
+
+def holds_stock(order_id) -> int:
+    """Units of tracked stock the ledger says this order holds."""
+    return sum(q for q in _sold(order_id).values() if q > 0)
 
 
 # ----- the item form: turning tracking on needs an opening count -------------------------------------------------------

@@ -2,113 +2,14 @@
 
 ## Resume here
 
-**Update (2026-12-16, later):** inventory management built (tenant flag `features.inventory`, `settings.inventory`, ledger table `StockMovements`, order sync, routes, contract 7.39; `docs/INVENTORY_MANAGEMENT_REQUEST.md`, guide `docs/INVENTORY_MANAGEMENT_INTEGRATION_GUIDE.md`, `tests/test_inventory.py`, Postman `inventory`). Before deploy: `setup-db` (creates `StockMovements`); copy `API_CONTRACT.md` 7.31–7.39 to the consumer repos.
+**State (2026-12-16).** Condensed from the older per-day notes (they stay in git history). Everything below is built and tested offline on moto; nothing is
+deployed to prod. The full suite is `for t in tests/test_*.py` with the scratchpad venv interpreter.
 
-**Update (2026-12-16):** customization group library phase 1 built (unpushed local commit): own table `CustomizationGroups`, links on items and options, `Item.customization_groups` no longer stored (inline payload converted to library groups; migration script removed), contract 7.32 and 7.33. Four new Postman collections (customization-groups, users, audit, tenants; `python3 scripts/build_postman.py`, offline check `tests/test_postman_collections.py`). Before deploy: `setup-db` on test then prod (creates `CustomizationGroups`); `scripts/add_gsi.py` for `DeliveryDateIndex` on prod `Orders`; copy `API_CONTRACT.md` 7.31–7.33 to the consumer repos. Then built (unpushed until committed): item in several categories (`Item.extra_categories`, `category_ids`, contract 7.34) and library phase 2 (`Category.customization_group_ids`, item exclusions); tests `tests/test_item_multi_category.py`. Then the partial-payment schedule (`payment_schedule`, prep gate, min order value; contract 7.36; `tests/test_payment_schedule.py`). Due dates and overdue on the schedule (flag `payment_due_dates`, contract 7.37); reminder cron job in `docs/FUTURE_RELEASES.md`; payment intent built (contract 7.38; `POST /api/pay-link/<id>/intent`, flagged-for-review payments, `partial_payment.intent_rule`; `tests/test_payment_intent.py`), shop front still has to adopt it. Next design: inventory (`docs/FUTURE_RELEASES.md`).
-
-**Update (2026-12-13):** tenant provisioning is one command: `scripts/provision_all.py` (tenant + keys + users from
-`deploy/tenants/*.json`; missing keys generated with hex-128 strength and recorded in `tenants.keys.json`; a tenant with no
-users gets the default master user `yha`, SUPER_ADMIN, mfa email). Guide with every field: `docs/HOWTO/HOWTO_CREATE_TENANT.md`.
-Category API verified live on the test function (alpha/beta). Still open: live check scripts read `.tenant-keys/` not the keys JSON;
-API_CONTRACT.md copy to the consumer repos; nothing committed.
-
-**Owner rule (2026-12-09):** no customer yet, so handlers may be left broken. Each phase flags the handlers it leaves un-updated in `docs/HANDLER_UPDATE_BACKLOG.md`; all are updated together after the last phase (proposed: before Phase 9) to one new API schema and handler template, drafted in `docs/new/API_HANDLER_STANDARD.md` (owner decisions S1-S6 pending), with the `BaseHandler` class specified in `docs/new/BASE_HANDLER_SPEC.md` (S7, implemented in that pass).
-
-**Update (2026-12-09):** Phase 4 steps 4.1–4.7 are built and tested offline
-(12 suites pass on moto); step 4.1 is committed (`3ccb240`), the rest is
-uncommitted. Nothing deployed. Resume at `docs/multi-tenancy/PHASE_04_STAFF_AUTH_SHARED_CONSOLE.md`
-(decisions 4.D5–4.D12, open questions 4.Q6 and 4.Q10–4.Q12) and the Phase 4
-follow-up line in `TODO.md` (deploy checklist: setup-db, backfill, slugs, IAM,
-`X_API_KEY_CONSOLE`). Next: commit when the owner asks; send
-`nahoana-tenant-admin/docs/NAHOANA_TENANT_DB_REQUIREMENTS_FOR_ADMIN.md` (updated)
-for the confirmations; live checks on the test function; then Phase 4B (audit
-log) or 5.
-
-**Project state (2026-12-07):** Phases 0 (seed), 1 (tenant foundation) and
-**2 (tenant settings and branding)** are done and pushed to `main`
-(Phases 0–1: `9f6ecf7`, `f5e2e1b`; Phase 2: `181f98e`).
-Phase 1: API key → tenant, `tenant_id` stamped and checked on every
-record (and visible on the models). **Phase 3 preliminary change built
-(uncommitted):** all tenants share each table, `tenant_id` is in every
-key, 12-character IDs, per-tenant cache dictionaries (Phase 3 record 3.D5). Phase 2: business
-values are per-tenant settings, per-tenant email sender and branding,
-per-tenant token keys, per-tenant storefront routes and cache TTL, typed
-models, DAO tenant guard, escaped email HTML. All six suites pass offline
-(moto). Nothing deployed.
-
-**What this repo is:** the multi-tenant backend for Nahoana customers, forked
-from Sweet Vanilla's `sw-db-lambda` @ `e180593`. Design:
-`docs/MULTI_TENANCY_REQUEST.md`.
-
-**Decisions (owner, 2026-12-07):**
-1. Multi-tenancy model: **one shared Lambda, shared tables.** The API key
-   identifies the tenant; every record carries `tenant_id`, which becomes
-   part of each model's primary key. (Clarified 2026-12-07, Phase 3 record
-   3.8: tables per tenant was never the intent. Built in 3.D5.)
-2. Scale: 2–10 tenants in 12 months, onboarded by us (provisioning by script,
-   no self-serve).
-3. **Do not change `sw-db-lambda`.** Build multi-tenancy in this new repo,
-   forked from it, rather than from scratch.
-4. Sweet Vanilla migrates onto this backend **later, once proven**. Keep
-   payloads, token formats, platform env var names and base table names
-   compatible (business env vars became tenant settings in Phase 2).
-5. Repo: `nahoana-tenant-db`, local path `nahoana-tenants/nahoana-tenant-db`,
-   next to `nahoana-core-front`.
-6. **Records carry `tenant_id`**, stamped on write and checked on every read,
-   in addition to `tenant_id` being part of every key (two independent
-   barriers).
-7. **One shared admin console** for all tenants. Staff log in to a tenant
-   and get a tenant-scoped staff session; roles are enforced by the backend.
-8. The roadmap covers tenant lifecycle, usage metering, observability and
-   noisy-neighbour limits, and localization. Phases 0–10 are in
-   `docs/MULTI_TENANCY_ROADMAP.md`.
-
-**Standing rules:** see the "This repository" section of `CLAUDE.md`. In
-short:
-- never touch Sweet Vanilla resources
-- don't edit `sw-db-lambda`; log upstream fixes in `PORTING.md`
-- record decisions here and in `TODO.md` as they happen
-- never commit AWS identifiers or secrets
-
-**AWS (2026-12-07):** the owner created the prod Lambda for this repo in the
-**same AWS account and region as Sweet Vanilla's `sw-db-lambda`**. This
-settles the AWS-account open decision. The identifiers are only in the
-git-ignored `.deploy.env`.
-
-Its state when checked (console defaults, nothing deployed):
-- the handler is the console default, not `quart_app.handler`
-- 128 MB memory and a 3 s timeout
-- a different Python runtime from `sw-db-lambda`
-- no env vars
-- the role has CloudWatch Logs only, with no DynamoDB or SES access
-- public Function URL (the app's API-key check is the gate)
-- **test function** created by the owner the same day: 512 MB, 900 s
-  timeout, reserved concurrency 2. Like prod, it still has the console's
-  default handler and Python runtime, no env vars, and a Logs-only role.
-
-**Table naming (owner rule, 2026-12-07):** every table of the prod Lambda
-starts with `nh_`, every table of the test Lambda with `nh_test_`
-(`TABLE_PREFIX`). In production the app refuses to start otherwise, so
-Sweet Vanilla's unprefixed tables in the shared account are unreachable.
-IAM should grant `nh_*` (prod, with a deny on `nh_test_*`) and `nh_test_*`
-(test) only (3.Q2).
-
-**Open questions:** numbered per phase in `docs/multi-tenancy/` (index:
-`docs/multi-tenancy/README.md`). The next phase's questions (Phase 3: 3.Q2–Q5) need
-answers before that work.
-
-**Next action:**
-0. Phase 2 follow-ups, when the owner picks them up: the admin console
-   request items (feature flags, `TenantSlugs`, `config_version`,
-   `GET /api/tenants/current`).
-1. **Phase 3 done (2026-12-08).** The test function runs this code with
-   tenants `alpha` / `beta`; live isolation (4/4) and the exit check (30/30)
-   pass against it. Before the first prod deploy: the prod role policy and
-   prod env vars (TODO.md). Next phase per the roadmap: Phase 4 (staff auth
-   for the shared console) or Phase 6 (observability and limits); owner to
-   choose.
-2. Only after setup: copy `API_CONTRACT.md` to `nahoana-core-front`. This is
-   deferred by the owner (Phase 1 record, 1.4).
+- **What this repo is:** the multi-tenant backend for Nahoana customers, forked from Sweet Vanilla's `sw-db-lambda` @ `e180593`. Design `docs/MULTI_TENANCY_REQUEST.md`, phases `docs/MULTI_TENANCY_ROADMAP.md`. Phases 0 to 7 are built (tenant foundation, settings and branding, provisioning, staff auth and audit log, localization, limits and metrics, tenant lifecycle); Phase 8 (metering) belongs to its own repo; Phases 9 (first production tenant) and 10 (Sweet Vanilla migration) are not started.
+- **Built since then (contract 7.31 to 7.40):** customization group library, item in several categories, partial-payment schedule and due dates, payment intent (record and flag `needs_review`), **inventory** (ledger `StockMovements`, order sync, atomic blocking, stale-draft release, stock counts with discrepancy sign-off in `StockCounts`). Flags and their rules on one page: `docs/TENANT_FEATURE_FLAGS_REFERENCE.md` (checked by `tests/test_feature_flags_doc.py`).
+- **Before deploying this build:** run `setup-db` on every environment (creates `StockMovements`, `StockCounts`, `PaymentClaims`, `PayLinkConsumption`, `CustomizationGroups`, and so on; idempotent); copy `API_CONTRACT.md` (7.31 to 7.40) to the consumer repos (`nahoana-core-front`, admin console, shop front); the prod checklist is `docs/PROD_GO_LIVE_CONFIGURATION.md` and the `TODO.md` entry "Before the first deploy to the prod function".
+- **Open product follow-ups:** `docs/FUTURE_RELEASES.md` (payment reminders job, a scheduled trigger for the stale-draft release, opening count in the item's own transaction, metering repo). Handler leftovers: only `user_management.py` (`docs/HANDLER_UPDATE_BACKLOG.md`, section A).
+- **Owner rules still in force:** commit and push only when asked; commit messages end with the `Co-Authored-By` line; every contract change gets an `API_CONTRACT.md` revision row and the user copies the file to the consumer repos; `CLAUDE.md` is kept in step with docs and code; each non-trivial feature has a spec doc under `docs/`; no AWS identifiers or secrets in committed files.
 
 ## Session log
 

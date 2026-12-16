@@ -208,13 +208,35 @@ class StockMovementType:
     DAMAGED = "damaged"        # out, manual, needs a reason
     EXPIRED = "expired"        # out, manual, needs a reason
     ADJUSTMENT = "adjustment"  # either way, manual, needs a reason (stock-take corrections, the opening count)
+    WRITE_OFF = "write_off"    # out, manual, needs a reason: a shortage accepted as shrinkage with no better cause
+    THEFT = "theft"            # out, manual, needs a reason
 
     AUTOMATIC = (SALE, RETURN)
-    MANUAL = (RESTOCK, LOST, DAMAGED, EXPIRED, ADJUSTMENT)
+    MANUAL = (RESTOCK, LOST, DAMAGED, EXPIRED, WRITE_OFF, THEFT, ADJUSTMENT)
     ALL = AUTOMATIC + MANUAL
-    NEEDS_REASON = (LOST, DAMAGED, EXPIRED, ADJUSTMENT)
-    OUT = (SALE, LOST, DAMAGED, EXPIRED)      # delta must be negative
+    NEEDS_REASON = (LOST, DAMAGED, EXPIRED, WRITE_OFF, THEFT, ADJUSTMENT)
+    OUT = (SALE, LOST, DAMAGED, EXPIRED, WRITE_OFF, THEFT)      # delta must be negative
     IN = (RETURN, RESTOCK)                    # delta must be positive
+
+
+class CountDecision:
+    """What staff decide for one discrepancy of a stock count (src/business_logic/stock_count_logic.py)."""
+    WRITE_OFF = "write_off"                  # short: accepted as shrinkage
+    LOST = "lost"                            # short: lost
+    DAMAGED = "damaged"                      # short: damaged, thrown away
+    EXPIRED = "expired"                      # short: expired, thrown away
+    THEFT = "theft"                          # short: stolen
+    FOUND = "found"                          # over: stock turned up (adjustment in)
+    UNRECORDED_RESTOCK = "unrecorded_restock"  # over: a delivery nobody recorded (restock in)
+    COUNT_ERROR = "count_error"              # either: the count was wrong; the stock is not changed
+
+    SHORT = (WRITE_OFF, LOST, DAMAGED, EXPIRED, THEFT, COUNT_ERROR)
+    OVER = (FOUND, UNRECORDED_RESTOCK, COUNT_ERROR)
+    ALL = (WRITE_OFF, LOST, DAMAGED, EXPIRED, THEFT, FOUND, UNRECORDED_RESTOCK, COUNT_ERROR)
+    # the stock movement each decision writes (count_error writes none)
+    MOVEMENT = {WRITE_OFF: StockMovementType.WRITE_OFF, LOST: StockMovementType.LOST, DAMAGED: StockMovementType.DAMAGED,
+                EXPIRED: StockMovementType.EXPIRED, THEFT: StockMovementType.THEFT, FOUND: StockMovementType.ADJUSTMENT,
+                UNRECORDED_RESTOCK: StockMovementType.RESTOCK}
 
 
 class UserRole:

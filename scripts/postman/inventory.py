@@ -9,7 +9,7 @@ def build():
         "Needs the tenant's `inventory` feature on (otherwise every stock route is 403 FEATURE_DISABLED). Folder 1 creates an item with a tracked "
         "option (an opening count is required), folder 2 records manual movements, folder 3 shows an order taking and returning stock, folder 4 "
         "reads the ledger and low stock. `is_available` works with the feature off. See docs/INVENTORY_MANAGEMENT_INTEGRATION_GUIDE.md.",
-        {"item_id": "", "option_id": "", "movement_id": "", "client_id": "", "order_id": "", "stock_order_id": ""},
+        {"item_id": "", "option_id": "", "movement_id": "", "client_id": "", "order_id": "", "stock_order_id": "", "count_id": ""},
         c["health"],
         folder(
             "1. A tracked option",
@@ -65,7 +65,23 @@ def build():
             req("The storefront key has no access (403)", "GET", "/api/inventory/stock-movements/list", key="ecom_key", expect=403),
         ),
         folder(
-            "5. Tenant isolation (the OTHER tenant's key)",
+            "5. Stock counts and sign-off",
+            req("Record a count: 9 found where 13 were expected (saves count_id)", "POST", "/api/inventory/counts/create", expect=201,
+                body={"note": "Postman count", "lines": [{"item_id": "{{item_id}}", "option_id": "{{option_id}}", "counted": 9}]},
+                save={"count_id": "data.count_id"},
+                tests=["pm.test(\"one open discrepancy of -4\", function () { var d = pm.response.json().data; pm.expect(d.status).to.eql(\"open\"); pm.expect(d.lines[0].variance).to.eql(-4); });"]),
+            req("The same option twice (400)", "POST", "/api/inventory/counts/create", expect=400,
+                body={"lines": [{"item_id": "{{item_id}}", "option_id": "{{option_id}}", "counted": 1}, {"item_id": "{{item_id}}", "option_id": "{{option_id}}", "counted": 2}]}),
+            req("Counting does not move stock (still 13)", "GET", "/api/items/id/{{item_id}}", expect=200,
+                tests=["pm.test(\"on hand is 13\", function () { pm.expect(pm.response.json().data.options[0].quantity_on_hand).to.eql(13); });"]),
+            req("Sign-off needs a signed-in staff user: the admin key is refused (403)", "POST", "/api/inventory/counts/resolve/{{count_id}}", expect=403,
+                body={"resolutions": [{"item_id": "{{item_id}}", "option_id": "{{option_id}}", "decision": "theft", "note": "till camera"}]}),
+            req("Open counts", "GET", "/api/inventory/counts/list", expect=200, query={"status": "open"}),
+            req("One count", "GET", "/api/inventory/counts/id/{{count_id}}", expect=200),
+            req("Stale drafts: dry run lists, changes nothing", "POST", "/api/orders/release-stale-drafts", expect=200, body={"dry_run": True}),
+        ),
+        folder(
+            "6. Tenant isolation (the OTHER tenant's key)",
             req("The other tenant has the feature off (403)", "GET", "/api/inventory/stock-movements/list", key="other_admin_key", expect=403),
         ),
     )

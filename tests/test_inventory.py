@@ -261,6 +261,7 @@ def check_settings():
     v = lambda **parts: TenantSettings.validate(parts, require_complete=False)
     assert v(features={"inventory": True}) == [] and v(features={"inventory": "maybe"})
     assert v(inventory={"block_on_insufficient_stock": True, "low_stock_alerts": True, "alert_email": "a@b.co", "low_stock_threshold_default": 3}) == []
+    assert v(inventory={"draft_hold_days": 7, "count_signoff_by_other": True}) == [] and v(inventory={"draft_hold_days": 0}) and v(inventory={"count_signoff_by_other": "x"})
     assert v(inventory={"alert_email": "nope"}) and v(inventory={"low_stock_threshold_default": -1}) and v(inventory={"surprise": 1})
     s = TenantSettings.from_dict({})
     assert s.features.inventory is False and s.inventory.block_on_insufficient_stock is False and s.inventory.low_stock_threshold_default == 5

@@ -62,7 +62,8 @@ stays fully editable. `?available=true|false` filters item lists (separate from 
 - Stock moves by itself: creating or editing an order takes or returns stock, cancelling gives it all back. **The console must not call any stock route for an order.**
 - Two new order errors to show: `422 ITEM_UNAVAILABLE` (an item with `is_available: false` was added; a line the order already holds is fine) and, only for tenants that block,
   `409 INSUFFICIENT_STOCK` with `data.short: [ { item_id, option_id, option_name, requested_more, on_hand } ]`: list what is short and let the user reduce the quantity.
-- Draft orders hold stock like any other. An abandoned draft keeps its stock until cancelled; offer staff a way to cancel old drafts.
+- Draft orders hold stock like any other. An abandoned draft keeps its stock until cancelled or until `POST /api/orders/release-stale-drafts` `{older_than_days?, dry_run?}` (MANAGER) cancels the ones untouched for `inventory.draft_hold_days`; offer it as a button (use `dry_run: true` first to show the list). Nothing calls it automatically.
+- **Stock counts** (`/api/inventory/counts`, see `docs/INVENTORY_STOCK_COUNT_REQUEST.md`): `POST /create` `{counted_at?, note?, lines: [{item_id, option_id, counted}]}` records who counted and when; the answer shows `expected`, `counted` and `variance` per line and `status: open` while a difference is undecided. Counting changes no stock. `POST /resolve/<count_id>` `{resolutions: [{item_id, option_id, decision, note}]}` signs a difference off and needs a **signed-in staff user** (MANAGER+, not the admin key; with `count_signoff_by_other` a different person than the counter). Short decisions: `write_off`, `lost`, `damaged`, `expired`, `theft`; over: `found`, `unrecorded_restock`; either: `count_error` (no stock change). Show only the decisions that fit the sign of the variance; the API refuses the others with `400`.
 
 ---
 
@@ -70,7 +71,7 @@ stays fully editable. `?available=true|false` filters item lists (separate from 
 
 - Item reads now carry `is_available` and, per option, `track_inventory`, `quantity_on_hand`, `low_stock_threshold`. Show a **"sold out" badge** instead of hiding an item whose
   `is_available` is false, and disable its add-to-cart. For a tracked option you may show `quantity_on_hand <= 0` as sold out and, if you wish, "only N left". Do not rely on the
-  count as a guarantee: the API's check is a pre-flight and a tenant may let stock go negative.
+  count as a guarantee: a tenant may let stock go negative. (For a tenant that blocks, the refusal is atomic: two simultaneous orders for the last unit cannot both succeed.)
 - Handle on order create / edit: `422` with `error_code: ITEM_UNAVAILABLE` ("this item just sold out", remove it from the cart) and `409` with `error_code: INSUFFICIENT_STOCK`
   (`data.short` says how many are left). Branch on `error_code`, not on the text.
 - The storefront key cannot read the stock routes or the ledger; only the item fields above.

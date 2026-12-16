@@ -38,7 +38,7 @@ class StockMovement(BaseModel):
     provisioned_throughput = None
 
     def __init__(self, item_id=None, option_id=None, movement_type=None, delta=0, resulting_balance=0, reason=None,
-                 order_id=None, user_id=None, movement_id=None, created_at=None, updated_at=None):
+                 order_id=None, user_id=None, movement_id=None, created_at=None, updated_at=None, count_id=None):
         # Owning tenant: always the request's tenant, never a payload value.
         self.tenant_id = self.current_tenant_id()
         self.movement_id = movement_id or self.generate_object_id()
@@ -50,6 +50,7 @@ class StockMovement(BaseModel):
         self.reason = reason or None
         self.order_id = order_id or None
         self.user_id = user_id or None
+        self.count_id = count_id or None            # the stock count whose sign-off wrote this row
         self.created_at = created_at or datetime.now()
         self.updated_at = updated_at or self.created_at
 
@@ -65,6 +66,7 @@ class StockMovement(BaseModel):
             "reason": self.reason,
             "order_id": self.order_id,
             "user_id": self.user_id,
+            "count_id": self.count_id,
             "created_at": utils.dt_to_iso(self.created_at) if isinstance(self.created_at, datetime) else self.created_at,
             "updated_at": utils.dt_to_iso(self.updated_at) if isinstance(self.updated_at, datetime) else self.updated_at,
         }
@@ -81,6 +83,6 @@ class StockMovement(BaseModel):
         return cls(
             movement_id=data.get("movement_id"), item_id=data.get("item_id"), option_id=data.get("option_id"),
             movement_type=data.get("movement_type"), delta=data.get("delta", 0), resulting_balance=data.get("resulting_balance", 0),
-            reason=data.get("reason"), order_id=data.get("order_id"), user_id=data.get("user_id"),
+            reason=data.get("reason"), order_id=data.get("order_id"), user_id=data.get("user_id"), count_id=data.get("count_id"),
             created_at=when(data.get("created_at")), updated_at=when(data.get("updated_at")),
         )

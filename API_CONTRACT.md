@@ -12,6 +12,7 @@
 
 | Version | Date | Author | Summary |
 |---|---|---|---|
+| 7.40 | 2026-12-16 | Romy Lai (yha) | **Inventory stock counts, atomic stock guard, stale-draft release** (`docs/INVENTORY_STOCK_COUNT_REQUEST.md`). New resource `/api/inventory/counts` (`POST /create`, `POST /resolve/<count_id>`, `GET /list`, `GET /id/<id>`): a count records who counted, when, and per option the expected vs counted figure; every difference is a discrepancy a signed-in staff user signs off with a decision (`write_off`, `lost`, `damaged`, `expired`, `theft`, `found`, `unrecorded_restock`, `count_error`) that writes the matching stock movement. New movement types `write_off`, `theft`; movements carry `count_id`. New `POST /api/orders/release-stale-drafts` cancels abandoned Draft orders that still hold stock. With `inventory.block_on_insufficient_stock` the check is now atomic: two simultaneous orders for the last unit cannot both succeed (the second is `409 INSUFFICIENT_STOCK`). New settings `inventory.draft_hold_days` (default 7) and `inventory.count_signoff_by_other` (default false). New table `StockCounts` (run setup-db). Additive. |
 | 7.39 | 2026-12-16 | Romy Lai (yha) | **Inventory management** (tenant feature `features.inventory`, off by default; `docs/INVENTORY_MANAGEMENT_REQUEST.md`, guide `docs/INVENTORY_MANAGEMENT_INTEGRATION_GUIDE.md`). Item option fields `track_inventory`, `quantity_on_hand` (read-only), `low_stock_threshold`; `initial_quantity` (input only, the opening count, required when tracking is turned on). Item field `is_available` (not behind the flag) and `?available=true\|false` on item lists. New routes `POST/GET /api/items/<item_id>/options/<option_id>/stock-movements`, `GET /api/items/low-stock`, `GET /api/inventory/stock-movements/list` and `/id/<id>`. Orders now take and return stock (create, edit, cancel); an order line for an `is_available: false` item is `422 ITEM_UNAVAILABLE`; with `inventory.block_on_insufficient_stock` an order asking for more than is on hand is `409 INSUFFICIENT_STOCK`. New tenant section `settings.inventory` (`block_on_insufficient_stock`, `low_stock_alerts`, `alert_email`, `low_stock_threshold_default`). New table `StockMovements` (run setup-db). Additive; with the flag off nothing changes except `is_available`. |
 | 7.38 | 2026-12-16 | Romy Lai (yha) | **Payment intent and payments flagged for review.** New `POST /api/pay-link/<invoice_id>/intent` (storefront key + `X-Pay-Link-Token`): asks whether an amount may be charged, before the gateway charge, and returns a short-lived single-use `intent_token` (`422` `BELOW_MINIMUM_DEPOSIT` / `AMOUNT_NOT_ALLOWED` / `OVER_BALANCE` with the reason in `data`). `POST /pay-link/<invoice_id>/payments` accepts optional `intent_token`; a payment that breaks the tenant's amount rule, or whose intent is missing/invalid/used, is **recorded anyway** and flagged. New `Payment` fields `needs_review`, `review_reason`, `review_note`, `reviewed_at`, `intent_id`. New staff routes `GET /api/payments/review`, `POST /api/payments/review/<payment_id>/resolve`. New tenant setting `partial_payment.intent_rule` (`minimum_deposit` default, or `instalment_or_balance`). Additive. |
 | 7.37 | 2026-12-16 | Romy Lai (yha) | **Instalment due dates and overdue.** New tenant flag `features.payment_due_dates` (off by default; only on when `partial_payment` is on) and setting `partial_payment.due_days_before` (default `["order", 7, 2]`). With the flag on, each instalment of `payment_schedule` (invoice reads, pay-link read) carries `due_date`, `due_basis`, `overdue_from`, `overdue`, `days_overdue`, and the schedule `overdue` / `overdue_amount`; `next` carries `due_date`, `overdue`, `days_overdue`. Additive; absent with the flag off. |
@@ -523,6 +524,7 @@ Issue store credit to a client. Creates an append-only ledger entry (positive am
 | GET | `/api/orders/list/items/<item_id>` | VIEWER | no |  |  |
 | GET | `/api/orders/next_statuses/<order_id>` | VIEWER | no |  |  |
 | GET | `/api/orders/overview` | VIEWER | no |  |  |
+| POST | `/api/orders/release-stale-drafts` | MANAGER | no |  |  |
 | PATCH | `/api/orders/status/<order_id>` | VIEWER | no |  |  |
 | POST | `/api/orders/status/<order_id>` | VIEWER | no |  |  |
 | PUT | `/api/orders/status/<order_id>` | VIEWER | no |  |  |
@@ -4825,4 +4827,48 @@ Filters `?item_id=`, `?option_id=`, `?movement_type=`, `?order_id=`, `?user_id=`
 
 ### Orders and stock
 
-With the feature on, every order write keeps the ledger equal to what the order holds, for each line whose option is tracked: create = `sale` rows; an edit adds a `sale` or a `return` for the difference; a `Canceled` order (cancel, status change, override, refund) gets everything back, once. Lines without an option, tip and discount lines, and untracked options hold no stock. A stock write that fails never fails the order (it is logged and counted in the `InventorySyncFailed` metric). With `settings.inventory.block_on_insufficient_stock` on, an order create / items edit asking for more than is on hand is `409 INSUFFICIENT_STOCK` with `data.short: [{item_id, option_id, option_name, requested_more, on_hand}]`; off (the default) the count may go negative and the ledger records it. The check is a pre-flight: two simultaneous orders for the last unit can both pass it.
+With the feature on, every order write keeps the ledger equal to what the order holds, for each line whose option is tracked: create = `sale` rows; an edit adds a `sale` or a `return` for the difference; a `Canceled` order (cancel, status change, override, refund) gets everything back, once. Lines without an option, tip and discount lines, and untracked options hold no stock. A stock write that fails never fails the order (it is logged and counted in the `InventorySyncFailed` metric). With `settings.inventory.block_on_insufficient_stock` on, an order create / items edit asking for more than is on hand is `409 INSUFFICIENT_STOCK` with `data.short: [{item_id, option_id, option_name, requested_more, on_hand}]`; off (the default) the count may go negative and the ledger records it. The refusal is atomic (7.40): the count is checked and decremented in the same conditional write that saves it, so two simultaneous orders for the last unit cannot both succeed; the second is refused and the first is untouched. Order creation reserves the stock before the order is saved and gives it back if the save fails.
+
+---
+
+## 18. Stock counts and discrepancy sign-off (7.40)
+
+**Prefix:** `/api/inventory/counts`. Tenant feature `features.inventory` must be on (`403 FEATURE_DISABLED` otherwise). Decisions and rules: `docs/INVENTORY_STOCK_COUNT_REQUEST.md`.
+
+A count is the physical check of the shelf. It records **who** counted (`counted_by`), **when** the counting was done (`counted_at`), and per option the figure the system held (`expected`) against what was found (`counted`). A count changes no stock by itself. Each difference (`variance = counted - expected`) is a **discrepancy** that stays open until a signed-in staff user signs it off with a **decision**; the decision writes the matching stock movement for the variance (so sales made between counting and sign-off are kept), in the same transaction as the count's line and its audit event.
+
+<!-- route-table:counts -->
+| Method | URL | Min. role | Storefront key | Alias of | Deprecated |
+|---|---|---|---|---|---|
+| GET | `/api/inventory/counts/<field>/<value>` | VIEWER | no |  |  |
+| POST | `/api/inventory/counts/create` | MANAGER | no |  |  |
+| POST | `/api/inventory/counts/resolve/<count_id>` | MANAGER | no |  |  |
+| GET | `/api/inventory/counts/id/<value>` | VIEWER | no | `/api/inventory/counts/<field>/<value>` |  |
+| GET | `/api/inventory/counts/list` | VIEWER | no | `/api/inventory/counts/<field>/<value>` |  |
+<!-- /route-table -->
+
+| Decision | Allowed when | Movement written |
+|---|---|---|
+| `write_off` | short | `write_off` (out) |
+| `lost` | short | `lost` (out) |
+| `damaged` | short | `damaged` (out) |
+| `expired` | short | `expired` (out) |
+| `theft` | short | `theft` (out) |
+| `count_error` | short or over | none (the count was wrong; the system's figure stands) |
+| `found` | over | `adjustment` (in) |
+| `unrecorded_restock` | over | `restock` (in) |
+
+### POST `/api/inventory/counts/create`
+
+Body `{ "counted_at": "<ISO 8601, optional, not in the future>", "note": "<optional>", "lines": [{ "item_id": "...", "option_id": "...", "counted": <integer >= 0> }] }` (1 to 500 lines, each option once, each option must track stock).
+
+**Response `201`:** the count: `count_id`, `status` (`open` while any discrepancy is undecided, else `closed`), `counted_by`, `counted_at`, `created_at`, `note`, `lines[]` (`item_id`, `option_id`, `item_name`, `option_name`, `expected`, `counted`, `variance`, `decision`, `decision_note`, `resolved_by`, `resolved_at`, `movement_id`), `lines_counted`, `lines_with_variance`, `lines_open`. `counted_by` is the staff user's id, or `api-key` for a call with the tenant admin key.
+**`400`:** empty or duplicate lines, negative figure, future `counted_at`. **`404`:** item or option unknown. **`422`:** an option does not track stock.
+
+### POST `/api/inventory/counts/resolve/<count_id>`
+
+Body `{ "resolutions": [{ "item_id": "...", "option_id": "...", "decision": "<see table>", "note": "<required>" }] }`. Needs a **signed-in staff user** (MANAGER or above): an API key is `403`, because the record says who decided. With `settings.inventory.count_signoff_by_other` on, the signer must differ from `counted_by` (`403` otherwise). Every resolution is validated before any is written. **Response `200`:** the count after the sign-off. **`400`:** decision of the wrong direction (e.g. `found` on a shortage), line without a variance, empty list. **`404`:** count or line unknown. **`409`:** a line was already signed off.
+
+### POST `/api/orders/release-stale-drafts`
+
+Body `{ "older_than_days": <1..365, optional>, "dry_run": <bool, optional> }`, MANAGER. Cancels Draft orders untouched for longer than `older_than_days` (default `settings.inventory.draft_hold_days`, 7) that still hold tracked stock, which returns the stock. `dry_run` lists them and changes nothing. **Response `200`:** `{ "older_than_days", "dry_run", "released": [{order_id, order_number, last_touched}], "failed": [{order_id, error}] }`. `403` when the feature is off. There is no scheduler in this API: call it from the admin console or a scheduled job.

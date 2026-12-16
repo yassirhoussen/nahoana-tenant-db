@@ -221,7 +221,6 @@ async def create(data, *, is_admin):
     if data.get("allow_partial_payment"):
         _require_feature("partial_payment")
     items = build_items(data["orderItems"], allow_discount_sentinel=is_admin)
-    inventory_logic.check_stock(None, items)
     token = generate_access_token()
     order = Order(
         client_id=data["client_id"],
@@ -232,7 +231,12 @@ async def create(data, *, is_admin):
         source=data.get("source") or "in-store", access_token_hash=hash_access_token(token))
     if order.allow_partial_payment:
         await check_partial_allowed(order)
-    save_audited(order, AuditType.RECORD_CREATED, {})
+    inventory_logic.reserve(order)             # only for a tenant that blocks on insufficient stock: atomic, before the save
+    try:
+        save_audited(order, AuditType.RECORD_CREATED, {})
+    except Exception:
+        inventory_logic.release(order.order_id)
+        raise
     metrics.emit("OrdersCreated")
     return order, token
 
@@ -262,11 +266,16 @@ async def update_order(order, data, *, is_admin):
     if not data.get("orderItems"):
         raise ValidationFailed("orderItems cannot be empty")
     before = audit_snapshot(order)
+    previous = (list(order.orderItems), order.status)
     order.orderItems = build_items(data["orderItems"], allow_discount_sentinel=is_admin, carry=order.orderItems)
-    inventory_logic.check_stock(order.order_id, order.orderItems)
-    await _apply_delivery(order, data)
-    order.updated_at = datetime.now()
-    save_audited(order, AuditType.ORDER_EDITED, before)
+    inventory_logic.reserve(order, previous)
+    try:
+        await _apply_delivery(order, data)
+        order.updated_at = datetime.now()
+        save_audited(order, AuditType.ORDER_EDITED, before)
+    except Exception:
+        inventory_logic.release(order.order_id, previous)
+        raise
     return order
 
 
@@ -279,6 +288,7 @@ async def update_items(order, data, *, is_admin):
     if not is_draft(order):
         raise AppError("This order can no longer be changed online.", 409)
     before = audit_snapshot(order)
+    previous = (list(order.orderItems), order.status)
     if "orderItems" in data:
         lines = data["orderItems"]
         if not lines:
@@ -288,12 +298,16 @@ async def update_items(order, data, *, is_admin):
         if not is_admin and any(isinstance(oi, dict) and oi.get("item_id") == OrderLogic.DISCOUNT_SENTINEL for oi in lines):
             raise ValidationFailed("Unsupported item in orderItems")
         built = build_items(lines, allow_discount_sentinel=is_admin, existing=order.orderItems)
-        inventory_logic.check_stock(order.order_id, built)
         tips = [oi for oi in order.orderItems if oi.item_id == OrderLogic.TIP_SENTINEL]
         order.orderItems = built + tips
-    await _apply_delivery(order, data)
-    order.updated_at = datetime.now()
-    save_audited(order, AuditType.ORDER_EDITED, before)
+        inventory_logic.reserve(order, previous)
+    try:
+        await _apply_delivery(order, data)
+        order.updated_at = datetime.now()
+        save_audited(order, AuditType.ORDER_EDITED, before)
+    except Exception:
+        inventory_logic.release(order.order_id, previous)
+        raise
     await resync_invoice_if_exists(order)
     await notify_update(order)
     return order
@@ -367,6 +381,44 @@ def cancel(order):
     return order
 
 
+def release_stale_drafts(older_than_days=None, dry_run=False):
+    """
+    Cancel Draft orders nobody has touched for `older_than_days` (default `inventory.draft_hold_days`) that still hold tracked stock, so an
+    abandoned checkout stops reserving it. Cancelling goes through `cancel()`, which returns the stock. `dry_run` only lists them.
+    Returns {"older_than_days", "dry_run", "released": [{order_id, order_number, last_touched}], "failed": [{order_id, error}]}.
+    """
+    from datetime import timedelta
+    from src.utils.features import ensure_feature
+    ensure_feature("inventory", "Inventory management is not enabled for this workspace")
+    days = older_than_days if older_than_days is not None else current_settings().inventory.draft_hold_days
+    cutoff = datetime.now() - timedelta(days=days)
+    released, failed = [], []
+    for order in OrderDAO.scan():
+        if order.status != OrderStatus.DRAFT:
+            continue
+        touched = order.updated_at
+        if isinstance(touched, str):
+            try:
+                touched = datetime.fromisoformat(touched)
+            except ValueError:
+                continue
+        if touched is None or touched >= cutoff or not inventory_logic.holds_stock(order.order_id):
+            continue
+        row = {"order_id": order.order_id, "order_number": order.order_number, "last_touched": touched.isoformat()}
+        if dry_run:
+            released.append(row)
+            continue
+        try:
+            cancel(order)
+            released.append(row)
+        except Exception as e:  # noqa: BLE001
+            logger.error("Releasing stale draft %s failed: %s", order.order_id, e)
+            failed.append({"order_id": order.order_id, "error": str(e)})
+    if released and not dry_run:
+        metrics.emit("StaleDraftsReleased", len(released))
+    return {"older_than_days": days, "dry_run": dry_run, "released": released, "failed": failed}
+
+
 def change_status(order, new_status, role=None):
     """
     A step along the order's flow. A VIEWER may only advance to the next status (never Cancel); leaving
@@ -411,10 +463,15 @@ def override_status(order, new_status):
 def override_items(order, items):
     """Admin: replace the lines (the tip and the discount line may be sent)."""
     before = audit_snapshot(order)
+    previous = (list(order.orderItems), order.status)
     order.orderItems = build_items(items, allow_discount_sentinel=True, carry=order.orderItems)
-    inventory_logic.check_stock(order.order_id, order.orderItems)
-    order.updated_at = datetime.now()
-    save_audited(order, AuditType.ORDER_EDITED, before)
+    inventory_logic.reserve(order, previous)
+    try:
+        order.updated_at = datetime.now()
+        save_audited(order, AuditType.ORDER_EDITED, before)
+    except Exception:
+        inventory_logic.release(order.order_id, previous)
+        raise
     return order
 
 

@@ -38,7 +38,7 @@ from src.utils.list_query import ListQuery
 from src.utils.lookup import Lookup
 from src.utils.request_schema import parse_body
 from src.utils.response import created, ok
-from src.utils.schema import Bool, Enum, ListOf, Money, Raw, Schema, Str, StrList
+from src.utils.schema import Bool, Enum, Int, ListOf, Money, Raw, Schema, Str, StrList
 from src.utils.utils import build_pagination
 from src.utils.caller import Caller
 
@@ -81,6 +81,11 @@ class TipBody(Schema):
 
 class AddressBody(Schema):
     delivery_address = Raw(required=True)
+
+
+class ReleaseDrafts(Schema):
+    older_than_days = Int(min=1, max=365, coerce=True)
+    dry_run = Bool()
 
 
 class StatusBody(Schema):
@@ -338,6 +343,12 @@ class OrderHandler(BaseHandler):
     @endpoint("/can_update_items/<order_id>", methods=["GET"], operation="orders.can_update_items")
     async def can_update_items(self, order_id):
         return await ok({"can_update": order_service.can_update_items(self._order(order_id).status)}, "Can update items")
+
+    @endpoint("/release-stale-drafts", methods=["POST"], operation="orders.release_stale_drafts")
+    async def release_stale_drafts(self):
+        """Cancel abandoned Draft orders that still hold tracked stock (`inventory` feature). `{older_than_days?, dry_run?}`."""
+        data = await parse_body(ReleaseDrafts)
+        return await ok(order_service.release_stale_drafts(data.get("older_than_days"), bool(data.get("dry_run"))), "Stale drafts processed")
 
     @endpoint("/can_cancel/<order_id>", methods=["GET"], operation="orders.can_cancel")
     async def can_cancel(self, order_id):

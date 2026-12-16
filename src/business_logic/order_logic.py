@@ -625,9 +625,12 @@ class OrderLogic:
                 })
 
             return lines
+        except (TenantSettingsError, TaxRegionError):
+            # A misconfigured tenant (no tax rate, a destination it does not ship to) must fail the request: swallowing it
+            # priced the order at nothing, and an invoice was then made from that.
+            raise
         except Exception as e:
-            logger.error("Error in itemized_lines:", str(e))
-            logger.error(f"Line: {e.__traceback__.tb_lineno}")
+            logger.error("Error in itemized_lines: %s", e, exc_info=True)
             return []
 
     @classmethod
@@ -699,7 +702,7 @@ class OrderLogic:
             # the delivery charge.
             raise
         except Exception as e:
-            logger.error("Error building delivery line:", str(e))
+            logger.error("Error building delivery line: %s", e, exc_info=True)
             return None
 
     @staticmethod
@@ -747,7 +750,7 @@ class OrderLogic:
                     f"Geocoding failed in create_delivery_line_item (non-blocking): {geo_err}"
                 )
 
-        logger.debug("Delivery Address in create_delivery_line_item:", delivery_address)
+        logger.debug("Delivery Address in create_delivery_line_item: %s", delivery_address)
         # Only validate area if we have coordinates; skip check when geocoding unavailable
         has_coords = delivery_address.get("latitude") and delivery_address.get(
             "longitude"

@@ -664,13 +664,18 @@ class InventorySettings:
         "low_stock_alerts": (check.boolean, False),                # email when an option's stock falls to its threshold
         "alert_email": (check.email, False),                       # where the alert goes; default email.orders_group, else store.email
         "low_stock_threshold_default": (check.whole_number(0, 1000000), False),   # pre-fill for the form that turns tracking on; never enforced
+        "draft_hold_days": (check.whole_number(1, 365), False),   # a Draft order untouched this long may be released (POST /orders/release-stale-drafts)
+        "count_signoff_by_other": (check.boolean, False),          # whoever signs off a stock count's discrepancies must not be the one who counted
     }
 
-    def __init__(self, block_on_insufficient_stock=False, low_stock_alerts=False, alert_email=None, low_stock_threshold_default=5):
+    def __init__(self, block_on_insufficient_stock=False, low_stock_alerts=False, alert_email=None, low_stock_threshold_default=5,
+                 draft_hold_days=7, count_signoff_by_other=False):
         self.block_on_insufficient_stock = block_on_insufficient_stock
         self.low_stock_alerts = low_stock_alerts
         self.alert_email = alert_email or None
         self.low_stock_threshold_default = low_stock_threshold_default
+        self.draft_hold_days = draft_hold_days
+        self.count_signoff_by_other = count_signoff_by_other
 
     def to_dict(self):
         return {
@@ -678,6 +683,8 @@ class InventorySettings:
             "low_stock_alerts": self.low_stock_alerts,
             "alert_email": self.alert_email,
             "low_stock_threshold_default": self.low_stock_threshold_default,
+            "draft_hold_days": self.draft_hold_days,
+            "count_signoff_by_other": self.count_signoff_by_other,
         }
 
     @classmethod

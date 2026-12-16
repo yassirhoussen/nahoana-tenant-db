@@ -36,8 +36,8 @@ not stock.
 
 | Question in the design | Decision |
 |---|---|
-| Block or warn on insufficient stock? (open item 1) | **Warn by default.** `block_on_insufficient_stock` turns on a **pre-flight** refusal (`409 INSUFFICIENT_STOCK`, shortfall in `data.short`) on order create, items edit and the admin items override. It is not atomic with the order save: two simultaneous orders for the last unit can both pass. Stated, not hidden. |
-| Do `Draft` orders reserve stock? (open item 2) | **Yes**: any order, whatever its status, takes stock when it is saved, and gives it back when Canceled. An abandoned draft keeps its stock until someone cancels it; there is no cleanup job. |
+| Block or warn on insufficient stock? (open item 1) | **Warn by default.** `block_on_insufficient_stock` turns on a **pre-flight** refusal (`409 INSUFFICIENT_STOCK`, shortfall in `data.short`) on order create, items edit and the admin items override. *Superseded by contract 7.40*: the refusal is now atomic (check and decrement in one conditional write, before the order is saved); see `docs/INVENTORY_STOCK_COUNT_REQUEST.md`. |
+| Do `Draft` orders reserve stock? (open item 2) | **Yes**: any order, whatever its status, takes stock when it is saved, and gives it back when Canceled. An abandoned draft keeps its stock until someone cancels it or `POST /api/orders/release-stale-drafts` does (7.40; no scheduler, the console or a job calls it). |
 | Opening count when tracking is turned on (open item 3) | **Enforced by the server**: `initial_quantity` (0 or more) is required on that option, else `400`. It becomes an `adjustment` movement ("Opening stock count"). |
 | Every orderable item has at least one option? (open item 4) | Not assumed: a line with no `option_id` holds no stock. |
 | Who may write a movement? | MANAGER and above (the standard write role); reads are VIEWER. The storefront key has no access. |

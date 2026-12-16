@@ -13,34 +13,24 @@ How to use this file:
 - Rows are deleted when the handler pass has updated the handler (same rule as `TODO.md`).
 - Contract changes that follow from the pass go in `API_CONTRACT.md` as one new major version.
 
-## A. Flagged for every handler (the standard's baseline)
+## A. What is still open (measured 2026-12-16)
 
-All of `src/handlers/*.py` (8,600 lines) predates the standard. Measured 2026-12-09 (counts per file of
-`str(e)` placed in a response message / `except Exception` blocks / unvalidated `request.get_json()`):
+The handler pass is finished for every domain resource. Counts per file of `str(e)` placed in a response / `except Exception` / bare
+`request.get_json()` (the 2026-12-09 table this replaces had 8,600 lines and 200+ hits; `order_management.py` was 1,634 lines, now 376 on `BaseHandler`):
 
-| File | Lines | `str(e)` in message | `except Exception` | `get_json()` unchecked |
-|---|---|---|---|---|
-| `order_management.py` | 1634 | 25 | 30 | 10 |
-| `item_management.py` | 1315 | 26 | 28 | 17 |
-| `analytics.py` | 1092 | 19 | 15 | 0 |
-| `discount_management.py` | 411 | 11 | 14 | 4 |
-| `market_management.py` | 396 | 7 | 9 | 2 |
-| `notification_management.py` | 370 | 4 | 7 | 3 |
-| `category_management.py` | 336 | 11 | 12 | 4 |
-| `preorder_management.py` | 301 | 4 | 5 | 1 |
-| `pay_link_management.py` | 246 | 1 | 1 | 1 |
-| `delivery_management.py` | 75 | 0 | 1 | 1 |
-| `admin_management.py`, `order_tracking.py` | 65, 8 | 0 | 0 | 0 |
-| `user_management.py`, `tenant_management.py` | 462, 56 | 0 | 9, 0 | 0 (done in Phase 4) |
+| File | Lines | Style | `str(e)` | `except Exception` | `get_json` | Status |
+|---|---|---|---|---|---|---|
+| All domain handlers (orders, items, clients, invoices, payments, categories, discounts, markets, delivery, tracking, notifications, pay-link, preorders, analytics, customization groups, inventory, stock counts) | 30 to 537 | `BaseHandler` / `NhBlueprint` | 0 (one `NotFound(str(e))` in `invoice_management.py:157`) | 0, except two guarded body reads in `item_management.py` and one in `payment_management.py` (`except Exception` around `get_json` on purpose, to answer `400` on a bad body) | 0 (those three) | Done |
+| `user_management.py` | 484 | plain Quart `Blueprint`, hand-written responses | 0 | **9** | **3** | **Open: the one real leftover.** Port to `BaseHandler` / `NhBlueprint` with `parse_body` schemas (login, OTP, reset-password, create, update, bulk). Security-sensitive (auth), so it needs its own spec and the existing `tests/test_users_*` coverage kept green. |
+| `platform_tenants.py` | 338 | plain `Blueprint` (platform key) | 0 | 0 | 1 | Left as is: a small bespoke platform API with its own tests; port only if it grows. |
+| `tenant_management.py`, `audit_management.py` | 58, 160 | plain `Blueprint` | 0 | 0 | 0 | Left as is: two read routes each, no validation to share. |
 
-Typical problems the pass fixes everywhere: internal error text returned to the caller (`str(e)`), broad
-`except Exception` that turns a bug into a `400`/`500` with a vague message, `request.get_json()` without
-a body check or field allowlist (mass assignment: fixed for users only), mixed route naming
-(`/create`, `/list`, `/id/<id>`, `/get/by/...`), inconsistent status codes, handler-local pagination
-and filtering code, validation inside the handler, and the role/feature/order-token checks written by hand
-in each handler.
+## B. Historical: handlers flagged by a specific phase (before the port)
 
-## B. Handlers flagged by a specific phase
+These rows were written while the handlers were un-ported. The port, the `Caller` type, per-route `feature=` / role declarations, audit events and the
+payload feature gates closed them (see "Handler pass: progress" below). They are kept only as the record of what each phase asked for; do not treat any as open
+unless it also appears in section A. Still future and owned elsewhere: Phase 4 follow-up 4.Q6 (record-level permissions per role, not designed) and
+Phase 8 usage metering (its own repository, `docs/FUTURE_RELEASES.md`).
 
 | Handler / area | Flagged by | What it needs in the pass |
 |---|---|---|
@@ -60,7 +50,8 @@ on declared routes (`new/CLIENT_INVOICE_PAYMENT_HANDLERS.md`). Phase 5 for them 
 
 ## C. Things deliberately left broken or inconsistent now
 
-None yet. Add a line here whenever a phase knowingly leaves a handler failing (so nobody debugs it twice).
+None. Add a line here whenever a phase knowingly leaves a handler failing (so nobody debugs it twice).
+Fixed 2026-12-16: `OrderLogic.itemized_lines` swallowed every exception (including a tenant with no tax rate or an unknown tax region) and priced the order at nothing, behind a malformed `logger.error` call that itself raised; it now logs correctly and re-raises `TenantSettingsError` / `TaxRegionError` so a misconfigured tenant fails the request.
 
 
 ## Handler pass: progress
@@ -84,4 +75,4 @@ The Phase 4 `Caller` type is done (`src/utils/caller.py`; handlers call `Caller.
 reconcile cascades are one transaction with their events. Closed 2026-12-16: the customer-facing wording left from Phase 5 (the
 inquiry confirmation email is in the tenant's languages; money already goes through `format_money()` everywhere), and the client
 merge's event (marking the secondaries merged and the event are one transaction; the record moves stay separate and are undone on failure).
-Nothing is left open from section B.
+Section B is history; the only open item is `user_management.py` (section A).
