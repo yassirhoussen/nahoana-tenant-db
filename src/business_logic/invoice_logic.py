@@ -7,8 +7,6 @@ from src.dao.invoice_dao import InvoiceDAO
 from src.dao.payment_dao import PaymentDAO
 from src.dao.order_dao import OrderDAO
 from src.dao.client_dao import ClientDAO
-from src.dao.item_dao import ItemDAO
-from src.dao.discount_dao import DiscountDAO
 from src.business_logic.order_logic import OrderLogic
 from src.exceptions import Conflict, NotFound, ValidationFailed
 from src.models.constants import InvoiceStatus, OrderStatus, PaymentStage, PaymentStatus
@@ -16,7 +14,6 @@ from src.models.invoice import Invoice, InvoiceItem, InvoiceTax
 from src.utils.model_fields import typed_list
 from src.utils import audit
 from src.utils.audit import AuditType
-from src.utils.utils import decimal_2_places
 
 logger = logging.getLogger(__name__)
 

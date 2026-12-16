@@ -1,23 +1,8 @@
 from datetime import datetime
 
 from src.models.base_model import BaseModel
-from src.models.constants import CountDecision
-from src.utils import utils
-from src.utils.model_fields import typed_list
+from src.utils.model_fields import parse_datetime, to_iso, typed_list
 from src.utils.utils import safe_int
-
-
-def _when(value):
-    if isinstance(value, str):
-        try:
-            return datetime.fromisoformat(value)
-        except ValueError:
-            return None
-    return value
-
-
-def _iso(value):
-    return utils.dt_to_iso(value) if isinstance(value, datetime) else value
 
 
 class StockCountLine(BaseModel):
@@ -53,7 +38,7 @@ class StockCountLine(BaseModel):
             "item_id": self.item_id, "option_id": self.option_id, "item_name": self.item_name, "option_name": self.option_name,
             "expected": self.expected, "counted": self.counted, "variance": self.variance,
             "decision": self.decision, "decision_note": self.decision_note, "resolved_by": self.resolved_by,
-            "resolved_at": _iso(self.resolved_at), "movement_id": self.movement_id,
+            "resolved_at": to_iso(self.resolved_at), "movement_id": self.movement_id,
         }
 
     @classmethod
@@ -61,7 +46,7 @@ class StockCountLine(BaseModel):
         return cls(item_id=data.get("item_id"), option_id=data.get("option_id"), item_name=data.get("item_name"),
                    option_name=data.get("option_name"), expected=data.get("expected", 0), counted=data.get("counted", 0),
                    variance=data.get("variance"), decision=data.get("decision"), decision_note=data.get("decision_note"),
-                   resolved_by=data.get("resolved_by"), resolved_at=_when(data.get("resolved_at")), movement_id=data.get("movement_id"))
+                   resolved_by=data.get("resolved_by"), resolved_at=parse_datetime(data.get("resolved_at")), movement_id=data.get("movement_id"))
 
 
 class StockCount(BaseModel):
@@ -110,15 +95,15 @@ class StockCount(BaseModel):
     def to_dict(self):
         return {
             "count_id": self.count_id, "tenant_id": self.tenant_id, "note": self.note, "status": self.status,
-            "counted_by": self.counted_by, "counted_at": _iso(self.counted_at), "closed_at": _iso(self.closed_at),
+            "counted_by": self.counted_by, "counted_at": to_iso(self.counted_at), "closed_at": to_iso(self.closed_at),
             "lines": [line.to_dict() for line in self._lines],
             "lines_counted": len(self._lines), "lines_with_variance": sum(1 for line in self._lines if line.variance != 0),
             "lines_open": self.open_lines,
-            "created_at": _iso(self.created_at), "updated_at": _iso(self.updated_at),
+            "created_at": to_iso(self.created_at), "updated_at": to_iso(self.updated_at),
         }
 
     @classmethod
     def from_dict(cls, data):
         return cls(count_id=data.get("count_id"), note=data.get("note"), counted_by=data.get("counted_by"),
-                   counted_at=_when(data.get("counted_at")), lines=data.get("lines") or [], closed_at=_when(data.get("closed_at")),
-                   created_at=_when(data.get("created_at")), updated_at=_when(data.get("updated_at")))
+                   counted_at=parse_datetime(data.get("counted_at")), lines=data.get("lines") or [], closed_at=parse_datetime(data.get("closed_at")),
+                   created_at=parse_datetime(data.get("created_at")), updated_at=parse_datetime(data.get("updated_at")))

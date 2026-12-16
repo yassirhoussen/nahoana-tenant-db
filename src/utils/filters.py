@@ -1,5 +1,5 @@
 import statistics
-from datetime import datetime, timedelta, date
+from datetime import datetime, timedelta
 
 from src.utils.tenant_time import tenant_now, to_tenant_local
 

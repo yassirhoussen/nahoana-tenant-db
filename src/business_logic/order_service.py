@@ -20,13 +20,12 @@ from src.dao.item_dao import ItemDAO
 from src.dao.order_dao import OrderDAO
 from src.exceptions import AppError, Forbidden, NotFound, RuleViolation, ValidationFailed
 from src.models.constants import ErrorCode, DeliveryMethod, OrderStatus, UserRole
-from src.models.invoice import InvoiceItem
 from src.models.order import Order, OrderItem
 from src.utils.access_control import (ORDER_LINK_SCOPE_HIERARCHY, generate_access_token, hash_access_token,
                                       mint_order_link_token)
 from src.utils import audit, metrics
 from src.utils.audit import AuditType
-from src.utils.features import SELF_SERVICE_SCOPE_CEILING, feature_enabled
+from src.utils.features import SELF_SERVICE_SCOPE_CEILING, ensure_inventory, feature_enabled
 from src.utils.geocoding import resolve_delivery_address
 from src.business_logic import customization_library
 from src.utils.money import format_money
@@ -388,8 +387,8 @@ def release_stale_drafts(older_than_days=None, dry_run=False):
     Returns {"older_than_days", "dry_run", "released": [{order_id, order_number, last_touched}], "failed": [{order_id, error}]}.
     """
     from datetime import timedelta
-    from src.utils.features import ensure_feature
-    ensure_feature("inventory", "Inventory management is not enabled for this workspace")
+    from src.utils.features import ensure_inventory
+    ensure_inventory()
     days = older_than_days if older_than_days is not None else current_settings().inventory.draft_hold_days
     cutoff = datetime.now() - timedelta(days=days)
     released, failed = [], []

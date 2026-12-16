@@ -21,16 +21,11 @@ from src.models.constants import CountDecision, ErrorCode
 from src.models.stock_count import StockCount, StockCountLine
 from src.utils import audit, metrics
 from src.utils.audit import AuditType
-from src.utils.features import ensure_feature
+from src.utils.features import ensure_inventory
 
 logger = logging.getLogger(__name__)
 
 MAX_LINES = 500
-NOT_ENABLED = "Inventory management is not enabled for this workspace"
-
-
-def _option(item, option_id):
-    return next((o for o in item.options if o.option_id == option_id), None)
 
 
 def _when(text):
@@ -50,7 +45,7 @@ def _when(text):
 
 def create_count(entries, note, counted_at, actor) -> StockCount:
     """Record a count: `entries` are `{item_id, option_id, counted}`. The system's figure is read now, per option."""
-    ensure_feature("inventory", NOT_ENABLED)
+    ensure_inventory()
     if not entries:
         raise ValidationFailed("a count needs at least one line")
     if len(entries) > MAX_LINES:
@@ -65,7 +60,7 @@ def create_count(entries, note, counted_at, actor) -> StockCount:
     lines = []
     for entry in entries:
         item = items.get(entry["item_id"])
-        option = _option(item, entry["option_id"]) if item else None
+        option = item.option(entry["option_id"]) if item else None
         if option is None:
             raise NotFound(f"Item or option not found: {entry['item_id']} / {entry['option_id']}")
         if not option.track_inventory:
@@ -106,7 +101,7 @@ def _validate(count, resolutions):
 
 def resolve(count_id, resolutions, caller) -> StockCount:
     """Sign off discrepancies. Needs a signed-in staff user (the record says who decided), and with `inventory.count_signoff_by_other` someone other than the counter."""
-    ensure_feature("inventory", NOT_ENABLED)
+    ensure_inventory()
     if not caller.is_staff or not getattr(caller.user, "user_id", None):
         raise Forbidden("Signing off a stock count needs a signed-in staff user: the record says who decided", error_code=ErrorCode.ROLE_FORBIDDEN)
     signer = caller.user.user_id

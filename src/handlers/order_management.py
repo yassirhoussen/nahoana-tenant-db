@@ -17,15 +17,12 @@ What changes for a caller:
   - `PATCH /status/<id>` also answers PUT and POST; `PATCH /<id>/override-status` refuses a status that doesn't exist.
 """
 import logging
-from datetime import date, datetime
 
 from botocore.exceptions import ClientError
 
-from quart import g, request
+from quart import request
 
 from src.business_logic import order_service
-from src.business_logic.order_logic import OrderLogic
-from src.dao.client_dao import ClientDAO
 from src.dao.item_dao import ItemDAO
 from src.dao.order_dao import OrderDAO
 from src.exceptions import AppError, Forbidden, NotFound, ValidationFailed
@@ -36,6 +33,7 @@ from src.utils.access_control import order_access_allowed
 from src.utils.features import require_feature
 from src.utils.list_query import ListQuery
 from src.utils.lookup import Lookup
+from src.utils.request_args import iso_date_arg
 from src.utils.request_schema import parse_body
 from src.utils.response import created, ok
 from src.utils.schema import Bool, Enum, Int, ListOf, Money, Raw, Schema, Str, StrList
@@ -144,15 +142,6 @@ class OrderHandler(BaseHandler):
         data = [{**self.response_schema.dump(o), "client_name": names.get(o.client_id, "")} for o in page]
         return await ok(data, "Orders retrieved", pagination=build_pagination(query.limit, query.cursor, next_cursor))
 
-    @staticmethod
-    def _day(name):
-        text = (request.args.get(name) or "").strip()
-        if not text:
-            return None
-        try:
-            return date.fromisoformat(text[:10]).isoformat()
-        except ValueError:
-            raise ValidationFailed(f"{name} must be an ISO date (2026-12-14)") from None
 
     def _due_candidates(self, due_from, due_to):
         """
@@ -172,8 +161,8 @@ class OrderHandler(BaseHandler):
             return self.records()
 
     async def list_records(self, query):
-        start, end = self._day("from"), self._day("to")
-        due_from, due_to = self._day("delivery_date_from"), self._day("delivery_date_to")
+        start, end = iso_date_arg("from"), iso_date_arg("to")
+        due_from, due_to = iso_date_arg("delivery_date_from"), iso_date_arg("delivery_date_to")
         method = (request.args.get("delivery_method") or "").strip().lower()
 
         def keep(o):

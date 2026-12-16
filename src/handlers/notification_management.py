@@ -14,7 +14,7 @@ What changes for a caller:
   - the list takes `?status=`, `?email=`, `?q=`, `?sort=` and refuses unknown query parameters; the new lookups are
     `GET /inquiries/status/<s>` and `/inquiries/email/<e>`; records no longer carry `tenant_id`.
 """
-from quart import g, request
+from quart import request
 
 from src.business_logic.notification_logic import (  # noqa: F401  (re-exported for the order handlers)
     apply_inquiry_status, send_order_confirmation, send_order_update_notification, set_inquiry_status, submit_inquiry)

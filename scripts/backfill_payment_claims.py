@@ -33,7 +33,7 @@ from src.models.constants import PaymentSource, PaymentStage, PaymentStatus
 from src.models.payment import Payment
 from src.models.payment_claim import PaymentClaim
 from src.services.dynamodb_service import scan_table
-from src.utils.tenant_cli import script_tenant_scope
+from scripts.lib.tenant_cli import script_tenant_scope
 
 SOURCES = (PaymentSource.HELCIM, PaymentSource.SQUARE)
 # Refunded/Canceled originals are claimed too: the gateway transaction must not

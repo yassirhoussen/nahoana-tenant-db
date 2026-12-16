@@ -18,7 +18,6 @@ A failure to write stock never fails or rolls back an order (the order is alread
 import html
 import logging
 from collections import defaultdict
-from datetime import datetime
 
 from src.config.tenant_settings import current_settings
 from src.dao.item_dao import ItemDAO
@@ -28,7 +27,7 @@ from src.models.constants import ErrorCode, OrderStatus, StockMovementType
 from src.models.item import ItemOption
 from src.models.stock_movement import StockMovement
 from src.utils import metrics
-from src.utils.features import ensure_feature, feature_enabled
+from src.utils.features import ensure_inventory, feature_enabled
 from src.utils.utils import normalize_bool, safe_int
 
 logger = logging.getLogger(__name__)
@@ -38,10 +37,6 @@ NOT_ITEMS = ("tip", "discount")        # the sentinel lines of an order are not 
 
 
 # ----- one movement -------------------------------------------------------------------------------------------------
-
-def _option(item, option_id):
-    return next((o for o in item.options if o.option_id == option_id), None)
-
 
 def _check_movement(movement_type, delta, reason, order_id, user_id):
     if movement_type not in StockMovementType.ALL:
@@ -68,13 +63,13 @@ def record(item_id, option_id, movement_type, delta, *, reason=None, order_id=No
     `with_movement(movement)`, when given, returns the transaction op (or a list of them) written together with the movement (a stock
     count's sign-off saves the count's line and its audit event in the same transaction); it is called again on every retry.
     """
-    ensure_feature("inventory", "Inventory management is not enabled for this workspace")
+    ensure_inventory()
     _check_movement(movement_type, delta, reason, order_id, user_id)
     for _ in range(RETRIES):
         item = ItemDAO.get({"item_id": item_id}, consistent=True)
         if not item:
             raise NotFound("Item not found")
-        option = _option(item, option_id)
+        option = item.option(option_id)
         if option is None:
             raise NotFound("Option not found")
         if not option.track_inventory:
@@ -167,7 +162,7 @@ def _tracked(keys) -> dict:
     items = {i.item_id: i for i in ItemDAO.batch_get(sorted({k[0] for k in keys}))}
     found = {}
     for item_id, option_id in keys:
-        option = _option(items[item_id], option_id) if item_id in items else None
+        option = items[item_id].option(option_id) if item_id in items else None
         if option is not None and option.track_inventory:
             found[(item_id, option_id)] = option
     return found
@@ -291,7 +286,7 @@ def prepare_options(before, raw_options):
         wants = normalize_bool(raw["track_inventory"], False) if "track_inventory" in raw else bool(previous and previous.track_inventory)
         was = bool(previous and previous.track_inventory)
         if wants and not was:
-            ensure_feature("inventory", "Inventory management is not enabled for this workspace")
+            ensure_inventory()
             try:
                 count = int(str(initial)) if initial not in (None, "") else None
             except ValueError:
@@ -331,7 +326,7 @@ def _open_empty(item_id, option_id, user_id) -> None:
     """A tracked option opened at 0 has no delta to write: start its count at 0 (a zero row would be refused as meaningless)."""
     for _ in range(RETRIES):
         item = ItemDAO.get({"item_id": item_id}, consistent=True)
-        option = _option(item, option_id) if item else None
+        option = item.option(option_id) if item else None
         if option is None or option.quantity_on_hand is not None:
             return
         option.quantity_on_hand = 0

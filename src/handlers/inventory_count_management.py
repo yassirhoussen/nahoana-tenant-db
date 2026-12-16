@@ -17,7 +17,7 @@ from src.handlers.base_handler import BaseHandler, endpoint
 from src.models.constants import CountDecision
 from src.models.stock_count import StockCount
 from src.utils.caller import Caller
-from src.utils.features import ensure_feature
+from src.utils.features import ensure_inventory
 from src.utils.request_schema import parse_body
 from src.utils.response import created, ok
 from src.utils.schema import Enum, Int, ListOf, Obj, Schema, Str
@@ -50,11 +50,11 @@ class InventoryCountHandler(BaseHandler):
     resource = "stock counts"
 
     def records(self):
-        ensure_feature("inventory", "Inventory management is not enabled for this workspace")
+        ensure_inventory()
         return super().records()
 
     def check_found(self, record):
-        ensure_feature("inventory", "Inventory management is not enabled for this workspace")
+        ensure_inventory()
 
     async def list_records(self, query):
         status = (request.args.get("status") or "").strip()
@@ -67,8 +67,7 @@ class InventoryCountHandler(BaseHandler):
     async def create_count(self):
         """Record a count: the system's figure is read per option now; each difference is a discrepancy awaiting sign-off."""
         data = await parse_body(CountBody)
-        user = Caller.current().user
-        actor = getattr(user, "user_id", None) or "api-key"
+        actor = Caller.current().actor_id
         count = stock_count_logic.create_count(data["lines"], data.get("note"), data.get("counted_at"), actor)
         return await created(count.to_dict(), "Stock count recorded")
 

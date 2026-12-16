@@ -4,7 +4,6 @@ from decimal import Decimal, InvalidOperation
 import random
 import secrets
 from uuid import uuid1, uuid4
-import time
 
 
 def format_datetime(dt):

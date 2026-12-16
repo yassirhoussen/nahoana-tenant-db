@@ -49,7 +49,7 @@ from src.dao.tenant_dao import TenantDAO  # noqa: E402
 from src.models.tenant_api_key import TenantApiKey  # noqa: E402
 from src.services import cache  # noqa: E402
 from src.utils.db_setup import setup_all_tables  # noqa: E402
-from src.utils.tenant_key_file import read_keys  # noqa: E402
+from scripts.lib.tenant_key_file import read_keys  # noqa: E402
 
 TMP = tempfile.mkdtemp(prefix="provision-test-")
 ENV_FILE = os.path.join(TMP, ".env.test")

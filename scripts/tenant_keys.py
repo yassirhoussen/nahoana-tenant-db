@@ -93,7 +93,7 @@ def cmd_issue(args, tenant):
 
 def cmd_revoke(args, tenant):
     from src.dao.tenant_api_key_dao import TenantApiKeyDAO
-    from src.utils.tenant_key_file import mark_revoked
+    from scripts.lib.tenant_key_file import mark_revoked
 
     prefix = args.key_id.strip().lower()
     if len(prefix) < MIN_KEY_ID_PREFIX:

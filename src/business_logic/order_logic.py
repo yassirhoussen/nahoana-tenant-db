@@ -2,12 +2,7 @@ import math
 from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal
 
-from src.models.constants import (
-    DiscountScope,
-    DiscountType,
-    DiscountStatus,
-    DiscountApplyType,
-)
+from src.models.constants import DiscountScope, DiscountType
 from src.config.tenant_settings import (
     TenantSettingsError,
     delivery_pricing,

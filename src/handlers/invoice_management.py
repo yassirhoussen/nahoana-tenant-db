@@ -16,9 +16,8 @@ What changes for a caller:
     it never matched the real value);
   - the status routes also answer POST; `GET /order/<id>` is unchanged.
 """
-from datetime import date
 
-from quart import g, request
+from quart import request
 
 from src.business_logic import payment_schedule
 from src.business_logic.invoice_logic import InvoiceLogic
@@ -32,6 +31,7 @@ from src.models.constants import InvoiceStatus, UserRole
 from src.models.invoice import Invoice
 from src.utils.access_control import order_access_allowed
 from src.utils.lookup import Lookup
+from src.utils.request_args import iso_date_arg
 from src.utils.request_schema import parse_body
 from src.utils.response import ok
 from src.utils.schema import Enum, Money, Schema, Str
@@ -59,14 +59,6 @@ class StatusBody(Schema):
     status = Enum(sorted(InvoiceStatus.VALID_STATUSES), required=True)
 
 
-def _day(name):
-    text = (request.args.get(name) or "").strip()
-    if not text:
-        return None
-    try:
-        return date.fromisoformat(text).isoformat()
-    except ValueError:
-        raise ValidationFailed(f"{name} must be an ISO date (2026-12-14)") from None
 
 
 class InvoiceHandler(BaseHandler):
@@ -129,7 +121,7 @@ class InvoiceHandler(BaseHandler):
         return await ok(data, "Invoices retrieved", pagination=build_pagination(query.limit, query.cursor, next_cursor))
 
     async def list_records(self, query):
-        start, end = _day("from"), _day("to")
+        start, end = iso_date_arg("from"), iso_date_arg("to")
         records = [i for i in self.records()
                    if (not start or (i.created_at and i.created_at.date().isoformat() >= start))
                    and (not end or (i.created_at and i.created_at.date().isoformat() <= end))]

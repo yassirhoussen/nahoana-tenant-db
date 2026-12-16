@@ -113,3 +113,11 @@ def ignore_field_unless_feature(name, field):
         return wrapper
 
     return decorator
+
+
+INVENTORY_OFF = "Inventory management is not enabled for this workspace"
+
+
+def ensure_inventory():
+    """Every stock route, count and movement starts here: 403 FEATURE_DISABLED when the tenant has not turned `inventory` on."""
+    ensure_feature("inventory", INVENTORY_OFF)

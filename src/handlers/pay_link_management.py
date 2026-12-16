@@ -13,7 +13,7 @@ The two storefront routes declare no staff role: they are customer routes (NON_S
 """
 from datetime import datetime
 
-from quart import g, request
+from quart import request
 
 from src.business_logic import pay_link_logic
 from src.exceptions import Forbidden, ValidationFailed

@@ -97,14 +97,14 @@ def confirm(args, action):
 
 def link_file(args):
     from src.config.config import config
-    from src.utils.tenant_key_file import keys_file_path
+    from scripts.lib.tenant_key_file import keys_file_path
 
     return keys_file_path(args.keys_dir, f"{args.tenant_id}-set-password", config.get("TABLE_PREFIX", ""))
 
 
 def write_link(path, user, link):
     """Append the set-password link to the owner-only file (directory 0700, file 0600)."""
-    from src.utils.tenant_key_file import _secure
+    from scripts.lib.tenant_key_file import _secure
 
     _secure(path)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
@@ -149,7 +149,7 @@ def run_from_files(args):
     """Create the users of every tenant in the file(s). Returns the number of failures."""
     from src.config.config import config
     from src.models.constants import ErrorCode
-    from src.utils import tenant_files
+    from scripts.lib import tenant_files
 
     try:
         entries = [e for e in tenant_files.load(args.files) if e["users"]]
@@ -193,12 +193,8 @@ def run_from_files(args):
 
 
 def run_create(args):
-    from src.business_logic import user_logic
     from src.config.config import config
-    from src.exceptions import UserRuleError
     from src.models.user import UserRole
-    from src.services import staff_email
-    from src.utils.tenant_context import tenant_scope
 
     if args.role not in UserRole.ALL:
         raise UsersError(f"Invalid role {args.role!r}. One of: {', '.join(UserRole.ALL)}")

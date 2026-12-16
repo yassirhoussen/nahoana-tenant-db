@@ -118,7 +118,6 @@ def validate_entered_session(session):
 def enter_tenant(operator, tenant, entry_id=None):
     """Open a session in `tenant` for `operator` as a support entry. Returns (plaintext token, session, read_only).
     Raises ValueError for an unknown entry."""
-    from src.business_logic import auth_logic
 
     entry = support_entry(entry_id)
     if entry is None:

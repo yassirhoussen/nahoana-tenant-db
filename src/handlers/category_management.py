@@ -18,7 +18,6 @@ from quart import g
 from src.dao.category_dao import CategoryDAO
 from src.handlers.base_handler import BaseHandler, endpoint
 from src.business_logic import customization_library, item_logic
-from src.dao.item_dao import ItemDAO
 from src.exceptions import Conflict
 from src.handlers.item_management import GroupLinks, item_management
 from src.utils.features import require_feature

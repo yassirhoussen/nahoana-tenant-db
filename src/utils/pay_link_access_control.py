@@ -1,10 +1,9 @@
-import hashlib
 import hmac
 import time
 
 from src.config.config import config
 from src.utils.caller import scope_of
-from src.utils.token_keys import tenant_token_key
+from src.utils.token_keys import sign_hex
 from src.dao.invoice_dao import InvoiceDAO
 from src.dao.pay_link_consumption_dao import PayLinkConsumptionDAO
 from src.models.pay_link_consumption import PayLinkConsumption
@@ -13,9 +12,7 @@ TOKEN_HEADER = "X-Pay-Link-Token"
 
 
 def _sign(invoice_id, order_id, exp) -> str:
-    key = tenant_token_key(config.get("PAY_LINK_TOKEN_SECRET"))
-    message = f"{invoice_id}:{order_id}:{exp}".encode()
-    return hmac.new(key, message, hashlib.sha256).hexdigest()
+    return sign_hex(config.get("PAY_LINK_TOKEN_SECRET"), f"{invoice_id}:{order_id}:{exp}")
 
 
 def mint_pay_link_token(invoice, exp: int) -> str:

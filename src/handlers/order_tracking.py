@@ -8,7 +8,7 @@ Like every order-scoped route the storefront key can reach, it needs the order c
 No staff session: tracking is a customer route. Not a BaseHandler (no CRUD resource): an NhBlueprint plus
 src/business_logic/tracking_logic.py.
 """
-from quart import g, request
+from quart import request
 
 from src.business_logic import tracking_logic
 from src.dao.order_dao import OrderDAO

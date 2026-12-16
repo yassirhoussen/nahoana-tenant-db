@@ -35,7 +35,6 @@ See docs/HOWTO/HOWTO_CREATE_HANDLER.md, "Who is calling".
 from dataclasses import dataclass
 from typing import Any, Optional
 
-from src.models.constants import UserRole
 
 
 class CallerKind:
@@ -85,6 +84,11 @@ class Caller:
     @property
     def acts_as_admin(self) -> bool:
         return self.kind in (CallerKind.STAFF, CallerKind.TENANT_ADMIN_KEY)
+
+    @property
+    def actor_id(self) -> str:
+        """Who to record for a write: the staff user's id, else a marker for a call with the tenant admin key."""
+        return getattr(self.user, "user_id", None) or "api-key"
 
     @property
     def is_staff(self) -> bool:

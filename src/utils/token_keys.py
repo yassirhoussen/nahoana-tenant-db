@@ -28,3 +28,8 @@ def tenant_token_key(master_secret: str) -> bytes:
     return hmac.new(
         master_secret.encode(), f"{_LABEL}{tenant.tenant_id}".encode(), hashlib.sha256
     ).digest()
+
+
+def sign_hex(master_secret: str, message: str) -> str:
+    """HMAC-SHA256 of `message` under the current tenant's key, as hex. Every link token (pay link, order view, payment intent) is signed here."""
+    return hmac.new(tenant_token_key(master_secret), message.encode(), hashlib.sha256).hexdigest()

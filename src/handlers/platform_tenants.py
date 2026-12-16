@@ -25,7 +25,7 @@ warm container keeps its cached copy for up to the cache TTL (60 s). Staff calls
 at once.
 """
 import logging
-from datetime import datetime, timezone
+from datetime import datetime
 
 from quart import Blueprint, g, request
 

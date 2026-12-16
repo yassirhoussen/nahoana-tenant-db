@@ -91,7 +91,7 @@ deployed to prod. The full suite is `for t in tests/test_*.py` with the scratchp
 ### 2026-12-07: Phase 1, tenant foundation
 - New:
   - `src/utils/tenant_context.py` (ContextVar, fail-closed, `tenant_scope()`)
-  - `src/utils/tenant_cli.py` (`--tenant` for scripts)
+  - `scripts/lib/tenant_cli.py` (`--tenant` for scripts)
   - `src/models/tenant.py`, `src/models/tenant_api_key.py`
   - `src/dao/tenant_dao.py` (`TenantDAO`, `TenantApiKeyDAO.issue()` / `find_active()`)
   - `tests/test_tenant_isolation.py`, `requirements-dev.txt` (moto)
@@ -286,7 +286,7 @@ deployed to prod. The full suite is `for t in tests/test_*.py` with the scratchp
   the hash). Revoke refuses the last active key of a scope unless
   `--allow-last`, and marks the keys-file line `# REVOKED <date>`.
 - `TenantApiKey.key_id` / `revoked_at`; `TenantApiKeyDAO.list_for_tenant()` /
-  `revoke()`; keys-file helpers moved to `src/utils/tenant_key_file.py`
+  `revoke()`; keys-file helpers moved to `scripts/lib/tenant_key_file.py`
   (new `key_id` column).
 - `check_rotation` passes (revoked key → 401 through the app); all seven
   suites pass.

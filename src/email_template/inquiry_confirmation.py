@@ -1,7 +1,6 @@
 from src.config.tenant_settings import get_branding
 from src.email_template.language import Language
 from src.utils.html_text import escape_html as h
-from datetime import datetime
 
 
 def generate_inquiry_confirmation_email(data: dict) -> tuple[str, str]:

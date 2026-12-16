@@ -26,8 +26,7 @@ from src.utils.features import require_feature
 from src.utils.lookup import Lookup
 from src.utils.request_schema import parse_body
 from src.utils.response import created, error_response, ok
-from src.utils.schema import Bool, DateTime, Email, Enum, Field, ListOf, Money, Obj, Phone, Schema, Str, StrList
-from src.utils.schema import FieldCode, FieldValueError
+from src.utils.schema import Bool, DateTime, Email, Enum, Field, ListOf, Money, Obj, Phone, Schema, Str
 
 STATUS = Enum((ClientStatus.ACTIVE, ClientStatus.INACTIVE, ClientStatus.DELETED))
 ADDRESS = Obj(

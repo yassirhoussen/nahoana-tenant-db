@@ -3,9 +3,8 @@ Reports (docs/new/ANALYTICS_HANDLER.md): read-only aggregates over the tenant's 
 clients. Revenue always means the `total_before_charge` of PAID invoices, so every figure agrees with the dashboard.
 Handlers parse and answer; nothing here knows `request` or `g`.
 """
-import statistics
 from collections import defaultdict
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 
 from src.dao.client_dao import ClientDAO

@@ -42,7 +42,7 @@ DEPLOY = dotenv_values(args.deploy_env)
 
 import boto3  # noqa: E402
 
-from src.utils.tenant_key_file import read_keys  # noqa: E402
+from scripts.lib.tenant_key_file import read_keys  # noqa: E402
 
 REGION = DEPLOY.get("AWS_REGION") or os.environ.get("AWS_REGION", "ca-central-1")
 URL = boto3.client("lambda", region_name=REGION).get_function_url_config(

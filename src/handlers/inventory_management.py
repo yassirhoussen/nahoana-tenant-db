@@ -8,25 +8,14 @@ The stock ledger across every item (tenant feature `inventory`; docs/INVENTORY_M
 
 With the feature off, every route answers 403 FEATURE_DISABLED.
 """
-from datetime import date
-
-from quart import request
 
 from src.dao.stock_movement_dao import StockMovementDAO
-from src.exceptions import ValidationFailed
 from src.handlers.base_handler import BaseHandler
 from src.models.stock_movement import StockMovement
-from src.utils.features import ensure_feature
+from src.utils.features import ensure_inventory
+from src.utils.request_args import iso_date_arg
 
 
-def _day(name):
-    text = (request.args.get(name) or "").strip()
-    if not text:
-        return None
-    try:
-        return date.fromisoformat(text[:10]).isoformat()
-    except ValueError:
-        raise ValidationFailed(f"{name} must be an ISO date (2026-12-14)") from None
 
 
 class InventoryHandler(BaseHandler):
@@ -43,14 +32,14 @@ class InventoryHandler(BaseHandler):
     resource = "stock movements"
 
     def records(self):
-        ensure_feature("inventory", "Inventory management is not enabled for this workspace")
+        ensure_inventory()
         return super().records()
 
     def check_found(self, record):
-        ensure_feature("inventory", "Inventory management is not enabled for this workspace")
+        ensure_inventory()
 
     async def list_records(self, query):
-        start, end = _day("from"), _day("to")
+        start, end = iso_date_arg("from"), iso_date_arg("to")
 
         def keep(row):
             made = str(row.created_at)[:10]

@@ -5,8 +5,6 @@ import json
 import boto3
 from boto3.dynamodb.conditions import Attr, Key
 from botocore.exceptions import ClientError
-from functools import singledispatch
-from decimal import Decimal
 
 from src.config.config import config
 from src.utils.utils import convert_floats_to_decimal, remove_none

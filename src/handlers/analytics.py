@@ -15,7 +15,7 @@ crashed), a bad filter value is a 400 naming it, and the ~45 placeholder routes 
 """
 from urllib.parse import urlencode
 
-from quart import g, request
+from quart import request
 
 from src.business_logic import analytics_logic as logic
 from src.config.config import config

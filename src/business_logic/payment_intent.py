@@ -21,7 +21,6 @@ Paying the whole balance is always allowed. An order that does not allow partial
 The token is `<exp>~<amount>~<nonce>~<hmac>`, signed with the tenant's pay-link key; only the single-use nonce is stored (as a
 PayLinkConsumption row with an `intent#` key, written by one conditional put).
 """
-import hashlib
 import hmac
 import secrets
 import time
@@ -34,8 +33,7 @@ from src.dao.pay_link_consumption_dao import PayLinkConsumptionDAO
 from src.exceptions import AppError, ValidationFailed
 from src.models.constants import ErrorCode
 from src.models.pay_link_consumption import PayLinkConsumption
-from src.utils.features import feature_enabled
-from src.utils.token_keys import tenant_token_key
+from src.utils.token_keys import sign_hex
 from src.utils.utils import decimal_2_places
 
 BELOW_MINIMUM, NOT_ALLOWED, OVER = "below_minimum_deposit", "not_an_allowed_amount", "over_balance"
@@ -75,8 +73,7 @@ _TEXT = {OVER: "That is more than the balance due.", BELOW_MINIMUM: "That is bel
 # ----- the token -------------------------------------------------------------------------------------------------------------
 
 def _sign(invoice_id, amount, exp, nonce) -> str:
-    key = tenant_token_key(config.get("PAY_LINK_TOKEN_SECRET"))
-    return hmac.new(key, f"intent:{invoice_id}:{amount}:{exp}:{nonce}".encode(), hashlib.sha256).hexdigest()
+    return sign_hex(config.get("PAY_LINK_TOKEN_SECRET"), f"intent:{invoice_id}:{amount}:{exp}:{nonce}")
 
 
 def _burn_key(invoice_id, nonce) -> PayLinkConsumption:

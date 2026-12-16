@@ -359,6 +359,10 @@ class Item(BaseModel):
                 result.append(str(obj))
         return result
 
+    def option(self, option_id):
+        """This item's option with that id, or None."""
+        return next((o for o in self.options if o.option_id == option_id), None)
+
     @staticmethod
     def _sorted_options(options):
         # Ascending by sort_order, name-alpha tiebreak when null/equal —

@@ -5,7 +5,7 @@ Provision tenants end to end: registry row, settings, API keys and staff users, 
     python3 scripts/provision_all.py --env-file .env.test \\
         --tenants-file deploy/tenants/tenants.json deploy/tenants/tenants.keys.json deploy/tenants/tenants.users.json
 
-Give one tenant file or several (entries for the same tenant_id are merged; format: src/utils/tenant_files.py).
+Give one tenant file or several (entries for the same tenant_id are merged; format: scripts/lib/tenant_files.py).
 For every tenant in them:
 
   1. the tenant is created through provision_tenant.py (skipped if it already exists);
@@ -75,7 +75,7 @@ def main(argv=None):
         pt.load_env(args.env_file)
         from src.config.config import config
         from src.dao.tenant_dao import TenantDAO
-        from src.utils import tenant_files
+        from scripts.lib import tenant_files
 
         keys_path = args.keys_file or tenant_files.keys_file_among(args.tenants_file)
         files = list(args.tenants_file) + ([keys_path] if keys_path not in args.tenants_file and os.path.isfile(keys_path) else [])

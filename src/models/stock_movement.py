@@ -1,7 +1,6 @@
 from datetime import datetime
 
 from src.models.base_model import BaseModel
-from src.models.constants import StockMovementType
 from src.utils import utils
 from src.utils.utils import safe_int
 

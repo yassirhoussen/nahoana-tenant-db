@@ -28,7 +28,7 @@ from src.handlers.base_handler import DEFAULT_PATHS, BaseHandler, endpoint
 from src.models.constants import ItemStatus, StockMovementType
 from src.models.item import Item
 from src.utils.caller import Caller
-from src.utils.features import ensure_feature, require_feature
+from src.utils.features import ensure_inventory, require_feature
 from src.utils.list_query import ListQuery
 from src.utils.lookup import Lookup
 from src.utils.nh_blueprint import Alias
@@ -242,7 +242,7 @@ class ItemHandler(BaseHandler):
         saved = super().save_audited(record, verb, before, expected_stored)
         seeds = (g.get("stock_seeds") or {}).pop(record.item_id, None)
         if saved is not None and seeds:
-            inventory_logic.flush_seeds(record.item_id, seeds, self._actor())
+            inventory_logic.flush_seeds(record.item_id, seeds, Caller.current().actor_id)
             fresh = self.dao.get({"item_id": record.item_id}, consistent=True)      # the answer shows the opening counts just written
             if fresh is not None:
                 counts = {o.option_id: o.quantity_on_hand for o in fresh.options}
@@ -250,12 +250,6 @@ class ItemHandler(BaseHandler):
                     option.quantity_on_hand = counts.get(option.option_id, option.quantity_on_hand)
                 record.updated_at = fresh.updated_at
         return saved
-
-    @staticmethod
-    def _actor():
-        """Who is recording a manual stock movement: the staff user's id, else a marker for the tenant's admin key."""
-        user = Caller.current().user
-        return getattr(user, "user_id", None) or "api-key"
 
     def _find_aliases(self):
         aliases = [a for a in super()._find_aliases()]
@@ -320,16 +314,16 @@ class ItemHandler(BaseHandler):
     @endpoint("/low-stock", methods=["GET"], operation="items.low_stock")
     async def low_stock(self):
         """Every tracked option with a threshold whose count is at or below it (the dashboard card and the items-list badge)."""
-        ensure_feature("inventory", "Inventory management is not enabled for this workspace")
+        ensure_inventory()
         return await ok(inventory_logic.low_stock(), "Low-stock options retrieved")
 
     @endpoint("/<item_id>/options/<option_id>/stock-movements", methods=["POST"], operation="items.create_stock_movement")
     async def create_stock_movement(self, item_id, option_id):
         """Record a manual movement (restock, lost, damaged, expired, adjustment); returns the row, the new count and whether it crossed the low-stock level."""
-        ensure_feature("inventory", "Inventory management is not enabled for this workspace")
+        ensure_inventory()
         data = await parse_body(StockMovementBody)
         movement, on_hand, triggered = inventory_logic.record(item_id, option_id, data["movement_type"], data["delta"],
-                                                              reason=data.get("reason"), user_id=self._actor())
+                                                              reason=data.get("reason"), user_id=Caller.current().actor_id)
         return await created({"movement": movement.to_dict(), "quantity_on_hand": on_hand, "low_stock_alert_triggered": triggered},
                               "Stock movement recorded")
 
@@ -337,7 +331,7 @@ class ItemHandler(BaseHandler):
     async def list_stock_movements(self, item_id, option_id):
         """One option's history, newest first (the item view's Stock History table)."""
         from src.dao.stock_movement_dao import StockMovementDAO
-        ensure_feature("inventory", "Inventory management is not enabled for this workspace")
+        ensure_inventory()
         item = self._item(item_id)
         if not any(o.option_id == option_id for o in item.options):
             raise NotFound("Option not found")

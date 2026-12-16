@@ -17,6 +17,7 @@ STAGE="both"
 APPROVE_PROD=""
 ARCH=""                    # x86_64 | arm64; empty = read from the target function(s)
 LAMBDA_PYTHON="3.15"       # runtime of both functions (Phase 3 record 3.5)
+COMPILE="auto"             # true | auto | false: ship precompiled bytecode (see "Precompile" below)
 
 # -------------------------
 # Argument parsing
@@ -47,6 +48,15 @@ LAMBDA_PYTHON="3.15"       # runtime of both functions (Phase 3 record 3.5)
 #                               never for the build machine (Phase 3 record 3.D3).
 #                               When deploying, every target function must have this
 #                               architecture and runtime python$LAMBDA_PYTHON.
+#   --compile true|auto|false  (default: auto) — ship precompiled bytecode (.pyc) for the app and every
+#                               dependency next to the sources. Lambda's /var/task is read-only, so without
+#                               this Python recompiles every module on EVERY cold start (measured on the
+#                               full dependency set: import about 2.7 s without, about 1.2 s with).
+#                               The bytecode must come from the Lambda runtime's own Python ($LAMBDA_PYTHON):
+#                               it is built with python$LAMBDA_PYTHON on PATH, else in the public AWS Lambda
+#                               image for that runtime if docker is available. auto: do that, and if neither
+#                               exists warn and ship sources only (still correct, only slower to start);
+#                               true: fail instead; false: sources only.
 #   --sync_env true|false      (default: false) — legacy alias for --env_action push|skip
 #   --env_action <mode>        (default: skip, or push if --sync_env true)
 #       push         Merge the stage's env file into Lambda's env vars — local values win
@@ -73,6 +83,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --build)           BUILD="$2";             shift 2 ;;
     --deploy)           DEPLOY="$2";            shift 2 ;;
+    --compile)          COMPILE="$2";           shift 2 ;;
     --stage)            STAGE="$2";             shift 2 ;;
     --func_name)        FUNCTION_NAME="$2";     shift 2 ;;
     --test_func_name)   TEST_FUNCTION_NAME="$2";shift 2 ;;
@@ -278,12 +289,37 @@ if [ "$BUILD" = "true" ]; then
   echo "🔍 Compiled files checked: all python$LAMBDA_PYTHON / Linux $ARCH"
 
   # -------------------------
+  # Precompile (cold start)
+  # -------------------------
+  # Bytecode in __pycache__ next to each source, "unchecked-hash" so Python trusts it without
+  # comparing file times (a zip extraction does not keep them). A pyc made by another Python
+  # version is ignored by the interpreter (it falls back to the source), so a wrong compiler can
+  # only cost speed, never correctness; this step still insists on the runtime's own version.
+  if [ "$COMPILE" != "false" ]; then
+    COMPILED="no"
+    if command -v "python$LAMBDA_PYTHON" >/dev/null 2>&1; then
+      "python$LAMBDA_PYTHON" -m compileall -q -j 0 --invalidation-mode unchecked-hash lambda_package && COMPILED="yes"
+    elif command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+      docker run --rm --entrypoint python -v "$PWD/lambda_package:/pkg" "public.ecr.aws/lambda/python:$LAMBDA_PYTHON" \
+        -m compileall -q -j 0 --invalidation-mode unchecked-hash /pkg && COMPILED="yes"
+    fi
+    if [ "$COMPILED" = "yes" ]; then
+      echo "⚡ Precompiled bytecode for python$LAMBDA_PYTHON added ($(find lambda_package -name '*.pyc' | wc -l | tr -d ' ') files)"
+    elif [ "$COMPILE" = "true" ]; then
+      echo "❌ --compile true, but neither python$LAMBDA_PYTHON nor a running docker was found to build bytecode for the runtime" >&2
+      exit 1
+    else
+      echo "⚠️  No python$LAMBDA_PYTHON or docker here: shipping sources only (every cold start recompiles; install python$LAMBDA_PYTHON or start docker, or pass --compile false to silence this)" >&2
+    fi
+  fi
+
+  # -------------------------
   # Zip package
   # -------------------------
   echo "📦 Creating zip..."
 
   cd lambda_package
-  zip -r ../lambda_deploy.zip . > /dev/null
+  zip -r -X ../lambda_deploy.zip . > /dev/null
   cd ..
 
   echo "📦 Package size:"

@@ -25,7 +25,7 @@ Usage, from the repo root:
     python3 scripts/provision_tenant.py --env-file .env.test --tenant-id alpha \\
         --issue-keys ecom --label "storefront, rotation 2027-01"
 
-Tenant files (format and merge rules: src/utils/tenant_files.py): one file with one tenant, one with several, or
+Tenant files (format and merge rules: scripts/lib/tenant_files.py): one file with one tenant, one with several, or
 several files whose entries for the same tenant_id are merged (e.g. test.json for names and settings,
 tenants.keys.json for API keys). `settings` is an object or a path to one. A tenant's `keys` ({scope: plaintext}) are
 stored as given (their hash only) and also appended to its keys file; a scope without a given key is generated. The
@@ -53,7 +53,7 @@ What it does:
 - issues the keys and appends their plaintext to
   .tenant-keys/<env>/<tenant_id>.txt (git-ignored; directory 0700, file 0600;
   <env> is prod for TABLE_PREFIX nh_, test for nh_test_, local otherwise;
-  format in src/utils/tenant_key_file.py).
+  format in scripts/lib/tenant_key_file.py).
   Each key is written to that file BEFORE its hash is stored, so a working
   key can't exist without its plaintext having been kept. Only the SHA-256
   is stored in DynamoDB. The plaintext is never printed.
@@ -175,7 +175,7 @@ def missing_tables():
 
 def keys_file(args, tenant_id):
     from src.config.config import config
-    from src.utils.tenant_key_file import keys_file_path
+    from scripts.lib.tenant_key_file import keys_file_path
 
     return keys_file_path(args.keys_dir, tenant_id, config.get("TABLE_PREFIX", ""))
 
@@ -204,7 +204,7 @@ def issue_keys(args, tenant_id, scopes, supplied=None):
     and refused if that key already exists (it is never overwritten); the other scopes are generated.
     """
     from src.dao.tenant_api_key_dao import TenantApiKeyDAO
-    from src.utils.tenant_key_file import append_keys
+    from scripts.lib.tenant_key_file import append_keys
 
     supplied = supplied or {}
     today = datetime.now().date().isoformat()
@@ -345,7 +345,7 @@ def run(args):
 
 def load_tenants_file(paths):
     """The merged entries of the tenant file(s), checked as far as possible without touching DynamoDB."""
-    from src.utils import tenant_files
+    from scripts.lib import tenant_files
 
     try:
         entries = tenant_files.load(paths)

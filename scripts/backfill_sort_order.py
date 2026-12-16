@@ -24,7 +24,7 @@ if os.getenv("ENVIRONMENT", "development") == "development":
 
 from src.dao.category_dao import CategoryDAO
 from src.dao.item_dao import ItemDAO
-from src.utils.tenant_cli import script_tenant_scope
+from scripts.lib.tenant_cli import script_tenant_scope
 
 
 def backfill_categories(dry_run):

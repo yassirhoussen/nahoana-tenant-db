@@ -47,7 +47,7 @@ def main(argv=None):
     parser.add_argument("--out", help="default: postman/local/<tenant>.environment.json")
     args = parser.parse_args(argv)
 
-    from src.utils import tenant_files
+    from scripts.lib import tenant_files
     paths = args.tenants_file or sorted(glob.glob(os.path.join(REPO, "deploy", "tenants", "*.json")))
     try:
         entries = {e["tenant_id"]: e for e in tenant_files.load(paths)}

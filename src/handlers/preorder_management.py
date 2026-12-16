@@ -11,7 +11,6 @@ ignored, as before. What changed: a catalogue item that doesn't exist is a 422 (
 only staff can open an order past Draft, and a `client_id` that doesn't match the caller's contact details no longer
 risks overwriting that client (the new client record took the submitted `client_id`).
 """
-from quart import g
 
 from src.business_logic import preorder_logic
 from src.business_logic.order_service import full_payload

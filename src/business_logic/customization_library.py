@@ -124,7 +124,7 @@ def associate(item, group_ids: list, action: str = "add", option_id: str = None)
     if option_id is None:
         item.customization_group_ids = _changed(item.customization_group_ids, group_ids, action)
     else:
-        option = next((o for o in item.options if o.option_id == option_id), None)
+        option = item.option(option_id)
         if option is None:
             raise NotFound("Option not found")
         option.customization_group_ids = _changed(option.customization_group_ids, group_ids, action)
