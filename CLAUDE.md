@@ -46,6 +46,7 @@ python3 scripts/provision_tenant.py --env-file .env.test --tenants-file deploy/t
 # Everything at once (tenant + keys + users), from one file or several: missing keys are generated (hex 128, as openssl rand -hex 128) and recorded in the
 # keys JSON (tenants.keys.json); a tenant with no users gets the default master user (yha, ya.nahoana+<tenant_id>@gmail.com,
 # SUPER_ADMIN, mfa email); users without `mfa` get email. Re-runnable: existing tenants/users are skipped.
+python3 scripts/provision_all.py --keys-only --tenants-file deploy/tenants/tenants.json --keys-file deploy/tenants/tenants.keys.json   # step 1: keys, local only
 python3 scripts/provision_all.py --env-file .env.test --tenants-file deploy/tenants/tenants.json deploy/tenants/tenants.keys.json deploy/tenants/tenants.users.json
 python3 scripts/tenant_users.py --env-file .env.test from-files deploy/tenants/tenants.users.json                                   # the users of the same files
 # Existing tenant: name/settings change via tenant_settings.py, never provision_tenant.py
@@ -103,7 +104,7 @@ python3 tests/test_route_roles.py             # every registered route is in the
 python3 tests/test_user_scripts.py            # tenant_users.py and backfill_user_claims.py (moto)
 python3 tests/test_response_shape.py          # one response structure: source scan + runtime (moto)
 python3 tests/test_provision_tenant.py        # provision_tenant.py + tenant_keys.py (rotation, revoked -> 401), moto; keys to a temp dir
-python3 tests/test_provision_all.py           # provision_all.py: generated keys recorded in the keys JSON, default master user, moto
+python3 tests/test_provision_all.py           # provision_all.py: generated keys recorded in the keys JSON (also --keys-only), default master user, moto
 python3 tests/test_postman_collections.py     # runs every generated Postman collection against the app (offline): examples work, expected statuses match
 python3 tests/test_delivery_tracking.py        # delivery estimate and order tracking: pricing, validation, order token, timelines, isolation (moto)
 python3 tests/test_market_handler.py            # market_management on BaseHandler: CRUD, nested validation, geocoding (faked), active/available-dates, roles, isolation (moto)
@@ -111,6 +112,7 @@ python3 tests/test_discount_handler.py          # discount_management on BaseHan
 python3 tests/test_client_handler.py            # client_management on BaseHandler: CRUD, duplicate hint, merge (rollback), notes, store credit, roles, isolation (moto)
 python3 tests/test_invoice_handler.py           # invoices_management: create (order token), list filters, narrow update, status, resync, reconcile, soft delete / purge, roles (moto)
 python3 tests/test_payment_handler.py           # payment_management: create cascade, derived token, duplicate transaction, refunds, cancel/failed, store credit, roles, isolation (moto)
+python3 tests/test_e2e_scenarios.py              # the end-to-end scenarios (scripts/e2e) for the 3 example tenants, offline on moto: every step comes back as expected
 python3 tests/test_api_contract_v2.py           # API_CONTRACT_V2.md is up to date with the code (offline)
 python3 tests/test_api_contract_routes.py       # API_CONTRACT.md (frozen V1) lists every method and alias of every mounted resource (offline)
 ```
@@ -1076,6 +1078,10 @@ The following were removed during cleanup — do not recreate them:
 | `X_API_KEY_ADMIN` / `X_API_KEY_ECOM` env keys | Replaced in multi-tenancy Phase 1 by per-tenant keys stored hashed in `TenantApiKeys`. Do not reintroduce a deployment-wide tenant key. |
 | `Tenant.table_prefix`, `validate_table_prefix()`, `TenantPrefixError`, `allow_untagged_records`, `POST /api/setup-db`, `SETUP_COMPLETED` | Removed in Phase 3 (3.D5) with the move to shared tables keyed by `tenant_id`. Do not reintroduce per-tenant tables. |
 | `BaseModel.table_name` and its import-time `TABLE_PREFIX` prefixing (`__init_subclass__`) | Replaced in Phase 1 by `base_table_name` + per-request `get_table_name()`. Removed rather than kept as an alias so a stale reader fails loudly instead of hitting an unprefixed table. |
+
+## End-to-end scenarios (`scripts/e2e/`)
+
+Three example tenants (`bakery`, `clothing`, `brewery`: different features on and off), a catalogue for each, and about 250 scripted requests per tenant in ten phases (tenant, catalogue, search and lists, updates, inventory, orders, invoices and payments, refusals and isolation, reports, staff roles). Each step states its expected status (and `error_code`); expected refusals count as passes. `scripts/e2e/run.py` runs them against the test function and writes the request/answer transcript, `report.md` and `.http` files (httpYac) to `e2e-output/` (git-ignored); `tests/test_e2e_scenarios.py` rehearses the same scenarios offline. Tenants and staff users are created with the real scripts (`scripts/e2e/tenants.py` writes `deploy/tenants/e2e.json`, then `provision_all.py --keys-only` to generate the keys locally, `provision_all.py` to deploy, then `scripts/e2e/set_passwords.py`). How to run and read them: [docs/HOWTO/HOWTO_E2E_SCENARIOS.md](docs/HOWTO/HOWTO_E2E_SCENARIOS.md); every step by phase: [docs/E2E_SCENARIO_GUIDE.md](docs/E2E_SCENARIO_GUIDE.md) (generated by `scripts/e2e/build_guide.py`; rebuild after changing the scenarios). Four places where the API behaves unexpectedly (F1 to F4: unknown category, negative manual stock, order for an unknown client, delivery outside the area priced with no charge) are recorded as `FINDING` steps and in [docs/E2E_FINDINGS.md](docs/E2E_FINDINGS.md). The scripts are never packaged into the Lambda zip.
 
 ## API Contract Sync
 

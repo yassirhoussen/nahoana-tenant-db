@@ -69,6 +69,11 @@
       "value": "",
       "type": "secret",
       "enabled": true
+    },
+    {
+      "key": "platform_operator",
+      "value": "postman-operator",
+      "enabled": true
     }
   ]
 }

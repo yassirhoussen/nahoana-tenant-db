@@ -1,0 +1,449 @@
+{
+  "tenants": [
+    {
+      "tenant_id": "bakery",
+      "name": "Crumb & Co. Bakery",
+      "slug": "e2e-bakery",
+      "issue_keys": "admin,ecom",
+      "label": "e2e scenarios",
+      "settings": {
+        "store": {
+          "name": "Crumb & Co. Bakery",
+          "email": "hello@bakery.example.test",
+          "phone": "+1-506-555-0100",
+          "website": "https://bakery.example.test",
+          "address": {
+            "street_name": "120 Main St",
+            "city": "Moncton",
+            "state": "NB",
+            "postal_code": "E1C 1B1",
+            "country": "Canada",
+            "latitude": 46.0878,
+            "longitude": -64.7782
+          }
+        },
+        "tax": {
+          "name": "HST",
+          "components": [
+            {
+              "name": "HST",
+              "rate": "0.15"
+            }
+          ],
+          "regions": [
+            {
+              "region": "ON",
+              "components": [
+                {
+                  "name": "HST",
+                  "rate": "0.13"
+                }
+              ]
+            }
+          ],
+          "delivery_taxable": false,
+          "tip_taxable": false,
+          "ships_internationally": false,
+          "international_no_tax_confirmed": false
+        },
+        "delivery": {
+          "base_price": "6.00",
+          "per_km_price": "0.55",
+          "max_distance_km": "50",
+          "free_delivery_threshold": "250.00",
+          "default_price": "15.00"
+        },
+        "email": {
+          "orders_group": "orders@bakery.example.test",
+          "prep_group": "prep@bakery.example.test",
+          "send_order_confirmation": false,
+          "send_order_update": false,
+          "custom_product_subject": "Custom Order Inquiry"
+        },
+        "urls": {
+          "shop": "https://shop.bakery.example.test"
+        },
+        "branding": {
+          "logo_url": "https://bakery.example.test/logo.png",
+          "login_hero_url": "https://bakery.example.test/hero.jpg",
+          "tagline": "Baked fresh every morning",
+          "primary_color": "#b5581a",
+          "light_color": "#fdf0e4",
+          "background_color": "#ffffff"
+        },
+        "locale": {
+          "timezone": "America/Moncton",
+          "locales": [
+            "en-CA",
+            "fr-CA"
+          ],
+          "currency": "CAD",
+          "country": "CA",
+          "default_region": "NB"
+        },
+        "features": {
+          "customization": true,
+          "partial_payment": true,
+          "store_credit": false,
+          "order_board": true,
+          "prep_sheet": true,
+          "order_calendar": true,
+          "sort_order": true,
+          "multi_category": true,
+          "inventory": true,
+          "shared_customization_groups": true,
+          "payment_due_dates": true,
+          "order_self_service_mode": "pay_only"
+        },
+        "links": {
+          "pay_link_expiry_seconds": 604800,
+          "order_view_expiry_seconds": 604800
+        },
+        "markets": {
+          "default_type": "seasonal",
+          "default_country": "Canada"
+        },
+        "limits": {
+          "admin_requests_per_minute": 600,
+          "ecom_requests_per_minute": 300,
+          "emails_per_day": 50,
+          "staff_emails_per_day": 20,
+          "geocodes_per_day": 200
+        },
+        "order_number_prefix": "BKY",
+        "partial_payment": {
+          "min_deposit_percent": "30",
+          "min_order_value": "0",
+          "prep_gate_percent": "0",
+          "schedule": [
+            "30",
+            "30",
+            "40"
+          ]
+        },
+        "inventory": {
+          "block_on_insufficient_stock": true
+        }
+      },
+      "users": [
+        {
+          "username": "bakery-owner",
+          "email": "owner@bakery.example.test",
+          "role": "ADMIN",
+          "first_name": "Olivia",
+          "last_name": "Owner",
+          "mfa": "none"
+        },
+        {
+          "username": "bakery-manager",
+          "email": "manager@bakery.example.test",
+          "role": "MANAGER",
+          "first_name": "Marc",
+          "last_name": "Manager",
+          "mfa": "none"
+        },
+        {
+          "username": "bakery-viewer",
+          "email": "viewer@bakery.example.test",
+          "role": "VIEWER",
+          "first_name": "Vera",
+          "last_name": "Viewer",
+          "mfa": "none"
+        }
+      ]
+    },
+    {
+      "tenant_id": "clothing",
+      "name": "Northern Thread Apparel",
+      "slug": "e2e-clothing",
+      "issue_keys": "admin,ecom",
+      "label": "e2e scenarios",
+      "settings": {
+        "store": {
+          "name": "Northern Thread Apparel",
+          "email": "hello@clothing.example.test",
+          "phone": "+1-506-555-0100",
+          "website": "https://clothing.example.test",
+          "address": {
+            "street_name": "45 Queen St",
+            "city": "Fredericton",
+            "state": "NB",
+            "postal_code": "E3B 1A5",
+            "country": "Canada",
+            "latitude": 45.9636,
+            "longitude": -66.6431
+          }
+        },
+        "tax": {
+          "name": "HST",
+          "components": [
+            {
+              "name": "HST",
+              "rate": "0.15"
+            }
+          ],
+          "regions": [
+            {
+              "region": "ON",
+              "components": [
+                {
+                  "name": "HST",
+                  "rate": "0.13"
+                }
+              ]
+            }
+          ],
+          "delivery_taxable": false,
+          "tip_taxable": false,
+          "ships_internationally": false,
+          "international_no_tax_confirmed": false
+        },
+        "delivery": {
+          "base_price": "6.00",
+          "per_km_price": "0.55",
+          "max_distance_km": "50",
+          "free_delivery_threshold": "250.00",
+          "default_price": "15.00"
+        },
+        "email": {
+          "orders_group": "orders@clothing.example.test",
+          "prep_group": "prep@clothing.example.test",
+          "send_order_confirmation": false,
+          "send_order_update": false,
+          "custom_product_subject": "Custom Order Inquiry"
+        },
+        "urls": {
+          "shop": "https://shop.clothing.example.test"
+        },
+        "branding": {
+          "logo_url": "https://clothing.example.test/logo.png",
+          "login_hero_url": "https://clothing.example.test/hero.jpg",
+          "tagline": "Made to be worn in the Maritimes",
+          "primary_color": "#1f4e79",
+          "light_color": "#e8f0f8",
+          "background_color": "#ffffff"
+        },
+        "locale": {
+          "timezone": "America/Moncton",
+          "locales": [
+            "en-CA",
+            "fr-CA"
+          ],
+          "currency": "CAD",
+          "country": "CA",
+          "default_region": "NB"
+        },
+        "features": {
+          "customization": false,
+          "partial_payment": false,
+          "store_credit": true,
+          "order_board": true,
+          "prep_sheet": true,
+          "order_calendar": true,
+          "sort_order": true,
+          "multi_category": true,
+          "inventory": true,
+          "shared_customization_groups": false,
+          "payment_due_dates": false,
+          "order_self_service_mode": "pay_only"
+        },
+        "links": {
+          "pay_link_expiry_seconds": 604800,
+          "order_view_expiry_seconds": 604800
+        },
+        "markets": {
+          "default_type": "seasonal",
+          "default_country": "Canada"
+        },
+        "limits": {
+          "admin_requests_per_minute": 600,
+          "ecom_requests_per_minute": 300,
+          "emails_per_day": 50,
+          "staff_emails_per_day": 20,
+          "geocodes_per_day": 200
+        },
+        "order_number_prefix": "CLO",
+        "inventory": {
+          "block_on_insufficient_stock": true
+        }
+      },
+      "users": [
+        {
+          "username": "clothing-owner",
+          "email": "owner@clothing.example.test",
+          "role": "ADMIN",
+          "first_name": "Olivia",
+          "last_name": "Owner",
+          "mfa": "none"
+        },
+        {
+          "username": "clothing-manager",
+          "email": "manager@clothing.example.test",
+          "role": "MANAGER",
+          "first_name": "Marc",
+          "last_name": "Manager",
+          "mfa": "none"
+        },
+        {
+          "username": "clothing-viewer",
+          "email": "viewer@clothing.example.test",
+          "role": "VIEWER",
+          "first_name": "Vera",
+          "last_name": "Viewer",
+          "mfa": "none"
+        }
+      ]
+    },
+    {
+      "tenant_id": "brewery",
+      "name": "Tidewater Brewing Co.",
+      "slug": "e2e-brewery",
+      "issue_keys": "admin,ecom",
+      "label": "e2e scenarios",
+      "settings": {
+        "store": {
+          "name": "Tidewater Brewing Co.",
+          "email": "hello@brewery.example.test",
+          "phone": "+1-506-555-0100",
+          "website": "https://brewery.example.test",
+          "address": {
+            "street_name": "8 Water St",
+            "city": "Saint John",
+            "state": "NB",
+            "postal_code": "E2L 1G3",
+            "country": "Canada",
+            "latitude": 45.2733,
+            "longitude": -66.0633
+          }
+        },
+        "tax": {
+          "name": "HST",
+          "components": [
+            {
+              "name": "HST",
+              "rate": "0.15"
+            }
+          ],
+          "regions": [
+            {
+              "region": "ON",
+              "components": [
+                {
+                  "name": "HST",
+                  "rate": "0.13"
+                }
+              ]
+            }
+          ],
+          "delivery_taxable": false,
+          "tip_taxable": false,
+          "ships_internationally": false,
+          "international_no_tax_confirmed": false
+        },
+        "delivery": {
+          "base_price": "6.00",
+          "per_km_price": "0.55",
+          "max_distance_km": "0",
+          "free_delivery_threshold": "250.00",
+          "default_price": "15.00"
+        },
+        "email": {
+          "orders_group": "orders@brewery.example.test",
+          "prep_group": "prep@brewery.example.test",
+          "send_order_confirmation": false,
+          "send_order_update": false,
+          "custom_product_subject": "Custom Order Inquiry"
+        },
+        "urls": {
+          "shop": "https://shop.brewery.example.test"
+        },
+        "branding": {
+          "logo_url": "https://brewery.example.test/logo.png",
+          "login_hero_url": "https://brewery.example.test/hero.jpg",
+          "tagline": "Small batches from the Bay of Fundy",
+          "primary_color": "#6b4a12",
+          "light_color": "#f6efde",
+          "background_color": "#ffffff"
+        },
+        "locale": {
+          "timezone": "America/Moncton",
+          "locales": [
+            "en-CA",
+            "fr-CA"
+          ],
+          "currency": "CAD",
+          "country": "CA",
+          "default_region": "NB"
+        },
+        "features": {
+          "customization": true,
+          "partial_payment": true,
+          "store_credit": false,
+          "order_board": true,
+          "prep_sheet": true,
+          "order_calendar": true,
+          "sort_order": true,
+          "multi_category": true,
+          "inventory": true,
+          "shared_customization_groups": true,
+          "payment_due_dates": false,
+          "order_self_service_mode": "pay_only"
+        },
+        "links": {
+          "pay_link_expiry_seconds": 604800,
+          "order_view_expiry_seconds": 604800
+        },
+        "markets": {
+          "default_type": "seasonal",
+          "default_country": "Canada"
+        },
+        "limits": {
+          "admin_requests_per_minute": 600,
+          "ecom_requests_per_minute": 300,
+          "emails_per_day": 50,
+          "staff_emails_per_day": 20,
+          "geocodes_per_day": 200
+        },
+        "order_number_prefix": "BRW",
+        "partial_payment": {
+          "min_deposit_percent": "50",
+          "min_order_value": "100",
+          "prep_gate_percent": "0",
+          "schedule": [
+            "50",
+            "50"
+          ]
+        },
+        "inventory": {
+          "block_on_insufficient_stock": true
+        }
+      },
+      "users": [
+        {
+          "username": "brewery-owner",
+          "email": "owner@brewery.example.test",
+          "role": "ADMIN",
+          "first_name": "Olivia",
+          "last_name": "Owner",
+          "mfa": "none"
+        },
+        {
+          "username": "brewery-manager",
+          "email": "manager@brewery.example.test",
+          "role": "MANAGER",
+          "first_name": "Marc",
+          "last_name": "Manager",
+          "mfa": "none"
+        },
+        {
+          "username": "brewery-viewer",
+          "email": "viewer@brewery.example.test",
+          "role": "VIEWER",
+          "first_name": "Vera",
+          "last_name": "Viewer",
+          "mfa": "none"
+        }
+      ]
+    }
+  ]
+}

@@ -115,6 +115,26 @@ def main():
     assert code == 1 and "No name given" in out and TenantDAO.get("ghostly") is None, out
     print("PASS nameless new tenant refused before any write")
 
+    # two steps: --keys-only records keys with no environment file and writes nothing to AWS; the deploy run then uses them
+    two = write("two.json", [{"tenant_id": "sigma", "name": "Sigma"}])
+    two_keys = os.path.join(TMP, "two.keys.json")
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        code = provision_all.main(["--keys-only", "--tenants-file", two, "--keys-file", two_keys])
+    assert code == 0 and "nk_" not in out.getvalue(), out.getvalue()
+    assert TenantDAO.get("sigma") is None, "--keys-only must not create the tenant"
+    first = json.load(open(two_keys))["tenants"][0]["keys"]
+    assert set(first) == {"admin", "ecom"} and stat.S_IMODE(os.stat(two_keys).st_mode) == 0o600
+    with contextlib.redirect_stdout(io.StringIO()):
+        provision_all.main(["--keys-only", "--tenants-file", two, "--keys-file", two_keys])
+    assert json.load(open(two_keys))["tenants"][0]["keys"] == first, "a second --keys-only never replaces keys"
+    code, out = run(two, two_keys)
+    assert code == 0, out
+    for scope, plain in first.items():
+        rec = TenantApiKeyDAO.get(TenantApiKey.hash_key(plain))
+        assert rec and rec.tenant_id == "sigma" and rec.scope == scope
+    print("PASS --keys-only generates locally (no AWS), deploy run stores the same keys' hashes")
+
 
 if __name__ == "__main__":
     main()

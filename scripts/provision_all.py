@@ -5,6 +5,9 @@ Provision tenants end to end: registry row, settings, API keys and staff users, 
     python3 scripts/provision_all.py --env-file .env.test \\
         --tenants-file deploy/tenants/tenants.json deploy/tenants/tenants.keys.json deploy/tenants/tenants.users.json
 
+Two steps are available: `--keys-only` first (generate and record the keys locally, no AWS, no --env-file), then the
+same command without it to deploy. Skipping the first step works: the deploy run generates what is missing itself.
+
 Give one tenant file or several (entries for the same tenant_id are merged; format: scripts/lib/tenant_files.py).
 For every tenant in them:
 
@@ -39,14 +42,40 @@ MASTER_EMAIL = "ya.nahoana+{tenant_id}@gmail.com"
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--env-file", required=True, help="environment to run against, e.g. .env.test")
+    parser.add_argument("--env-file", help="environment to run against, e.g. .env.test (required unless --keys-only)")
     parser.add_argument("--tenants-file", metavar="FILE", nargs="+", action="extend", required=True,
                         help="tenant JSON file(s): tenants, keys and users may be in one file or spread over several")
     parser.add_argument("--keys-file", metavar="FILE",
                         help="where generated keys are recorded (default: the given *.keys.json, else deploy/tenants/tenants.keys.json)")
     parser.add_argument("--keys-dir", default=os.path.join(REPO_ROOT, ".tenant-keys"), help=argparse.SUPPRESS)  # tests only
+    parser.add_argument("--keys-only", action="store_true",
+                        help="only generate the missing keys and record them in the keys file: no environment file, no AWS, "
+                             "nothing deployed. Run it first, then run again without it to deploy")
     parser.add_argument("--yes", action="store_true", help="don't ask for confirmation")
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if not args.keys_only and not args.env_file:
+        parser.error("--env-file is required (unless --keys-only)")
+    return args
+
+
+def generate_keys_only(args):
+    """Step 1 of 2: record a random key for every scope the files don't already supply. Local files only."""
+    import provision_tenant as pt
+    from scripts.lib import tenant_files
+
+    keys_path = args.keys_file or tenant_files.keys_file_among(args.tenants_file)
+    files = list(args.tenants_file) + ([keys_path] if keys_path not in args.tenants_file and os.path.isfile(keys_path) else [])
+    entries = pt.load_tenants_file(files)
+    print(f"Keys recorded in : {keys_path}   (nothing is sent to AWS)")
+    for e in entries:
+        gen = missing_keys(e)
+        if gen:
+            try:
+                tenant_files.save_keys(keys_path, e["tenant_id"], {s: f"nk_{s}_{secrets.token_hex(128)}" for s in gen})
+            except tenant_files.TenantFileError as err:
+                raise pt.ProvisionError(str(err)) from err
+        print(f"- {e['tenant_id']}: generated {', '.join(gen) or 'nothing (keys already recorded)'}")
+    return 0
 
 
 def with_defaults(entries):
@@ -72,6 +101,8 @@ def main(argv=None):
     import tenant_users as tu
 
     try:
+        if args.keys_only:
+            return generate_keys_only(args)
         pt.load_env(args.env_file)
         from src.config.config import config
         from src.dao.tenant_dao import TenantDAO

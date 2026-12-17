@@ -1175,7 +1175,7 @@
               ],
               "query": []
             },
-            "description": "Needs the audit tables on the environment (POST /api/platform/setup-db)."
+            "description": "Needs the audit tables on the environment (POST /api/platform/setup-db, in the platform collection)."
           }
         }
       ]
@@ -1610,60 +1610,6 @@
                   "language": "json"
                 }
               }
-            }
-          }
-        }
-      ]
-    },
-    {
-      "name": "8. Platform (platform key only)",
-      "item": [
-        {
-          "name": "Create missing tables (idempotent)",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "X-API-KEY",
-                "value": "{{platform_key}}"
-              }
-            ],
-            "url": {
-              "raw": "{{base_url}}/api/platform/setup-db",
-              "host": [
-                "{{base_url}}"
-              ],
-              "path": [
-                "api",
-                "platform",
-                "setup-db"
-              ],
-              "query": []
-            },
-            "description": "Creates tables that don't exist yet (e.g. audit and session tables). Tenant keys get 403."
-          }
-        },
-        {
-          "name": "Tenant key on a platform route (403)",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "X-API-KEY",
-                "value": "{{admin_key}}"
-              }
-            ],
-            "url": {
-              "raw": "{{base_url}}/api/platform/setup-db",
-              "host": [
-                "{{base_url}}"
-              ],
-              "path": [
-                "api",
-                "platform",
-                "setup-db"
-              ],
-              "query": []
             }
           }
         }

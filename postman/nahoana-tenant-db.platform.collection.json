@@ -29,6 +29,10 @@
     {
       "key": "operator_tenant_id",
       "value": "nahoana"
+    },
+    {
+      "key": "platform_operator",
+      "value": "postman-operator"
     }
   ],
   "item": [
@@ -1190,6 +1194,127 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"status is 400\", function () { pm.expect([400]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "6. Bootstrap tables (platform key + X-Platform-Operator)",
+      "item": [
+        {
+          "name": "Create missing tables (idempotent)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{platform_key}}"
+              },
+              {
+                "key": "X-Platform-Operator",
+                "value": "{{platform_operator}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/platform/setup-db",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform",
+                "setup-db"
+              ],
+              "query": []
+            },
+            "description": "Creates tables that do not exist yet; existing tables are skipped and their data is untouched. Needs the platform key and an X-Platform-Operator header naming who is acting (2-100 characters, recorded in the audit trail). No operator bearer needed. Blocked (400) when SETUP_COMPLETED=true."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"no errors\", function () { pm.expect(pm.response.json().data.errors).to.eql([]); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "No operator header (400 OPERATOR_REQUIRED)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{platform_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/platform/setup-db",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform",
+                "setup-db"
+              ],
+              "query": []
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 400\", function () { pm.response.to.have.status(400); });",
+                  "pm.test(\"OPERATOR_REQUIRED\", function () { pm.expect(pm.response.json().error_code).to.eql(\"OPERATOR_REQUIRED\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Tenant admin key (403)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              },
+              {
+                "key": "X-Platform-Operator",
+                "value": "{{platform_operator}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/platform/setup-db",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform",
+                "setup-db"
+              ],
+              "query": []
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 403\", function () { pm.response.to.have.status(403); });"
                 ]
               }
             }
