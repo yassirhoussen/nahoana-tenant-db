@@ -1,6 +1,6 @@
 **Options and prices.** An item has `options[]` (size or box variants); an order line names an `option_id`. Option fields include `price`, `status`, `sort_order`, `capacity` and the stock fields. `Item.options` always comes back sorted by `sort_order`; a new option is appended after the last one when `sort_order` is omitted. `is_taxable` of an order line is inherited from the item master, never from the payload.
 
-**Categories.** `category_id` is the item's main category; with the `multi_category` feature an item may list several in `category_ids`. `sort_order` (feature `sort_order`, on by default) is meaningful within one category.
+**Categories.** `category_id` is the item's main category; with the `multi_category` feature an item may list several in `category_ids`. Every category named (`category_id`, `category_ids[]`) must exist: an unknown one is `404` (a `category_id` already stored on an item is not re-checked unless it is changed). `sort_order` (feature `sort_order`, on by default) is meaningful within one category.
 
 **Availability.** `is_available` (orderable now) is independent of `is_front_visible` (shown on the storefront) and of stock. `?available=true|false` and `?front_visible=true|false` filter lists. An item with `is_available: false` cannot be added to an order (`422 ITEM_UNAVAILABLE`), with the inventory feature on or off; a restock never switches it back on.
 

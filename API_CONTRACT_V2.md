@@ -1,6 +1,6 @@
 # API_CONTRACT_V2: nahoana-tenant-db
 
-**Document version: `V2-0.0.1`** (2026-12-17). Source of truth for the HTTP API of `nahoana-tenant-db`, for the shared admin console (`nahoana-tenant-admin`) and the storefront backends (`sw-ecom-lambda`, `nahoana-core-front`).
+**Document version: `V2-0.0.2`** (2026-12-17). Source of truth for the HTTP API of `nahoana-tenant-db`, for the shared admin console (`nahoana-tenant-admin`) and the storefront backends (`sw-ecom-lambda`, `nahoana-core-front`).
 
 How this document is made: everything under "Resource reference" (every route, who may call it, request bodies field by field, query parameters, the shape of a record, a recorded request and answer) is **generated from the code** by `scripts/build_contract.py`, and `tests/test_api_contract_v2.py` fails when the file is out of date. Only this overview, the per-resource notes (`docs/contract_v2/notes/`) and the appendix are hand-written. If you find a difference between this file and the running API, it is a bug in the code or in this file: report it with the `X-Request-Id` of the call.
 
@@ -16,6 +16,7 @@ Every change to the API or to this file adds one row below, in the same commit.
 
 | Version | Date | Author | Summary |
 |---|---|---|---|
+| V2-0.0.2 | 2026-12-17 | Romy Lai (yha) | **Four refusals the first end-to-end run found missing.** `POST /api/items/create` and `PUT /api/items/update/<id>`: an unknown `category_id` is `404` (as `category_ids[]` already was). `POST /api/items/<id>/options/<id>/stock-movements`: a manual stock-out that would take the count below zero is `409 INSUFFICIENT_STOCK`. `POST /api/orders/create`: an unknown `client_id` is `404`. Orders (create, address edits, items edit): a delivery address beyond `max_distance_km` is `422` with the new error code `OUTSIDE_DELIVERY_AREA` instead of being priced with no delivery line. No field added or removed. |
 | V2-0.0.1 | 2026-12-17 | Romy Lai (yha) | **First V2 edition.** Replaces `API_CONTRACT.md` (frozen at 7.40, kept only as history). Rebuilt from the code: all 297 mounted method and path pairs with their callers and roles, every request field with its type and limits, query parameters, record shapes and recorded examples. Fixes the drift found in V1: three paths it named that are not mounted (`GET /api/clients/get/by/email`, `GET /api/invoices/<id>`, `POST /api/setup-db`, now `POST /api/platform/setup-db`); request fields it never described (items: `item_type`, `short_description`, `related_items`, `combo_items`; payments: `transaction_idempotency_key`). Documents the code layout change (no API change). Known quirk kept for compatibility, see "Known quirks". |
 
 Earlier history (V1, revisions 1.0 to 7.40, 2026-06 to 2026-12-16) stays in `API_CONTRACT.md`.
@@ -1930,7 +1931,7 @@ Answer:
 
 **Options and prices.** An item has `options[]` (size or box variants); an order line names an `option_id`. Option fields include `price`, `status`, `sort_order`, `capacity` and the stock fields. `Item.options` always comes back sorted by `sort_order`; a new option is appended after the last one when `sort_order` is omitted. `is_taxable` of an order line is inherited from the item master, never from the payload.
 
-**Categories.** `category_id` is the item's main category; with the `multi_category` feature an item may list several in `category_ids`. `sort_order` (feature `sort_order`, on by default) is meaningful within one category.
+**Categories.** `category_id` is the item's main category; with the `multi_category` feature an item may list several in `category_ids`. Every category named (`category_id`, `category_ids[]`) must exist: an unknown one is `404` (a `category_id` already stored on an item is not re-checked unless it is changed). `sort_order` (feature `sort_order`, on by default) is meaningful within one category.
 
 **Availability.** `is_available` (orderable now) is independent of `is_front_visible` (shown on the storefront) and of stock. `?available=true|false` and `?front_visible=true|false` filter lists. An item with `is_available: false` cannot be added to an order (`422 ITEM_UNAVAILABLE`), with the inventory feature on or off; a restock never switches it back on.
 
@@ -6166,7 +6167,9 @@ Answer:
 
 **Promo code.** `discount_ids` takes at most one id (`422` otherwise). Resolve a code to an id first with `GET /api/discounts/lookup?code=<code>`. On update the key is optional: present with an id replaces, present and empty clears, absent leaves it.
 
-**Delivery.** `delivery_method` is `Pickup` or `Delivery`. A delivery needs an address; coordinates in the payload are used as given, otherwise the address is geocoded when it is new or changed. Outside the delivery area is refused; a failed lookup falls back to the tenant's default delivery fee. `delivery_date` must be today (a future time) or later in the tenant's time zone.
+**Client.** `POST /api/orders/create` needs an existing `client_id`: an unknown one is `404`.
+
+**Delivery.** `delivery_method` is `Pickup` or `Delivery`. A delivery needs an address; coordinates in the payload are used as given, otherwise the address is geocoded when it is new or changed. An address farther than the tenant's `max_distance_km` is refused with `422 OUTSIDE_DELIVERY_AREA` (create, address edits and the items edit; a pickup is never checked); a failed lookup falls back to the tenant's default delivery fee. `delivery_date` must be today (a future time) or later in the tenant's time zone.
 
 **Editing.** `PUT /api/orders/update/<id>` is the general update; `PUT .../items` (items, delivery switch, promo code; admin key or an order-view token of scope `full`) and `PUT .../tip` (scope `pay` or `full`) are the narrow ones. Items and tip edits need the order to be `Draft` (`409` otherwise) and refresh the linked invoice. `DELETE /api/orders/cancel/<id>` cancels (soft); `Delivered` and `Completed` orders cannot be cancelled.
 
@@ -9586,7 +9589,7 @@ Answer:
 
 ## Inventory: stock movements
 
-The ledger across all items, read-only: `GET /api/inventory/stock-movements/list` (newest first; `from`/`to` are inclusive ISO dates on the creation date) and `/id/<movement_id>`. A movement is never edited or deleted. Fields: `movement_id`, `item_id`, `option_id`, `movement_type`, `delta` (signed), `resulting_balance` (the count right after this row, never recomputed), `reason`, `order_id` (sale and return rows) or `user_id` (manual rows; `api-key` for a call with the tenant admin key), `count_id` (rows written by a stock-count sign-off), `created_at`. The storefront key has no access. With the `inventory` feature off every route is `403 FEATURE_DISABLED`.
+The ledger across all items, read-only: `GET /api/inventory/stock-movements/list` (newest first; `from`/`to` are inclusive ISO dates on the creation date) and `/id/<movement_id>`. A movement is never edited or deleted. A manual stock-out (`lost`, `damaged`, `expired`, `write_off`, `theft`, or a negative `adjustment`) that would take the count below zero is refused with `409 INSUFFICIENT_STOCK`, whatever the tenant's blocking setting (losing exactly what is on hand is fine); only orders may take a count below zero, and only on a tenant that does not block. Fields: `movement_id`, `item_id`, `option_id`, `movement_type`, `delta` (signed), `resulting_balance` (the count right after this row, never recomputed), `reason`, `order_id` (sale and return rows) or `user_id` (manual rows; `api-key` for a call with the tenant admin key), `count_id` (rows written by a stock-count sign-off), `created_at`. The storefront key has no access. With the `inventory` feature off every route is `403 FEATURE_DISABLED`.
 
 Mounted at `/api/inventory/stock-movements` (`/api/v1/inventory/stock-movements` is the same route).
 
@@ -11288,6 +11291,7 @@ missing tables. Adding a tenant needs no table.
 | `USERNAME_TAKEN` |  |
 | `PASSWORD_TOO_WEAK` |  |
 | `RATE_LIMITED` |  |
+| `OUTSIDE_DELIVERY_AREA` | a delivery address farther than the tenant's max_distance_km |
 | `OPERATOR_REQUIRED` | setup-db without X-Platform-Operator |
 | `OPERATOR_FORBIDDEN` | a platform call whose bearer is not a Nahoana operator |
 | `TENANT_READ_ONLY` | a write in a tenant that is suspended or offboarding |

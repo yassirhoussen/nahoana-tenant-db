@@ -116,7 +116,11 @@ def main(root):
             out += ["", "What to notice:", ""]
             out += [f"- **{t}**: {n}" for t, n in notes]
         out.append("")
-    out += ["## Findings", "",
+    if not findings:
+        out += ["## Findings", "", "No open findings: the four behaviours the first run recorded (F1 to F4) were fixed and are now ordinary checks "
+                "(see [E2E_FINDINGS.md](E2E_FINDINGS.md)).", ""]
+    else:
+      out += ["## Findings", "",
             f"The run records {len(findings)} behaviours that look wrong ({', '.join(findings)}); each is a `FINDING` step above and is described, "
             "with a suggested fix, in [E2E_FINDINGS.md](E2E_FINDINGS.md).", ""]
     with open(OUT, "w") as fh:

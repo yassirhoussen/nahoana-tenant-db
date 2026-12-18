@@ -8,11 +8,11 @@ Three example businesses are created on the test function and driven through the
 
 | | steps | of which expected refusals |
 |---|---|---|
-| bakery | 260 | 107 |
-| clothing | 247 | 108 |
-| brewery | 251 | 107 |
+| bakery | 262 | 112 |
+| clothing | 249 | 113 |
+| brewery | 253 | 111 |
 
-In total 758 steps, 322 of them expected refusals. A step that is not as expected fails the run.
+In total 764 steps, 336 of them expected refusals. A step that is not as expected fails the run.
 
 ## 2. The three tenants
 
@@ -67,7 +67,7 @@ What to notice:
 
 What a business sets up first: categories, the customization library (pick-your-own boxes), items with options and an opening stock count, markets, discounts and clients. Each creation is followed by the requests that do not meet the rules.
 
-80 distinct steps.
+81 distinct steps.
 
 | Tenants | What | Sent by | Request | Expected | Got |
 |---|---|---|---|---|---|
@@ -96,7 +96,8 @@ What a business sets up first: categories, the customization library (pick-your-
 | BCW | Item: you cannot choose the item_id (400) | admin key | `POST /api/items/create` | 400 VALIDATION_FAILED | 400 VALIDATION_FAILED |
 | BCW | Stock tracked without an opening count (400) | admin key | `POST /api/items/create` | 400 | 400 |
 | BCW | Item: quantity_on_hand cannot be typed in (400) | admin key | `POST /api/items/create` | 400 | 400 |
-| BCW | FINDING F1 - an item naming a category that does not exist is ACCEPTED today (201) | admin key | `POST /api/items/create` | 201 | 201 |
+| BCW | Item: a category that does not exist (404) | admin key | `POST /api/items/create` | 404 | 404 |
+| BCW | Item: a category_ids[] entry that does not exist (404) | admin key | `POST /api/items/create` | 404 | 404 |
 | B·· | Create market Moncton Farmers Market | admin key | `POST /api/markets/create` | 200/201 | 201 |
 | B·· | Create market Dieppe Pop-up | admin key | `POST /api/markets/create` | 200/201 | 201 |
 | B·· | Create market Winter Market (closed) | admin key | `POST /api/markets/create` | 200/201 | 201 |
@@ -155,7 +156,7 @@ What a business sets up first: categories, the customization library (pick-your-
 What to notice:
 
 - **Stock tracked without an opening count (400)**: Turning stock tracking on needs the opening count in the same request, so the ledger starts from a known number.
-- **FINDING F1 - an item naming a category that does not exist is ACCEPTED today (201)**: Expected a refusal (404/422), but the API stores the dangling category_id. Recorded as it behaves today; see docs/E2E_FINDINGS.md.
+- **Item: a category that does not exist (404)**: The category is looked up, so an item can never point to a category that is not there (category_ids[] too).
 - **Customization is OFF for this tenant: a group cannot be created (403)**: The same call succeeds for tenants that have the customization feature on.
 
 ## Phase 03: Search and lists
@@ -238,7 +239,7 @@ What to notice:
 
 Stock as a ledger: restock, damage, the rules that refuse a bad movement, history, low stock, and a stock count with a discrepancy that only a signed-in person may sign off.
 
-22 distinct steps.
+23 distinct steps.
 
 | Tenants | What | Sent by | Request | Expected | Got |
 |---|---|---|---|---|---|
@@ -248,8 +249,9 @@ Stock as a ledger: restock, damage, the rules that refuse a bad movement, histor
 | BCW | Lost without a reason is refused (400) | admin key | `POST /api/items/items_<id>/options/itemoptions_<id>/stock-movements` | 400 | 400 |
 | BCW | Lost with a positive number is refused (400) | admin key | `POST /api/items/items_<id>/options/itemoptions_<id>/stock-movements` | 400 | 400 |
 | BCW | A sale cannot be typed in: orders write those (400) | admin key | `POST /api/items/items_<id>/options/itemoptions_<id>/stock-movements` | 400 | 400 VALIDATION_FAILED |
-| BCW | FINDING F2 - a manual loss larger than the stock is ACCEPTED (balance goes negative) | admin key | `POST /api/items/items_<id>/options/itemoptions_<id>/stock-movements` | 201 | 201 |
-| BCW |    ...repaired with a restock | admin key | `POST /api/items/items_<id>/options/itemoptions_<id>/stock-movements` | 201 | 201 |
+| BCW | A manual loss larger than the stock on hand is refused (409 INSUFFICIENT_STOCK) | admin key | `POST /api/items/items_<id>/options/itemoptions_<id>/stock-movements` | 409 INSUFFICIENT_STOCK | 409 INSUFFICIENT_STOCK |
+| BCW |    ...losing exactly what is on hand is allowed (down to zero) | admin key | `POST /api/items/items_<id>/options/itemoptions_<id>/stock-movements` | 201 | 201 |
+| BCW |    ...restocked again | admin key | `POST /api/items/items_<id>/options/itemoptions_<id>/stock-movements` | 201 | 201 |
 | BCW | Unknown option (404) | admin key | `POST /api/items/items_<id>/options/options_missing/stock-movements` | 404 | 404 |
 | BCW | History of the option, newest first | admin key | `GET /api/items/items_<id>/options/itemoptions_<id>/stock-movements` | 200 | 200 |
 | BCW | The ledger across all items, filtered | admin key | `GET /api/inventory/stock-movements/list` | 200 | 200 |
@@ -268,7 +270,7 @@ Stock as a ledger: restock, damage, the rules that refuse a bad movement, histor
 What to notice:
 
 - **Lost without a reason is refused (400)**: Every loss needs a reason, so the ledger explains itself.
-- **FINDING F2 - a manual loss larger than the stock is ACCEPTED (balance goes negative)**: Orders cannot oversell (409 INSUFFICIENT_STOCK) but a manual movement can drive the balance below zero. Recorded as it behaves today; see docs/E2E_FINDINGS.md.
+- **A manual loss larger than the stock on hand is refused (409 INSUFFICIENT_STOCK)**: You cannot lose what is not on hand, so staff cannot drive the count below zero by hand, whatever the tenant's blocking setting.
 - **Sign-off needs a signed-in person: the admin key is refused (403)**: A count is signed off by a named staff user, never by an API key, so the audit trail has a person.
 
 ## Phase 06: Orders
@@ -299,7 +301,7 @@ The storefront's preorder and its one-time token, staff orders, pick-your-own se
 | BCW | Order: client_id is required (400) | admin key | `POST /api/orders/create` | 400 VALIDATION_FAILED | 400 VALIDATION_FAILED |
 | BCW | Order: an unknown field is refused (400) | admin key | `POST /api/orders/create` | 400 VALIDATION_FAILED | 400 VALIDATION_FAILED |
 | BCW | Order: an item that does not exist (422) | admin key | `POST /api/orders/create` | 422 | 422 |
-| BCW | FINDING F3 - an order for a client that does not exist is ACCEPTED today (201) | admin key | `POST /api/orders/create` | 201 | 201 |
+| BCW | Order: a client that does not exist (404) | admin key | `POST /api/orders/create` | 404 | 404 |
 | BCW | Order: quantity 0 is refused (400/422) | admin key | `POST /api/orders/create` | 400/422 | 400 |
 | BCW | Order: more than the stock on hand (409 INSUFFICIENT_STOCK) | admin key | `POST /api/orders/create` | 409 INSUFFICIENT_STOCK | 409 INSUFFICIENT_STOCK |
 | BCW | Order: an item that is switched off (422 ITEM_UNAVAILABLE) | admin key | `PUT /api/items/update/items_<id>` | 200 | 200 |
@@ -325,8 +327,8 @@ The storefront's preorder and its one-time token, staff orders, pick-your-own se
 | BCW | Edit items after Placed: refused (409) | admin key | `PUT /api/orders/update/orders_<id>/items` | 409 | 409 |
 | B·W | Allow partial payment on a Draft order | admin key | `PATCH /api/orders/orders_<id>/partial-payment` | 200/400 | 200 |
 | BC· | Delivery inside the delivery area (price comes from the distance) | admin key | `POST /api/orders/create` | 201 | 201 |
-| BC· | Delivery to an address 1,100 km away: the order is created | admin key | `POST /api/orders/create` | 201 | 201 |
-| BC· | FINDING F4 - ...and it is priced with NO delivery charge (the area rule drops the line instead of refusing) | admin key | `GET /api/orders/full/orders_<id>` | 200 | 200 |
+| BC· | Delivery to an address 1,100 km away is refused (422 OUTSIDE_DELIVERY_AREA) | admin key | `POST /api/orders/create` | 422 OUTSIDE_DELIVERY_AREA | 422 OUTSIDE_DELIVERY_AREA |
+| BC· | The same far address as a pickup order is fine | admin key | `POST /api/orders/create` | 201 | 201 |
 | BC· | Delivery estimate for the storefront | storefront key | `POST /api/delivery/estimate` | 200/400/404 | 400 VALIDATION_FAILED |
 | ·C· | Staff: create an order | admin key | `POST /api/orders/create` | 201 | 201 |
 | ·C· | Customization is OFF: sending selections is refused (403) | admin key | `POST /api/orders/create` | 400/403/422 | 403 FEATURE_DISABLED |
@@ -336,10 +338,11 @@ What to notice:
 
 - **Storefront: preorder (client and order in one call)**: The order's access_token is shown ONCE, here. It is the storefront's only way to read this order later.
 - **Partial payment on a small order: the tenant's minimum order value decides**: 400 when the order is under the tenant's partial_payment.min_order_value: the same call is accepted by a tenant whose minimum is 0.
-- **FINDING F3 - an order for a client that does not exist is ACCEPTED today (201)**: Expected 404, but the order is created for a client_id that is not in the Clients table. Recorded as it behaves today; see docs/E2E_FINDINGS.md.
+- **Order: a client that does not exist (404)**: The client is looked up first, so an order always belongs to a real client.
 - **Order: more than the stock on hand (409 INSUFFICIENT_STOCK)**: This tenant blocks overselling. data.short[] says how many are left, per option.
 - **Selections that do not add up to the box size are refused**: A Box of 6 must have exactly 6 picks in total.
-- **FINDING F4 - ...and it is priced with NO delivery charge (the area rule drops the line instead of refusing)**: An address inside the area gets a delivery line; this one, 1,100 km away, gets none, so the customer is not charged. Recorded as it behaves today; see docs/E2E_FINDINGS.md.
+- **Delivery to an address 1,100 km away is refused (422 OUTSIDE_DELIVERY_AREA)**: Beyond the tenant's max_distance_km the order is refused rather than priced with no delivery charge. The same applies when an address is edited.
+- **The same far address as a pickup order is fine**: A pickup is never checked against the delivery area.
 - **Partial payment is OFF for this tenant (403)**: The same payload is accepted by tenants with the partial_payment feature on.
 
 ## Phase 07: Invoices and payments
@@ -498,4 +501,4 @@ What to notice:
 
 ## Findings
 
-The run records 4 behaviours that look wrong (F1, F2, F3, F4); each is a `FINDING` step above and is described, with a suggested fix, in [E2E_FINDINGS.md](E2E_FINDINGS.md).
+No open findings: the four behaviours the first run recorded (F1 to F4) were fixed and are now ordinary checks (see [E2E_FINDINGS.md](E2E_FINDINGS.md)).

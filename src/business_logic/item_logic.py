@@ -56,6 +56,8 @@ def next_sort_order(category_id, scope=None) -> int:
 def check_categories(category_ids) -> None:
     """Every category an item is put in must exist (404 naming the first that does not)."""
     for category_id in category_ids or []:
+        if not category_id:                  # no category given (the field is optional)
+            continue
         if CategoryDAO.get({"category_id": category_id}) is None:
             raise NotFound(f"Category not found: {category_id}")
 
@@ -234,6 +236,7 @@ def move_to_category(item_ids: list, category_id: str = None, category_ids: list
     if action is None:
         if not category_id:
             raise ValidationFailed("category_id is required")
+        check_categories([category_id])
     else:
         if not category_ids:
             raise ValidationFailed("category_ids is required with an action")

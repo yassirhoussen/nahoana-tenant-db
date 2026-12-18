@@ -100,9 +100,11 @@ def phase_02_catalogue(run, spec, state):
                  note="Turning stock tracking on needs the opening count in the same request, so the ledger starts from a known number.")
         run.call("Item: quantity_on_hand cannot be typed in (400)", "POST", "/api/items/create", expect=400,
                  body={**base, "options": [{"name": "Box", "price": "5.00", "track_inventory": True, "initial_quantity": 5, "quantity_on_hand": 99}]})
-        run.call("FINDING F1 - an item naming a category that does not exist is ACCEPTED today (201)", "POST", "/api/items/create", expect=201,
+        run.call("Item: a category that does not exist (404)", "POST", "/api/items/create", expect=404,
                  body={"name": "Orphan", "price": "1.00", "category_id": "categories_missing"},
-                 note="Expected a refusal (404/422), but the API stores the dangling category_id. Recorded as it behaves today; see docs/E2E_FINDINGS.md.")
+                 note="The category is looked up, so an item can never point to a category that is not there (category_ids[] too).")
+        run.call("Item: a category_ids[] entry that does not exist (404)", "POST", "/api/items/create", expect=404,
+                 body={"name": "Orphan", "price": "1.00", "category_ids": ["categories_missing"]})
 
         # markets, discounts, clients ----------------------------------------------------------------------------------
         for market in spec["markets"](d):
@@ -232,11 +234,12 @@ def phase_05_inventory(run, spec, state):
         run.call("Lost with a positive number is refused (400)", "POST", base, body={"movement_type": "lost", "delta": 1, "reason": "oops"}, expect=400)
         run.call("A sale cannot be typed in: orders write those (400)", "POST", base, body={"movement_type": "sale", "delta": -1}, expect=400)
         cur = (on_hand[0] or 0) - 2
-        run.call("FINDING F2 - a manual loss larger than the stock is ACCEPTED (balance goes negative)", "POST", base, expect=201,
+        run.call("A manual loss larger than the stock on hand is refused (409 INSUFFICIENT_STOCK)", "POST", base, expect=409, code="INSUFFICIENT_STOCK",
                  body={"movement_type": "lost", "delta": -(cur + 3), "reason": "miscounted"},
-                 check=lambda rep: None if rep.data["quantity_on_hand"] == -3 else f"on hand {rep.data['quantity_on_hand']}",
-                 note="Orders cannot oversell (409 INSUFFICIENT_STOCK) but a manual movement can drive the balance below zero. Recorded as it behaves today; see docs/E2E_FINDINGS.md.")
-        run.call("   ...repaired with a restock", "POST", base, body={"movement_type": "restock", "delta": cur + 3}, expect=201)
+                 note="You cannot lose what is not on hand, so staff cannot drive the count below zero by hand, whatever the tenant's blocking setting.")
+        run.call("   ...losing exactly what is on hand is allowed (down to zero)", "POST", base, expect=201,
+                 body={"movement_type": "lost", "delta": -cur, "reason": "all of it spoiled"}, check=lambda rep: None if rep.data["quantity_on_hand"] == 0 else f"on hand {rep.data['quantity_on_hand']}")
+        run.call("   ...restocked again", "POST", base, body={"movement_type": "restock", "delta": cur}, expect=201)
         run.call("Unknown option (404)", "POST", f"/api/items/{item_id}/options/options_missing/stock-movements", body={"movement_type": "restock", "delta": 1}, expect=404)
         run.call("History of the option, newest first", "GET", base, query={"limit": 5}, expect=200)
         run.call("The ledger across all items, filtered", "GET", "/api/inventory/stock-movements/list", query={"option_id": option_id}, expect=200)
@@ -325,9 +328,9 @@ def phase_06_orders(run, spec, state):
         run.call("Order: an unknown field is refused (400)", "POST", "/api/orders/create", body={**body, "colour": "red"}, expect=400, code="VALIDATION_FAILED")
         run.call("Order: an item that does not exist (422)", "POST", "/api/orders/create", expect=422,
                  body={"client_id": client, "orderItems": [{"item_id": "items_missing", "quantity": 1, "price": 1}]})
-        run.call("FINDING F3 - an order for a client that does not exist is ACCEPTED today (201)", "POST", "/api/orders/create", expect=201,
+        run.call("Order: a client that does not exist (404)", "POST", "/api/orders/create", expect=404,
                  body={"client_id": "clients_missing", "orderItems": [plain_line]},
-                 note="Expected 404, but the order is created for a client_id that is not in the Clients table. Recorded as it behaves today; see docs/E2E_FINDINGS.md.")
+                 note="The client is looked up first, so an order always belongs to a real client.")
         run.call("Order: quantity 0 is refused (400/422)", "POST", "/api/orders/create", expect=(400, 422),
                  body={"client_id": client, "orderItems": [{**plain_line, "quantity": 0}]})
         run.call("Order: more than the stock on hand (409 INSUFFICIENT_STOCK)", "POST", "/api/orders/create", expect=409, code="INSUFFICIENT_STOCK",
@@ -385,15 +388,17 @@ def phase_06_orders(run, spec, state):
                      note="The same payload is accepted by tenants with the partial_payment feature on.")
         # delivery -----------------------------------------------------------------------------------------------------------
         if spec["delivery"]:
-            near = {"civic_number": "1", "street_name": "Main St", "town": "Moncton", "province": "NB", "postal_code": "E1C 1B1", "country": "Canada", "latitude": 46.09, "longitude": -64.78}
+            # an address a few km from THIS tenant's store (the clothing store is in Fredericton, the bakery in Moncton)
+            near = {"civic_number": "1", "province": "NB", "country": "Canada", **spec["near"]}
             far = {"civic_number": "1", "street_name": "King St", "town": "Toronto", "province": "ON", "postal_code": "M5H 1A1", "country": "Canada", "latitude": 43.65, "longitude": -79.38}
             run.call("Delivery inside the delivery area (price comes from the distance)", "POST", "/api/orders/create", expect=201,
                      body={"client_id": client, "delivery_method": "Delivery", "delivery_address": near, "delivery_date": dates()["next_week"], "orderItems": [plain_line]})
-            run.call("Delivery to an address 1,100 km away: the order is created", "POST", "/api/orders/create", expect=201, save={"far_order_id": "data.order_id"},
-                     body={"client_id": client, "delivery_method": "Delivery", "delivery_address": far, "delivery_date": dates()["next_week"], "orderItems": [plain_line]})
-            run.call("FINDING F4 - ...and it is priced with NO delivery charge (the area rule drops the line instead of refusing)", "GET", "/api/orders/full/{{far_order_id}}", expect=200,
-                     check=lambda r: None if not any(i.get("item_id") == "delivery" for i in r.data.get("items", [])) else "a delivery line is present: F4 was fixed, update this step",
-                     note="An address inside the area gets a delivery line; this one, 1,100 km away, gets none, so the customer is not charged. Recorded as it behaves today; see docs/E2E_FINDINGS.md.")
+            run.call("Delivery to an address 1,100 km away is refused (422 OUTSIDE_DELIVERY_AREA)", "POST", "/api/orders/create", expect=422, code="OUTSIDE_DELIVERY_AREA",
+                     body={"client_id": client, "delivery_method": "Delivery", "delivery_address": far, "delivery_date": dates()["next_week"], "orderItems": [plain_line]},
+                     note="Beyond the tenant's max_distance_km the order is refused rather than priced with no delivery charge. The same applies when an address is edited.")
+            run.call("The same far address as a pickup order is fine", "POST", "/api/orders/create", expect=201,
+                     body={"client_id": client, "delivery_method": "Pickup", "delivery_address": far, "orderItems": [plain_line]},
+                     note="A pickup is never checked against the delivery area.")
             run.call("Delivery estimate for the storefront", "POST", "/api/delivery/estimate", key="ecom", expect=(200, 400, 404),
                      body={"address": near, "subtotal": "40.00"})
 

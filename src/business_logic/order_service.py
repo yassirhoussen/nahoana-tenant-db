@@ -172,7 +172,21 @@ async def delivery_address(address, method, existing=None):
             raise ValidationFailed(f"Delivery address missing required fields: {', '.join(missing)}")
     if not address:
         return None
-    return await resolve_delivery_address(address, method, existing)
+    return await check_delivery_area(await resolve_delivery_address(address, method, existing), method)
+
+
+async def check_delivery_area(address, method):
+    """
+    A delivery to an address farther than the tenant's `max_distance_km` is refused (422 OUTSIDE_DELIVERY_AREA) instead of being
+    priced with no delivery line. Only decided when the address has coordinates: when geocoding failed the order is accepted and the
+    delivery charge falls back to the default price (the documented geocoding rule). Pickup is never checked.
+    """
+    if address is None or str(method).upper() != str(DeliveryMethod.DELIVERY).upper():
+        return address
+    as_dict = address.to_dict() if hasattr(address, "to_dict") else dict(address)
+    if as_dict.get("latitude") and as_dict.get("longitude") and not await OrderLogic.is_delivery_address_in_area(as_dict):
+        raise RuleViolation("Delivery address is outside the delivery area", error_code=ErrorCode.OUTSIDE_DELIVERY_AREA)
+    return address
 
 
 # ----- the audit event of an order write ---------------------------------------------------------------------------
@@ -213,6 +227,8 @@ def save_audited(order, event_type, before):
 
 async def create(data, *, is_admin):
     """A new order for a client; returns (order, the order's access token: shown once, only its hash is stored)."""
+    if ClientDAO.get({"client_id": data["client_id"]}) is None:
+        raise NotFound(f"Client not found: {data['client_id']}")
     method = data.get("delivery_method") or "pickup"
     address = await delivery_address(data.get("delivery_address"), method)
     discount_ids = data.get("discount_ids") or []
@@ -252,7 +268,8 @@ async def _apply_delivery(order, data):
         order.delivery_note = data["delivery_note"]
     if data.get("delivery_address"):
         method = data.get("delivery_method") or order.delivery_method
-        order.delivery_address = await resolve_delivery_address(data["delivery_address"], method, order.delivery_address)
+        order.delivery_address = await check_delivery_area(
+            await resolve_delivery_address(data["delivery_address"], method, order.delivery_address), method)
     if "discount_ids" in data:                       # present + non-empty replaces, present + empty clears, absent leaves
         check_discounts(data["discount_ids"])
         order.discount_ids = data["discount_ids"]
@@ -329,7 +346,8 @@ async def set_address(order, address):
     if not can_update_items(order.status):
         raise ValidationFailed("Cannot update address after payment is received. Please call, to update order")
     before = audit_snapshot(order)
-    order.delivery_address = await resolve_delivery_address(address, order.delivery_method or DeliveryMethod.DELIVERY, order.delivery_address)
+    method = order.delivery_method or DeliveryMethod.DELIVERY
+    order.delivery_address = await check_delivery_area(await resolve_delivery_address(address, method, order.delivery_address), method)
     order.updated_at = datetime.now()
     save_audited(order, AuditType.ORDER_EDITED, before)
     return order

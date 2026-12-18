@@ -99,8 +99,8 @@ Each phase is a story, in the order a business meets them:
 | 10 Staff sessions | sign in as owner, manager and viewer; what each role may do | wrong password, `ROLE_FORBIDDEN`, signed-out token |
 
 A step is **PASS** when the answer is what the scenario expects, including an expected failure (a refused request that
-is refused is a PASS). Steps whose title starts with `FINDING` record behaviour that looks wrong: see
-[E2E_FINDINGS.md](../E2E_FINDINGS.md).
+is refused is a PASS). A step whose title starts with `FINDING` records behaviour that looks wrong today (none are open: the first four were fixed, see
+[E2E_FINDINGS.md](../E2E_FINDINGS.md)).
 
 Exit code 1 and a `report.md` row marked ❌ mean a step did not come back as expected.
 

@@ -102,7 +102,7 @@ BAKERY = {
          "operation_days": [6], "location": location("20", "Main St", "Sackville", "E4L 4A1", 45.8961, -64.3687)},
     ],
     "main_item": "macarons", "stock_item": "sourdough", "plain_item": "croissant", "custom_item": "macarons", "pick_option": 0,
-    "delivery": True,
+    "delivery": True, "near": {"street_name": "Main St", "town": "Moncton", "postal_code": "E1C 1B1", "latitude": 46.09, "longitude": -64.78},
 }
 
 CLOTHING = {
@@ -133,7 +133,7 @@ CLOTHING = {
          "location": location("665", "George St", "Fredericton", "E3B 1K4", 45.9636, -66.6431)},
     ],
     "main_item": "tee", "stock_item": "jeans", "plain_item": "toque", "custom_item": None, "pick_option": 1,
-    "delivery": True,
+    "delivery": True, "near": {"street_name": "Queen St", "town": "Fredericton", "postal_code": "E3B 1A5", "latitude": 45.97, "longitude": -66.64},
 }
 
 BREWERY = {

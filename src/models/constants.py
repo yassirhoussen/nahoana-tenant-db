@@ -277,6 +277,7 @@ class ErrorCode:
     USERNAME_TAKEN = "USERNAME_TAKEN"
     PASSWORD_TOO_WEAK = "PASSWORD_TOO_WEAK"
     RATE_LIMITED = "RATE_LIMITED"
+    OUTSIDE_DELIVERY_AREA = "OUTSIDE_DELIVERY_AREA"  # a delivery address farther than the tenant's max_distance_km
     OPERATOR_REQUIRED = "OPERATOR_REQUIRED"          # setup-db without X-Platform-Operator
     OPERATOR_FORBIDDEN = "OPERATOR_FORBIDDEN"        # a platform call whose bearer is not a Nahoana operator
     TENANT_READ_ONLY = "TENANT_READ_ONLY"            # a write in a tenant that is suspended or offboarding

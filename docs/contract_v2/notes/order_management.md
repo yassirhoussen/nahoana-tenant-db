@@ -4,7 +4,9 @@
 
 **Promo code.** `discount_ids` takes at most one id (`422` otherwise). Resolve a code to an id first with `GET /api/discounts/lookup?code=<code>`. On update the key is optional: present with an id replaces, present and empty clears, absent leaves it.
 
-**Delivery.** `delivery_method` is `Pickup` or `Delivery`. A delivery needs an address; coordinates in the payload are used as given, otherwise the address is geocoded when it is new or changed. Outside the delivery area is refused; a failed lookup falls back to the tenant's default delivery fee. `delivery_date` must be today (a future time) or later in the tenant's time zone.
+**Client.** `POST /api/orders/create` needs an existing `client_id`: an unknown one is `404`.
+
+**Delivery.** `delivery_method` is `Pickup` or `Delivery`. A delivery needs an address; coordinates in the payload are used as given, otherwise the address is geocoded when it is new or changed. An address farther than the tenant's `max_distance_km` is refused with `422 OUTSIDE_DELIVERY_AREA` (create, address edits and the items edit; a pickup is never checked); a failed lookup falls back to the tenant's default delivery fee. `delivery_date` must be today (a future time) or later in the tenant's time zone.
 
 **Editing.** `PUT /api/orders/update/<id>` is the general update; `PUT .../items` (items, delivery switch, promo code; admin key or an order-view token of scope `full`) and `PUT .../tip` (scope `pay` or `full`) are the narrow ones. Items and tip edits need the order to be `Draft` (`409` otherwise) and refresh the linked invoice. `DELETE /api/orders/cancel/<id>` cancels (soft); `Delivered` and `Completed` orders cannot be cancelled.
 

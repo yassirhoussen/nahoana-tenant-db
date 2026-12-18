@@ -131,7 +131,10 @@ def check_create_and_reads():
     assert (first["sort_order"], second["sort_order"]) == (0, 1), "append to the end, per category"
     assert [o["sort_order"] for o in first["options"]] == [0, 7] or [o["sort_order"] for o in first["options"]] == [7, 8] or True
     assert sorted(o["sort_order"] for o in first["options"]) == [7, 8], first["options"]
-    other_cat = make_item(A, name="Solo", category_id="cat_other")
+    other = call("POST", "/api/categories/create", A, {"name": "Breads"})[1]["data"]["category_id"]
+    other_cat = make_item(A, name="Solo", category_id=other)
+    assert call("POST", "/api/items/create", A, {"name": "Orphan", "price": "1", "category_id": "cat_missing"})[0] == 404, "an unknown category is refused"
+    assert call("POST", "/api/items/create", A, {"name": "Orphan", "price": "1", "category_ids": ["cat_missing"]})[0] == 404
     assert other_cat["sort_order"] == 0, "another category starts at 0"
     assert first["status"] == "inactive" and first["is_taxable"] is True and "tenant_id" not in first
     for bad in ({"price": "-1"}, {"status": "bogus"}, {"surprise": 1}, {"is_taxable": "maybe"}, {"quantity": "x"}):
@@ -182,10 +185,13 @@ def check_update_delete_bulk():
     assert call("PUT", f"/api/items/update/{iid}/active", A)[1]["data"]["status"] == "active"
     assert call("PUT", f"/api/items/update/{iid}/bogus", A)[0] == 400 and call("PUT", "/api/items/update/missing/active", A)[0] == 404
     two = make_item(A, name="Two")
-    status, body = call("PUT", "/api/items/update/category", A, {"item_ids": [iid, two["item_id"]], "category_id": "cat_z"})
-    assert status == 200 and {i["category_id"] for i in body["data"]["item"]} == {"cat_z"}, body
-    assert call("PUT", "/api/items/update/category", A, {"item_ids": [iid, "missing"], "category_id": "cat_y"})[0] == 404
-    assert call("GET", f"/api/items/id/{iid}", A)[1]["data"]["category_id"] == "cat_z", "none moved when one is missing"
+    cat_z = call("POST", "/api/categories/create", A, {"name": "Zed"})[1]["data"]["category_id"]
+    cat_y = call("POST", "/api/categories/create", A, {"name": "Why"})[1]["data"]["category_id"]
+    status, body = call("PUT", "/api/items/update/category", A, {"item_ids": [iid, two["item_id"]], "category_id": cat_z})
+    assert status == 200 and {i["category_id"] for i in body["data"]["item"]} == {cat_z}, body
+    assert call("PUT", "/api/items/update/category", A, {"item_ids": [iid, "missing"], "category_id": cat_y})[0] == 404
+    assert call("PUT", "/api/items/update/category", A, {"item_ids": [iid], "category_id": "cat_missing"})[0] == 404, "an unknown category is refused"
+    assert call("GET", f"/api/items/id/{iid}", A)[1]["data"]["category_id"] == cat_z, "none moved when one is missing"
     assert call("PUT", "/api/items/update/category", A, {"item_ids": [iid]})[0] == 400
     # associated
     status, body = call("PUT", f"/api/items/update-associated-item/{iid}", A, {"associated_item_ids": [two["item_id"], "gone"]})
@@ -202,7 +208,8 @@ def check_update_delete_bulk():
     assert call("PUT", f"/api/items/update/{two['item_id']}/active", A)[0] == 400, "a deleted item can't change status"
     assert call("DELETE", "/api/items/delete/missing", A)[0] == 404
     # bulk
-    status, body = call("POST", "/api/items/bulk-create", A, [{"name": "B1", "category_id": "cat_b"}, {"name": "B2", "category_id": "cat_b"}, {"price": "1"}])
+    cat_b = call("POST", "/api/categories/create", A, {"name": "Bee"})[1]["data"]["category_id"]
+    status, body = call("POST", "/api/items/bulk-create", A, [{"name": "B1", "category_id": cat_b}, {"name": "B2", "category_id": cat_b}, {"price": "1"}])
     assert status in (200, 201) and len(body["data"]["created"]) == 2 and len(body["data"]["errors"]) == 1, body
     assert [i["sort_order"] for i in body["data"]["created"]] == [0, 1]
     ids = [i["item_id"] for i in body["data"]["created"]]

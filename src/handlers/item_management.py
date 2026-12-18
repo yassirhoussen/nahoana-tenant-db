@@ -195,7 +195,7 @@ class ItemHandler(BaseHandler):
 
     def build(self, data):
         inline = (data or {}).pop("customization_groups", None)
-        item_logic.check_categories((data or {}).get("category_ids"))
+        item_logic.check_categories([(data or {}).get("category_id")] + list((data or {}).get("category_ids") or []))
         seeds = inventory_logic.prepare_options([], (data or {}).get("options"))
         item = super().build(data)
         inventory_logic.finish_options(item, [])
@@ -212,7 +212,8 @@ class ItemHandler(BaseHandler):
     def apply(self, item, data):
         kept = {o.option_id: list(o.customization_group_ids) for o in item.options}
         inline = data.pop("customization_groups", None)     # older consoles post groups inline: each becomes a library group
-        item_logic.check_categories(data.get("category_ids"))
+        # the legacy `category_id` is checked only when it changes: an item that already points nowhere can still be edited
+        item_logic.check_categories([c for c in [data.get("category_id")] if c and c != item.category_id] + list(data.get("category_ids") or []))
         categories_before = list(item.category_ids)
         options_before = list(item.options)
         seeds = inventory_logic.prepare_options(options_before, data.get("options")) if "options" in data else {}
@@ -323,7 +324,8 @@ class ItemHandler(BaseHandler):
         ensure_inventory()
         data = await parse_body(StockMovementBody)
         movement, on_hand, triggered = inventory_logic.record(item_id, option_id, data["movement_type"], data["delta"],
-                                                              reason=data.get("reason"), user_id=Caller.current().actor_id)
+                                                              reason=data.get("reason"), user_id=Caller.current().actor_id,
+                                                              refuse_negative=True)
         return await created({"movement": movement.to_dict(), "quantity_on_hand": on_hand, "low_stock_alert_triggered": triggered},
                               "Stock movement recorded")
 

@@ -54,12 +54,14 @@ def _check_movement(movement_type, delta, reason, order_id, user_id):
 
 
 def record(item_id, option_id, movement_type, delta, *, reason=None, order_id=None, user_id=None, enforce_block=False,
-           count_id=None, with_movement=None):
+           count_id=None, with_movement=None, refuse_negative=False):
     """
     Write one movement and update the option's quantity_on_hand atomically. Returns (movement, quantity_on_hand,
     low_stock_alert_triggered). The ledger never refuses a negative balance (it records what happened); `enforce_block`
     (an order pre-flight only) refuses a sale that would take the count below zero when the tenant blocks on insufficient stock:
     the check runs on the count read for this very write, which is saved only if still unchanged, so it is atomic.
+    `refuse_negative` (a manual movement typed in by staff) refuses any stock-out that would take the count below zero: you cannot
+    lose, damage or write off what is not on hand (409 INSUFFICIENT_STOCK), whatever the tenant's blocking setting.
     `with_movement(movement)`, when given, returns the transaction op (or a list of them) written together with the movement (a stock
     count's sign-off saves the count's line and its audit event in the same transaction); it is called again on every retry.
     """
@@ -76,7 +78,7 @@ def record(item_id, option_id, movement_type, delta, *, reason=None, order_id=No
             raise RuleViolation("Stock is not tracked for this option: turn on track_inventory first", error_code=ErrorCode.VALIDATION_FAILED)
         before = option.quantity_on_hand or 0
         after = before + delta
-        if enforce_block and after < 0:
+        if (enforce_block or (refuse_negative and delta < 0)) and after < 0:
             raise AppError(f"Not enough stock for {option.name or option_id}: {before} on hand", 409, ErrorCode.INSUFFICIENT_STOCK,
                            data={"short": [{"item_id": item_id, "option_id": option_id, "option_name": option.name,
                                             "requested_more": -delta, "on_hand": before}]})
