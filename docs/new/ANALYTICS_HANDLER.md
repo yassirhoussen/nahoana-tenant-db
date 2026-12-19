@@ -2,7 +2,7 @@
 
 Handler pass, 2026-12-14. Tests: `tests/test_analytics_handler.py`. Postman: `postman/nahoana-tenant-db.stats.collection.json`.
 
-`src/handlers/analytics.py` is an `NhBlueprint` over `src/business_logic/analytics_logic.py`. Read only.
+`src/handlers/flow/analytics.py` is an `NhBlueprint` over `src/business_logic/reporting/analytics_logic.py`. Read only.
 
 | Route | Min. role |
 |---|---|

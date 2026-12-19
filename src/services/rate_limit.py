@@ -14,7 +14,7 @@ broken limiter must not take every tenant down.
 """
 import logging
 
-from src.dao.auth_attempt_dao import AuthAttemptDAO
+from src.dao.tenant.auth_attempt_dao import AuthAttemptDAO
 from src.exceptions import RateLimited
 from src.models.constants import ErrorCode
 from src.services import metrics

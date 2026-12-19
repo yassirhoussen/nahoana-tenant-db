@@ -105,7 +105,7 @@ def main(argv=None):
             return generate_keys_only(args)
         pt.load_env(args.env_file)
         from src.config.config import config
-        from src.dao.tenant_dao import TenantDAO
+        from src.dao.tenant.tenant_dao import TenantDAO
         from scripts.lib import tenant_files
 
         keys_path = args.keys_file or tenant_files.keys_file_among(args.tenants_file)

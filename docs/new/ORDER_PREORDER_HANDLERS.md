@@ -5,8 +5,8 @@ Handler pass, 2026-12-14. Tests: `tests/test_order_handler.py`, `tests/test_preo
 
 ## Orders
 
-`src/handlers/order_management.py` is `OrderHandler(BaseHandler)`; the rules live in
-`src/business_logic/order_service.py` (statuses, building lines, create/update/items/tip/address, cancel, status
+`src/handlers/crud/order_management.py` is `OrderHandler(BaseHandler)`; the rules live in
+`src/business_logic/sales/order_service.py` (statuses, building lines, create/update/items/tip/address, cancel, status
 changes, link minting, the order payload).
 
 - Standard verbs: `list`, `get`, `delete` (soft, `DELETE /cancel/<id>`: the order becomes `Canceled`).
@@ -33,8 +33,8 @@ changes, link minting, the order payload).
 
 ## Preorders
 
-`src/handlers/preorder_management.py` (`NhBlueprint`, `POST /api/preorders/create`, MANAGER, storefront allowed) over
-`src/business_logic/preorder_logic.py`. It creates the client and the order together.
+`src/handlers/flow/preorder_management.py` (`NhBlueprint`, `POST /api/preorders/create`, MANAGER, storefront allowed) over
+`src/business_logic/sales/preorder_logic.py`. It creates the client and the order together.
 
 - `client.client_id` is reused only when the storefront's email or phone matches the stored client (admin scope skips
   the check); otherwise a new client is created silently. Only `CLIENT_FIELDS` of the client object are used.

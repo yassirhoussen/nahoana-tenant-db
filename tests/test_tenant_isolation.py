@@ -33,22 +33,22 @@ from moto import mock_aws  # noqa: E402
 mock = mock_aws()
 mock.start()
 
+from src.business_logic.tenant.db_setup import DbSetup  # noqa: E402
 from quart_app import app  # noqa: E402
-from src.dao.category_dao import CategoryDAO  # noqa: E402
-from src.dao.client_dao import ClientDAO  # noqa: E402
-from src.dao.discount_dao import DiscountDAO  # noqa: E402
-from src.dao.payment_claim_dao import PaymentClaimDAO  # noqa: E402
-from src.dao.tenant_api_key_dao import TenantApiKeyDAO  # noqa: E402
-from src.dao.tenant_dao import TenantDAO  # noqa: E402
-from src.models.category import Category  # noqa: E402
-from src.models.client import Client  # noqa: E402
-from src.models.discount import Discount  # noqa: E402
-from src.models.payment_claim import PaymentClaim  # noqa: E402
-from src.models.tenant import Tenant, TenantStatus  # noqa: E402
-from src.models.tenant_api_key import ApiKeyStatus, TenantApiKey  # noqa: E402
+from src.dao.catalog.category_dao import CategoryDAO  # noqa: E402
+from src.dao.customer.client_dao import ClientDAO  # noqa: E402
+from src.dao.catalog.discount_dao import DiscountDAO  # noqa: E402
+from src.dao.sales.payment_claim_dao import PaymentClaimDAO  # noqa: E402
+from src.dao.tenant.tenant_api_key_dao import TenantApiKeyDAO  # noqa: E402
+from src.dao.tenant.tenant_dao import TenantDAO  # noqa: E402
+from src.models.catalog.category import Category  # noqa: E402
+from src.models.customer.client import Client  # noqa: E402
+from src.models.catalog.discount import Discount  # noqa: E402
+from src.models.sales.payment_claim import PaymentClaim  # noqa: E402
+from src.models.tenant.tenant import Tenant, TenantStatus  # noqa: E402
+from src.models.tenant.tenant_api_key import ApiKeyStatus, TenantApiKey  # noqa: E402
 from src.services import cache as _cache  # noqa: E402
 from src.services import dynamodb_service as ds  # noqa: E402
-from src.business_logic.db_setup import setup_all_tables, setup_platform_tables  # noqa: E402
 from src.exceptions import TenantContextError, TenantIdError, TenantMismatchError  # noqa: E402
 from src.utils.tenant_context import tenant_scope  # noqa: E402
 
@@ -86,8 +86,8 @@ def planted_client(client_id, tenant_id=None):
 
 def setup():
     # Tables are created once per environment, with no tenant context.
-    assert not setup_all_tables()["errors"]
-    assert not setup_platform_tables()["errors"], "idempotent"
+    assert not DbSetup.setup_all_tables()["errors"]
+    assert not DbSetup.setup_platform_tables()["errors"], "idempotent"
     for tid in ("a", "b"):
         tenant = Tenant(tenant_id=tid, name=f"Tenant {tid.upper()}")
         TenantDAO.create(tenant)

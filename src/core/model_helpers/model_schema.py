@@ -1,6 +1,6 @@
 """
 Request/response schemas derived from a model, so a BaseHandler needs to declare only where a resource differs
-from the standard (src/handlers/base_handler.py).
+from the standard (src/core/base_handler.py).
 
 What is derived, from the model's `__init__` signature (names, annotations, defaults) and its public properties:
 
@@ -20,7 +20,7 @@ derived field of that name on create, update and bulk), or a whole schema by dec
 import inspect
 from decimal import Decimal
 
-from src.models.base_model import BaseModel
+from src.core.base_model import BaseModel
 from src.core.api.schema import Bool, Field, Int, Money, Raw, Schema, Str
 
 SERVER_OWNED = ("tenant_id", "created_at", "updated_at")

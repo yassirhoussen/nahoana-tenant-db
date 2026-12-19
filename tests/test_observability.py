@@ -29,15 +29,15 @@ mock.start()
 
 import boto3  # noqa: E402
 
+from src.business_logic.tenant.db_setup import DbSetup  # noqa: E402
 from quart_app import app  # noqa: E402
-from src.dao.tenant_api_key_dao import TenantApiKeyDAO  # noqa: E402
-from src.dao.tenant_dao import TenantDAO  # noqa: E402
+from src.dao.tenant.tenant_api_key_dao import TenantApiKeyDAO  # noqa: E402
+from src.dao.tenant.tenant_dao import TenantDAO  # noqa: E402
 from src.exceptions import TenantMismatchError  # noqa: E402
-from src.models.tenant import Tenant  # noqa: E402
-from src.models.tenant_settings import TenantSettings  # noqa: E402
+from src.models.tenant.tenant import Tenant  # noqa: E402
+from src.models.tenant.tenant_settings import TenantSettings  # noqa: E402
 from src.services.email_service import EmailService  # noqa: E402
 from src.services import metrics, structured_logging  # noqa: E402
-from src.business_logic.db_setup import setup_all_tables  # noqa: E402
 from src.utils.tenant_context import tenant_scope  # noqa: E402
 
 
@@ -64,7 +64,7 @@ LISTING = "/api/categories/list"
 
 
 def setup():
-    assert not setup_all_tables()["errors"]
+    assert not DbSetup.setup_all_tables()["errors"]
     for tid, s in TENANTS.items():
         TenantDAO.create(Tenant(tenant_id=tid, name=tid.upper(), settings=s))
         T[tid] = TenantDAO.get(tid)
@@ -112,7 +112,7 @@ def check_validation():
 def check_default_limits_stored():
     """Limits live in the tenant's settings: fill_defaults stores the platform's, keeps a tenant's own, and the
     scripts do it at creation (see test_provision_tenant) and for older tenants (fill-defaults)."""
-    from src.models.tenant_settings import LimitSettings
+    from src.models.tenant.tenant_settings import LimitSettings
     limits = LimitSettings(emails_per_day=50)
     assert limits.fill_defaults() == ["admin_requests_per_minute", "ecom_requests_per_minute", "staff_emails_per_day", "geocodes_per_day"]
     assert limits.to_dict() == {"admin_requests_per_minute": 600, "ecom_requests_per_minute": 300, "emails_per_day": 50,
@@ -264,7 +264,7 @@ def check_tenant_mismatch_alert():
     log = logging.getLogger("tenant_mismatch")
     log.addHandler(handler)
     # A planted record of another tenant, read as `busy`, through the real ownership check
-    from src.models.client import Client
+    from src.models.customer.client import Client
     from src.services.dynamodb_service import check_tenant_items
     with tenant_scope(T["busy"]):
         try:

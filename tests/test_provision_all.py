@@ -31,12 +31,12 @@ mock.start()
 sys.path.insert(0, "scripts")
 import provision_all  # noqa: E402
 
-from src.dao.tenant_api_key_dao import TenantApiKeyDAO  # noqa: E402
-from src.dao.tenant_dao import TenantDAO  # noqa: E402
-from src.dao.user_dao import UserDAO  # noqa: E402
-from src.models.tenant_api_key import TenantApiKey  # noqa: E402
+from src.business_logic.tenant.db_setup import DbSetup  # noqa: E402
+from src.dao.tenant.tenant_api_key_dao import TenantApiKeyDAO  # noqa: E402
+from src.dao.tenant.tenant_dao import TenantDAO  # noqa: E402
+from src.dao.tenant.user_dao import UserDAO  # noqa: E402
+from src.models.tenant.tenant_api_key import TenantApiKey  # noqa: E402
 from src.services import cache  # noqa: E402
-from src.business_logic.db_setup import setup_all_tables  # noqa: E402
 from src.utils.tenant_context import tenant_scope  # noqa: E402
 
 TMP = tempfile.mkdtemp(prefix="provision-all-")
@@ -67,7 +67,7 @@ def users_of(tid):
 
 
 def main():
-    setup_all_tables()
+    DbSetup.setup_all_tables()
     tenants = write("tenants.json", [{"tenant_id": "gamma", "name": "Gamma", "slug": "gamma-co"},
                                      {"tenant_id": "delta", "name": "Delta"}])
     keys = os.path.join(TMP, "tenants.key.json")

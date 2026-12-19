@@ -18,7 +18,7 @@ from src.utils.tenant_context import tenant_scope
 
 @contextmanager
 def script_tenant_scope(tenant_id):
-    from src.dao.tenant_dao import TenantDAO
+    from src.dao.tenant.tenant_dao import TenantDAO
 
     if not tenant_id:
         sys.exit("--tenant is required: scripts must name the tenant whose tables they touch.")

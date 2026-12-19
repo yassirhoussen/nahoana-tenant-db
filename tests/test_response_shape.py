@@ -37,12 +37,12 @@ from moto import mock_aws  # noqa: E402
 mock = mock_aws()
 mock.start()
 
+from src.business_logic.tenant.db_setup import DbSetup  # noqa: E402
 from quart_app import app  # noqa: E402
-from src.dao.tenant_api_key_dao import TenantApiKeyDAO  # noqa: E402
-from src.dao.tenant_dao import TenantDAO  # noqa: E402
-from src.models.tenant import Tenant  # noqa: E402
+from src.dao.tenant.tenant_api_key_dao import TenantApiKeyDAO  # noqa: E402
+from src.dao.tenant.tenant_dao import TenantDAO  # noqa: E402
+from src.models.tenant.tenant import Tenant  # noqa: E402
 from src.core.api.response import created, ok  # noqa: E402
-from src.business_logic.db_setup import setup_all_tables, setup_platform_tables  # noqa: E402
 
 RESPONSE_HELPERS = {"success_response", "error_response", "ok", "created"}
 SOURCE_FILES = [*pathlib.Path("src").rglob("*.py"), pathlib.Path("quart_app.py")]
@@ -84,7 +84,7 @@ def shaped(status, body, expected_status):
 
 
 def check_runtime():
-    assert not setup_all_tables()["errors"] and not setup_platform_tables()["errors"]
+    assert not DbSetup.setup_all_tables()["errors"] and not DbSetup.setup_platform_tables()["errors"]
     TenantDAO.create(Tenant(tenant_id="a", name="Tenant A"))
     KEYS["admin"], _ = TenantApiKeyDAO.issue("a", "admin", label="t")
     KEYS["ecom"], _ = TenantApiKeyDAO.issue("a", "ecom", label="t")

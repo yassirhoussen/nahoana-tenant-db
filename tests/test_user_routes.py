@@ -43,15 +43,15 @@ from moto import mock_aws  # noqa: E402
 mock = mock_aws()
 mock.start()
 
+from src.business_logic.tenant.db_setup import DbSetup  # noqa: E402
 from quart_app import app  # noqa: E402
-from src.dao.tenant_api_key_dao import TenantApiKeyDAO  # noqa: E402
-from src.dao.tenant_dao import TenantDAO  # noqa: E402
-from src.dao.tenant_slug_dao import TenantSlugDAO  # noqa: E402
+from src.dao.tenant.tenant_api_key_dao import TenantApiKeyDAO  # noqa: E402
+from src.dao.tenant.tenant_dao import TenantDAO  # noqa: E402
+from src.dao.tenant.tenant_slug_dao import TenantSlugDAO  # noqa: E402
 from src.services import staff_email  # noqa: E402
-from src.models.tenant import Tenant  # noqa: E402
-from src.models.tenant_settings import TenantSettings  # noqa: E402
+from src.models.tenant.tenant import Tenant  # noqa: E402
+from src.models.tenant.tenant_settings import TenantSettings  # noqa: E402
 from src.services import dynamodb_service as ds  # noqa: E402
-from src.business_logic.db_setup import setup_all_tables, setup_platform_tables  # noqa: E402
 
 
 class FakeEmail:
@@ -124,8 +124,8 @@ def activate(user, password=PASSWORD, tenant="a"):
 
 
 def setup():
-    assert not setup_all_tables()["errors"]
-    assert not setup_platform_tables()["errors"]
+    assert not DbSetup.setup_all_tables()["errors"]
+    assert not DbSetup.setup_platform_tables()["errors"]
     for tid in ("a", "b"):
         TenantDAO.create(Tenant(tenant_id=tid, name=f"Tenant {tid.upper()}",
                                 settings=TenantSettings.from_dict({"store": {

@@ -11,12 +11,12 @@ item that uses it.
 ## Gap found
 
 - `CustomizationGroup` and `CustomizationChoice`
-  (`src/models/item.py:8-104`) already declare `table_name` /
+  (`src/models/catalog/item.py:8-104`) already declare `table_name` /
   `key_schema` as if they were standalone DynamoDB entities, but neither has
   a DAO and neither is ever persisted on its own — they only exist embedded
   inside `Item.customization_groups[]`.
 - Every customization-group/choice endpoint
-  (`src/handlers/item_management.py:975-1260`) is nested under
+  (`src/handlers/crud/item_management.py:975-1260`) is nested under
   `/<item_id>/customization-groups[...]`, loads the **whole item**, mutates
   the embedded list, and does a full `ItemDAO.save(item)`. There is no
   item-independent identity for a group — two different items can produce
@@ -24,7 +24,7 @@ item that uses it.
   one item's copy of "Flavor Selection" has no effect on any other item's
   copy.
 - `OrderLogic.resolve_customization_price`, `snapshot_customizations`, and
-  `validate_customizations` (`src/business_logic/order_logic.py:837-951`)
+  `validate_customizations` (`src/business_logic/sales/order_logic.py:837-951`)
   all resolve groups/choices purely from `item_dict.get("customization_groups")`
   — i.e. from the embedded list on the one item being ordered.
 - `ItemOption.capacity` (`item.py:181,192`) has **no explicit link to a
@@ -39,7 +39,7 @@ item that uses it.
 
 Promote `CustomizationGroup` to an actually-persisted table (it already has
 the `table_name`/`key_schema` declared, just unused):
-- `src/dao/customization_group_dao.py` — new `CustomizationGroupDAO(BaseDAO)`.
+- `src/dao/catalog/customization_group_dao.py` — new `CustomizationGroupDAO(BaseDAO)`.
 - `CustomizationChoice` stays **embedded inside the group record** — no
   separate table. Only the group itself needs cross-item identity; choices
   are owned 1:1 by their group, same as today, and the request is to share
@@ -150,9 +150,9 @@ Editing a shared group changes it for every item that uses it (orders already pl
 
 ### Phase 1: what is built, and how it differs from the request above
 
-- Table `CustomizationGroups` (model `CustomizationGroup`, `src/models/customization_group.py`), DAO, handler `src/handlers/customization_group_management.py`. Choices stay embedded in their group; an update merges choices by `choice_id` (patch the match, add the rest, never drop one: deactivate with `status`).
+- Table `CustomizationGroups` (model `CustomizationGroup`, `src/models/catalog/customization_group.py`), DAO, handler `src/handlers/crud/customization_group_management.py`. Choices stay embedded in their group; an update merges choices by `choice_id` (patch the match, add the rest, never drop one: deactivate with `status`).
 - Links are **ids on the item and on the option** (`Item.customization_group_ids`, `ItemOption.customization_group_ids`), as the request said, rather than a separate link table: the order path reads a group by id with one batch read, and "who uses a group" is an admin read over the items. They are read-only on the item routes and change only through the two link routes; a whole-`options[]` resubmission keeps them.
-- Order logic finds groups through `src/business_logic/customization_library.py` (`groups_for`): the item's groups and the selected option's groups. Required groups, capacity, price and the snapshot are unchanged; a library group limited to one option is refused on another option.
+- Order logic finds groups through `src/business_logic/catalog/customization_library.py` (`groups_for`): the item's groups and the selected option's groups. Required groups, capacity, price and the snapshot are unchanged; a library group limited to one option is refused on another option.
 - The item read keeps the `customization_groups[]` shape and adds `library` and `option_ids`. `Item.customization_groups` is no longer stored (owner, 2026-12-16: no tenant has data to migrate); an inline `customization_groups[]` in an item body is converted to library groups.
 - The nested routes under `/api/items/<id>/customization-groups` still work: creating through them makes a library group and links it; editing a library group through them edits the shared record. The choice sub-routes were **not** re-keyed by group id (the library update takes `choices[]` instead).
 - There is no migration script: the embedded form and `scripts/migrate_customization_groups_to_standalone.py` were removed, since no tenant had embedded groups.

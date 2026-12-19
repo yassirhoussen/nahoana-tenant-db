@@ -31,23 +31,23 @@ from moto import mock_aws  # noqa: E402
 mock = mock_aws()
 mock.start()
 
+from src.business_logic.sales.order_service import OrderService  # noqa: E402
+from src.business_logic.tenant.db_setup import DbSetup  # noqa: E402
 from quart_app import app  # noqa: E402,F401
-from src.business_logic.invoice_logic import InvoiceLogic  # noqa: E402
-from src.business_logic.order_logic import OrderLogic  # noqa: E402
-from src.dao.item_dao import ItemDAO  # noqa: E402
-from src.dao.order_dao import OrderDAO  # noqa: E402
-from src.dao.tenant_dao import TenantDAO  # noqa: E402
+from src.business_logic.sales.invoice_logic import InvoiceLogic  # noqa: E402
+from src.business_logic.sales.order_logic import OrderLogic  # noqa: E402
+from src.dao.catalog.item_dao import ItemDAO  # noqa: E402
+from src.dao.sales.order_dao import OrderDAO  # noqa: E402
+from src.dao.tenant.tenant_dao import TenantDAO  # noqa: E402
 from src.email_template.order_confirmation import generate_order_confirmation_email  # noqa: E402
 from src.email_template.order_updated import generate_order_update_email  # noqa: E402
 from src.exceptions import TaxRegionError  # noqa: E402
 from src.models.constants import ItemStatus  # noqa: E402
-from src.models.invoice import Invoice  # noqa: E402
-from src.models.item import Item  # noqa: E402
-from src.models.order import Order, OrderItem  # noqa: E402
-from src.models.tenant import Tenant  # noqa: E402
-from src.models.tenant_settings import TenantSettings  # noqa: E402
-from src.business_logic import order_service  # noqa: E402
-from src.business_logic.db_setup import setup_all_tables  # noqa: E402
+from src.models.sales.invoice import Invoice  # noqa: E402
+from src.models.catalog.item import Item  # noqa: E402
+from src.models.sales.order import Order, OrderItem  # noqa: E402
+from src.models.tenant.tenant import Tenant  # noqa: E402
+from src.models.tenant.tenant_settings import TenantSettings  # noqa: E402
 from src.utils.money import format_money  # noqa: E402
 from src.utils.tenant_context import tenant_scope  # noqa: E402
 
@@ -83,7 +83,7 @@ def run(coro):
 
 
 def setup():
-    assert not setup_all_tables()["errors"]
+    assert not DbSetup.setup_all_tables()["errors"]
     for tid, s in TENANTS.items():
         TenantDAO.create(Tenant(tenant_id=tid, name=tid.upper(), settings=s))
         T[tid] = TenantDAO.get(tid)
@@ -215,7 +215,7 @@ def check_invoice():
         assert d["taxes"][1] == {"name": "QST", "rate": "0.09975", "amount": "10.58"}
         assert [t["name"] for t in d["items"][0]["taxes"]] == ["GST", "QST"]
         # stored and read back
-        from src.dao.invoice_dao import InvoiceDAO
+        from src.dao.sales.invoice_dao import InvoiceDAO
         InvoiceDAO.save(invoice)
         back = InvoiceDAO.get({"invoice_id": invoice.invoice_id}).to_dict()
         assert back["taxes"] == d["taxes"] and back["currency"] == "CAD"
@@ -223,7 +223,7 @@ def check_invoice():
         old = Invoice.from_dict({**data, "taxes": None, "currency": None, "invoice_number": "OLD-1"}).to_dict()
         assert old["taxes"] == [] and old["currency"] is None
         # the order payload and the edit answer carry the same breakdown
-        payload = run(order_service.full_payload(order))
+        payload = run(OrderService.full_payload(order))
         assert payload["summary"]["taxes"][0] == {"name": "GST", "rate": "0.05", "amount": "5.30"}
         assert payload["summary"]["currency"] == "CAD"
     print("PASS check_invoice")

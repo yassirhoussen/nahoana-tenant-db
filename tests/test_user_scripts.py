@@ -46,17 +46,18 @@ sys.path.insert(0, "scripts")
 import backfill_user_claims  # noqa: E402
 import tenant_users  # noqa: E402
 
+from src.business_logic.tenant.db_setup import DbSetup  # noqa: E402
+from src.business_logic.tenant.user_logic import UserLogic  # noqa: E402
 from quart_app import app  # noqa: E402
-from src.dao.tenant_dao import TenantDAO  # noqa: E402
-from src.dao.tenant_slug_dao import TenantSlugDAO  # noqa: E402
-from src.dao.user_claim_dao import UserClaimDAO  # noqa: E402
-from src.dao.user_dao import UserDAO  # noqa: E402
-from src.models.tenant import Tenant  # noqa: E402
-from src.models.tenant_settings import TenantSettings  # noqa: E402
-from src.models.user import User  # noqa: E402
-from src.models.user_claim import UserClaim  # noqa: E402
+from src.dao.tenant.tenant_dao import TenantDAO  # noqa: E402
+from src.dao.tenant.tenant_slug_dao import TenantSlugDAO  # noqa: E402
+from src.dao.tenant.user_claim_dao import UserClaimDAO  # noqa: E402
+from src.dao.tenant.user_dao import UserDAO  # noqa: E402
+from src.models.tenant.tenant import Tenant  # noqa: E402
+from src.models.tenant.tenant_settings import TenantSettings  # noqa: E402
+from src.models.tenant.user import User  # noqa: E402
+from src.models.tenant.user_claim import UserClaim  # noqa: E402
 from src.services import staff_email  # noqa: E402
-from src.business_logic.db_setup import setup_all_tables  # noqa: E402
 from src.utils.tenant_context import tenant_scope  # noqa: E402
 
 TMP = tempfile.mkdtemp(prefix="user-scripts-test-")
@@ -95,7 +96,7 @@ def console(method, path, json):
 
 
 def setup():
-    assert not setup_all_tables()["errors"]
+    assert not DbSetup.setup_all_tables()["errors"]
     for tid in ("alpha", "beta"):
         TenantDAO.create(Tenant(tenant_id=tid, name=tid.title(), settings=TenantSettings.from_dict({"store": {
             "name": tid.title(), "email": f"hello@{tid}.example.test", "phone": "+1-506-555-0100",
@@ -190,11 +191,10 @@ def check_backfill():
     assert "alpha: 2 user(s), would create 0 claim(s), 4 already present" in out, out
 
     # With the claims in place a new user can't take a legacy user's email.
-    from src.business_logic import user_logic
     from src.exceptions import UserRuleError
     with tenant_scope(TenantDAO.get("beta")):
         try:
-            user_logic.create_user({"username": "fresh", "email": "OLD.ONE@beta.example.test"})
+            UserLogic.create_user({"username": "fresh", "email": "OLD.ONE@beta.example.test"})
             raise AssertionError("a legacy email must be taken")
         except UserRuleError as e:
             assert e.error_code == "EMAIL_TAKEN"

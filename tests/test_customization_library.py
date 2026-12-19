@@ -1,5 +1,5 @@
 """
-The customization group library (src/handlers/customization_group_management.py, src/business_logic/customization_library.py),
+The customization group library (src/handlers/customization_group_management.py, src/business_logic/catalog/customization_library.py),
 against the REAL route manifest. Offline, on moto:
 
     python3 tests/test_customization_library.py
@@ -31,18 +31,18 @@ from moto import mock_aws  # noqa: E402
 mock = mock_aws()
 mock.start()
 
+from src.business_logic.tenant.db_setup import DbSetup  # noqa: E402
 from quart_app import app  # noqa: E402
 from src.config.config import config  # noqa: E402
-from src.dao import base_dao  # noqa: E402
-from src.dao.tenant_api_key_dao import TenantApiKeyDAO  # noqa: E402
-from src.dao.tenant_dao import TenantDAO  # noqa: E402
-from src.dao.tenant_slug_dao import TenantSlugDAO  # noqa: E402
+from src.core import base_dao  # noqa: E402
+from src.dao.tenant.tenant_api_key_dao import TenantApiKeyDAO  # noqa: E402
+from src.dao.tenant.tenant_dao import TenantDAO  # noqa: E402
+from src.dao.tenant.tenant_slug_dao import TenantSlugDAO  # noqa: E402
 from src.exceptions import RouteManifestError  # noqa: E402
-from src.models.tenant import Tenant  # noqa: E402
-from src.models.tenant_settings import TenantSettings  # noqa: E402
+from src.models.tenant.tenant import Tenant  # noqa: E402
+from src.models.tenant.tenant_settings import TenantSettings  # noqa: E402
 from src.services import cache as cache_module, staff_email  # noqa: E402
 from src.services.active_sessions import ActiveSessions  # noqa: E402
-from src.business_logic.db_setup import setup_all_tables  # noqa: E402
 from src.core.api.route_registry import RouteRegistry  # noqa: E402
 from src.utils.tenant_context import tenant_scope  # noqa: E402
 
@@ -89,7 +89,7 @@ def last_code(pattern):
 
 
 def setup():
-    assert not setup_all_tables()["errors"]
+    assert not DbSetup.setup_all_tables()["errors"]
     for tid in ("a", "b"):
         TenantDAO.create(Tenant(tenant_id=tid, name=f"Tenant {tid.upper()}", settings=TenantSettings.from_dict({"tax": {"rate": "0.15"}, "store": {
             "name": f"Tenant {tid.upper()}", "email": f"hello@{tid}.example.test", "phone": "+1-506-555-0100",
@@ -119,7 +119,7 @@ ADDR = {"civic_number": "1", "street_name": "Main", "town": "Moncton", "province
 
 
 def setup():
-    assert not setup_all_tables()["errors"]
+    assert not DbSetup.setup_all_tables()["errors"]
     for tid in ("a", "b"):
         TenantDAO.create(Tenant(tenant_id=tid, name=f"Tenant {tid.upper()}", settings=TenantSettings.from_dict({"tax": {"rate": "0.15"}, "store": {
             "name": f"Tenant {tid.upper()}", "email": f"hello@{tid}.example.test", "phone": "+1-506-555-0100",
@@ -154,8 +154,8 @@ def item(key, name="Macarons", **extra):
 
 def client(tenant):
     with tenant_scope(TenantDAO.get(tenant)):
-        from src.dao.client_dao import ClientDAO
-        from src.models.client import Client
+        from src.dao.customer.client_dao import ClientDAO
+        from src.models.customer.client import Client
         c = Client(first_name="Ann", last_name="Lee", email="ann@x.test", phone_number="5061234567", billing_address=ADDR)
         ClientDAO.save(c)
         return c.client_id

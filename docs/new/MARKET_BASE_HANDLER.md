@@ -1,8 +1,8 @@
 # Markets on BaseHandler
 
-`src/handlers/market_management.py` is the third handler on `BaseHandler` (after categories and discounts;
+`src/handlers/crud/market_management.py` is the third handler on `BaseHandler` (after categories and discounts;
 how to write one: [BASE_HANDLER.md](BASE_HANDLER.md)). Business rules (geocoding, available dates, active messages)
-moved to `src/business_logic/market_logic.py`. Tests: `tests/test_market_handler.py`.
+moved to `src/business_logic/catalog/market_logic.py`. Tests: `tests/test_market_handler.py`.
 
 ## What collapsed into the base verbs (URL unchanged)
 

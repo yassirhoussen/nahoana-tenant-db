@@ -27,6 +27,7 @@ from decimal import Decimal, InvalidOperation
 
 from src.exceptions import FieldValueError
 from src.core.model_helpers.validators import is_valid_email, is_valid_phone_number
+from src.business_logic.tenant.features import Features
 
 
 class FieldCode:
@@ -343,6 +344,7 @@ class Raw(Field):
 
 class Schema:
     partial = False   # True: every field optional and no defaults applied (a patch)
+    ignore_unknown = False   # True: a field that is not declared is dropped, not an error (only where an old route always did: user create)
 
     @classmethod
     def fields(cls) -> dict:
@@ -367,7 +369,7 @@ class Schema:
             return result
         declared = cls.fields()
         for name in body:
-            if name not in declared:
+            if name not in declared and not cls.ignore_unknown:
                 result.errors.append(FieldError(name, FieldCode.UNKNOWN_FIELD, "is not a field of this resource"))
         for name, spec in declared.items():
             if name in body:
@@ -397,5 +399,5 @@ class Schema:
 
     @staticmethod
     def _feature_on(name: str) -> bool:
-        from src.business_logic.features import feature_enabled   # needs the request's tenant
-        return feature_enabled(name)
+        # needs the request's tenant
+        return Features.feature_enabled(name)

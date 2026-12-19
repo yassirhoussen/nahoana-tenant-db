@@ -43,23 +43,23 @@ mock.start()
 
 import boto3  # noqa: E402
 
+from src.business_logic.tenant.db_setup import DbSetup  # noqa: E402
 from quart_app import app  # noqa: E402
-from src.business_logic.order_logic import OrderLogic  # noqa: E402
+from src.business_logic.sales.order_logic import OrderLogic  # noqa: E402
 from src.config.tenant_settings import current_settings  # noqa: E402
 from src.exceptions import TenantSettingsError  # noqa: E402
-from src.models.tenant_settings import TaxSettings, TenantSettings  # noqa: E402
-from src.dao.inquiry_dao import InquiryDAO  # noqa: E402
-from src.dao.item_dao import ItemDAO  # noqa: E402
-from src.dao.tenant_api_key_dao import TenantApiKeyDAO  # noqa: E402
-from src.dao.tenant_dao import TenantDAO  # noqa: E402
+from src.models.tenant.tenant_settings import TaxSettings, TenantSettings  # noqa: E402
+from src.dao.customer.inquiry_dao import InquiryDAO  # noqa: E402
+from src.dao.catalog.item_dao import ItemDAO  # noqa: E402
+from src.dao.tenant.tenant_api_key_dao import TenantApiKeyDAO  # noqa: E402
+from src.dao.tenant.tenant_dao import TenantDAO  # noqa: E402
 from src.email_template.order_confirmation import generate_order_confirmation_email  # noqa: E402
 from src.models.constants import ItemStatus  # noqa: E402
-from src.models.item import Item  # noqa: E402
-from src.models.order import Order, OrderItem  # noqa: E402
-from src.models.tenant import Tenant  # noqa: E402
+from src.models.catalog.item import Item  # noqa: E402
+from src.models.sales.order import Order, OrderItem  # noqa: E402
+from src.models.tenant.tenant import Tenant  # noqa: E402
 from src.services.email_service import EmailService, resolve_sender  # noqa: E402
 from src.core.security import access_control, pay_link_access_control  # noqa: E402
-from src.business_logic.db_setup import setup_all_tables  # noqa: E402
 from src.utils.tenant_context import tenant_scope  # noqa: E402
 
 
@@ -98,7 +98,7 @@ def run(coro):
 
 
 def setup():
-    assert not setup_all_tables()["errors"]  # once per environment, shared by all tenants
+    assert not DbSetup.setup_all_tables()["errors"]  # once per environment, shared by all tenants
     for tid, s in TENANTS.items():
         tenant = Tenant(tenant_id=tid, name=tid.upper(), settings=s)
         TenantDAO.create(tenant)
@@ -215,7 +215,7 @@ def check_separate_calculations():
 
     # Invoice numbers use the same per-tenant format (they used to be
     # "INV-<unix seconds>", set by InvoiceLogic; Phase 3 record 3.D9).
-    from src.dao.order_dao import OrderDAO
+    from src.dao.sales.order_dao import OrderDAO
 
     async def create_invoice(tid, order_id):
         response = await app.test_client().post("/api/invoices/create",
@@ -409,7 +409,7 @@ def check_ecom_routes_per_tenant():
     for bad in ({"method": "TRACE", "rule": "/api/items/list"}, {"method": "GET", "rule": "items/list"},
                 {"method": "GET", "rule": "/api/x", "extra": 1}):
         assert TenantSettings.validate({"api_access": {"ecom_allow": [bad]}}, require_complete=False), bad
-    from src.models.tenant_settings import ApiAccessSettings, EcomRoute
+    from src.models.tenant.tenant_settings import ApiAccessSettings, EcomRoute
     smuggled = ApiAccessSettings(ecom_allow=[EcomRoute("POST", "/api/setup-db")])
     assert ("POST", "/api/setup-db") not in smuggled.ecom_routes(set()), "runtime filter"
     _set_settings("a", {"api_access": {}})
@@ -421,10 +421,10 @@ def check_cache_ttl_per_tenant():
     import importlib.util
     import json
     import tempfile
-    from src.dao.category_dao import CategoryDAO
-    from src.dao.item_dao import ItemDAO
-    from src.models.category import Category
-    from src.models.tenant_settings import CacheSettings
+    from src.dao.catalog.category_dao import CategoryDAO
+    from src.dao.catalog.item_dao import ItemDAO
+    from src.models.catalog.category import Category
+    from src.models.tenant.tenant_settings import CacheSettings
     from src.services import cache as _cache
 
     # Default: 60 s, explicit on the model.

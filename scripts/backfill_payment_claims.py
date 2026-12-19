@@ -28,10 +28,10 @@ if not os.path.isfile(args.env_file):
 # Must happen before src.config is imported.
 load_dotenv(args.env_file, override=True)
 
-from src.dao.payment_claim_dao import PaymentClaimDAO
+from src.dao.sales.payment_claim_dao import PaymentClaimDAO
 from src.models.constants import PaymentSource, PaymentStage, PaymentStatus
-from src.models.payment import Payment
-from src.models.payment_claim import PaymentClaim
+from src.models.sales.payment import Payment
+from src.models.sales.payment_claim import PaymentClaim
 from src.services.dynamodb_service import scan_table
 from scripts.lib.tenant_cli import script_tenant_scope
 

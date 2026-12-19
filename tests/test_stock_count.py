@@ -7,6 +7,7 @@ import sys
 
 sys.path.insert(0, "tests")
 import test_inventory as I  # noqa: E402
+from src.business_logic.inventory.inventory_logic import InventoryLogic  # noqa: E402
 
 T = I.T
 
@@ -88,7 +89,6 @@ def check_count_error_and_validation():
 
 
 def check_atomic_block():
-    from src.business_logic import inventory_logic
     I.set_inventory(block_on_insufficient_stock=True)
     item = I.make_item([I.opt(initial=1)])
     client = I.new_client()
@@ -97,10 +97,10 @@ def check_atomic_block():
     second = I.order(client, item["item_id"], item["options"][0]["option_id"], 1)
     assert first[0] == 201 and second[0] == 409 and second[1]["data"].get("short"), (first, second)
     assert I.qty(item["item_id"]) == 0
-    from src.dao.item_dao import ItemDAO
+    from src.dao.catalog.item_dao import ItemDAO
     with T.tenant_scope(T.TenantDAO.get("a")):
         try:
-            inventory_logic.record(item["item_id"], item["options"][0]["option_id"], "sale", -1, order_id="x", enforce_block=True)
+            InventoryLogic.record(item["item_id"], item["options"][0]["option_id"], "sale", -1, order_id="x", enforce_block=True)
             raise AssertionError("record(enforce_block) must refuse at zero")
         except Exception as e:  # noqa: BLE001
             assert getattr(e, "status_code", 409) == 409
@@ -133,7 +133,7 @@ def check_release_stale_drafts():
     assert status == 200 and body["data"]["released"] == [], body
     # age the draft
     from datetime import datetime, timedelta
-    from src.dao.order_dao import OrderDAO
+    from src.dao.sales.order_dao import OrderDAO
     with T.tenant_scope(T.TenantDAO.get("a")):
         o = OrderDAO.get({"order_id": order_id}, consistent=True)
         o.updated_at = datetime.now() - timedelta(days=30)

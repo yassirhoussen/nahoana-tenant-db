@@ -11,10 +11,10 @@ sys.path.insert(0, ".")
 os.environ.update(ENVIRONMENT="production", AWS_REGION="ca-central-1", AWS_DEFAULT_REGION="ca-central-1",
                   AWS_ACCESS_KEY_ID="testing", AWS_SECRET_ACCESS_KEY="testing", TABLE_PREFIX="nh_test_")
 
-from src.dao.category_dao import CategoryDAO  # noqa: E402
+from src.dao.catalog.category_dao import CategoryDAO  # noqa: E402
 from src.exceptions import HandlerDeclarationError  # noqa: E402
-from src.handlers.base_handler import BaseHandler  # noqa: E402
-from src.models.category import Category  # noqa: E402
+from src.core.base_handler import BaseHandler  # noqa: E402
+from src.models.catalog.category import Category  # noqa: E402
 from src.core.model_helpers import model_schema  # noqa: E402
 from src.core.api.schema import Bool, Enum, Int, Money, Raw, Schema, Str  # noqa: E402
 

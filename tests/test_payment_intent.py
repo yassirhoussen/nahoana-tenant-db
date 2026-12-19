@@ -1,5 +1,5 @@
 """
-Payment intents (docs/PAYMENT_INTENT_MINIMUM_DEPOSIT_PROPOSAL.md; src/business_logic/payment_intent.py). Offline, on moto:
+Payment intents (docs/PAYMENT_INTENT_MINIMUM_DEPOSIT_PROPOSAL.md; src/business_logic/sales/payment_intent.py). Offline, on moto:
 
     python3 tests/test_payment_intent.py
 
@@ -13,9 +13,9 @@ import time
 sys.path.insert(0, "tests")
 import test_payment_schedule as T  # noqa: E402
 
-from src.business_logic import pay_link_logic  # noqa: E402
-from src.dao.payment_dao import PaymentDAO  # noqa: E402
-from src.dao.tenant_dao import TenantDAO  # noqa: E402
+from src.business_logic.sales.pay_link_logic import PayLinkLogic  # noqa: E402
+from src.dao.sales.payment_dao import PaymentDAO  # noqa: E402
+from src.dao.tenant.tenant_dao import TenantDAO  # noqa: E402
 from src.utils.tenant_context import tenant_scope  # noqa: E402
 
 _n = [0]
@@ -29,7 +29,7 @@ def plan(total=100, paid=0):
     if paid:
         T.pay("a", order_id, invoice_id, paid, f"seed-{invoice_id}")
     with tenant_scope(TenantDAO.get("a")):
-        token = pay_link_logic.mint(invoice_id, int(time.time()) + 3600)
+        token = PayLinkLogic.mint(invoice_id, int(time.time()) + 3600)
     return invoice_id, order_id, {"X-Pay-Link-Token": token}
 
 
@@ -69,7 +69,7 @@ def check_default_rule():
     c, o = T.seed("a", partial=False)
     i = T.make_invoice("a", c, o, total=80)
     with tenant_scope(TenantDAO.get("a")):
-        h2 = {"X-Pay-Link-Token": pay_link_logic.mint(i, int(time.time()) + 3600)}
+        h2 = {"X-Pay-Link-Token": PayLinkLogic.mint(i, int(time.time()) + 3600)}
     status, body = intent(i, h2, 20)
     assert status == 422 and body["error_code"] == "AMOUNT_NOT_ALLOWED" and body["data"]["allowed"] == ["80.00"], body
     assert intent(i, h2, 80)[0] == 201
@@ -101,7 +101,7 @@ def check_flow():
     assert record(invoice_id, h, 30, token)[0] == 201
     # the pay link itself is single-use, so use a fresh link on the same invoice for the reuse
     with tenant_scope(TenantDAO.get("a")):
-        h = {"X-Pay-Link-Token": pay_link_logic.mint(invoice_id, int(time.time()) + 3601)}
+        h = {"X-Pay-Link-Token": PayLinkLogic.mint(invoice_id, int(time.time()) + 3601)}
     status, body = record(invoice_id, h, 30, token)
     assert status == 201 and stored(body["data"]["payment_id"]).review_reason == "intent_reused", body
     # wrong amount for the intent
@@ -173,7 +173,7 @@ def check_review_routes():
 
 
 def check_settings():
-    from src.models.tenant_settings import TenantSettings
+    from src.models.tenant.tenant_settings import TenantSettings
     v = lambda **parts: TenantSettings.validate(parts, require_complete=False)
     assert v(partial_payment={"intent_rule": "instalment_or_balance"}) == [] and v(partial_payment={"intent_rule": "whatever"})
     assert TenantSettings.from_dict({}).partial_payment.intent_rule == "minimum_deposit", "the default for every tenant"

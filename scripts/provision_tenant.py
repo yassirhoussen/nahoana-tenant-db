@@ -75,6 +75,7 @@ from decimal import Decimal
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO_ROOT)
+from src.business_logic.tenant.db_setup import DbSetup  # noqa: E402
 
 DEFAULT_KEYS_DIR = os.path.join(REPO_ROOT, ".tenant-keys")
 DEFAULT_NEW_TENANT_SCOPES = ("admin", "ecom")
@@ -116,7 +117,7 @@ def load_env(env_file):
 
 
 def _scopes(value):
-    from src.models.tenant_api_key import ApiKeyScope
+    from src.models.tenant.tenant_api_key import ApiKeyScope
 
     scopes = [s.strip() for s in value.split(",") if s.strip()]
     unknown = [s for s in scopes if s not in ApiKeyScope.ALL]
@@ -128,7 +129,7 @@ def _scopes(value):
 
 def load_settings(path):
     """The settings file as a TenantSettings, after the same checks as tenant_settings.py set."""
-    from src.models.tenant_settings import CacheSettings, TenantSettings
+    from src.models.tenant.tenant_settings import CacheSettings, TenantSettings
 
     with open(path) as fh:
         data = json.load(fh, parse_float=Decimal)
@@ -152,17 +153,16 @@ def missing_tables():
     """Names of this environment's tables that don't exist."""
     from botocore.exceptions import ClientError
 
-    from src.models.tenant import Tenant
-    from src.models.auth_attempt import AuthAttempt
-    from src.models.staff_session import StaffSession
-    from src.models.tenant_api_key import TenantApiKey
-    from src.models.tenant_slug import TenantSlug
+    from src.models.tenant.tenant import Tenant
+    from src.models.tenant.auth_attempt import AuthAttempt
+    from src.models.tenant.staff_session import StaffSession
+    from src.models.tenant.tenant_api_key import TenantApiKey
+    from src.models.tenant.tenant_slug import TenantSlug
     from src.services.dynamodb_service import get_dynamodb
-    from src.business_logic.db_setup import tenant_tables
 
     client = get_dynamodb().meta.client
     missing = []
-    for model_cls in [Tenant, TenantApiKey, TenantSlug, StaffSession, AuthAttempt] + tenant_tables():
+    for model_cls in [Tenant, TenantApiKey, TenantSlug, StaffSession, AuthAttempt] + DbSetup.tenant_tables():
         name = model_cls.get_table_name()
         try:
             client.describe_table(TableName=name)
@@ -203,7 +203,7 @@ def issue_keys(args, tenant_id, scopes, supplied=None):
     `supplied` ({scope: plaintext}): keys whose value is already decided (a tenant file) are stored as given,
     and refused if that key already exists (it is never overwritten); the other scopes are generated.
     """
-    from src.dao.tenant_api_key_dao import TenantApiKeyDAO
+    from src.dao.tenant.tenant_api_key_dao import TenantApiKeyDAO
     from scripts.lib.tenant_key_file import append_keys
 
     supplied = supplied or {}
@@ -237,8 +237,8 @@ def issue_keys(args, tenant_id, scopes, supplied=None):
 
 def set_slug(tenant, slug):
     """Claim `slug` for an existing tenant and point the tenant at it; release its old claim."""
-    from src.dao.tenant_dao import TenantDAO
-    from src.dao.tenant_slug_dao import TenantSlugDAO
+    from src.dao.tenant.tenant_dao import TenantDAO
+    from src.dao.tenant.tenant_slug_dao import TenantSlugDAO
     from src.exceptions import TenantIdError
     from src.utils.tenant_ids import validate_slug
 
@@ -261,12 +261,12 @@ def set_slug(tenant, slug):
 
 
 def run(args):
-    from src.dao.tenant_dao import TenantDAO
-    from src.dao.tenant_slug_dao import TenantSlugDAO
+    from src.dao.tenant.tenant_dao import TenantDAO
+    from src.dao.tenant.tenant_slug_dao import TenantSlugDAO
     from src.utils.tenant_ids import validate_slug
     from src.exceptions import TenantIdError
-    from src.models.tenant import Tenant
-    from src.models.tenant_settings import TenantSettings
+    from src.models.tenant.tenant import Tenant
+    from src.models.tenant.tenant_settings import TenantSettings
     from src.utils.tenant_ids import validate_tenant_id
 
     try:
@@ -375,7 +375,7 @@ def load_tenants_file(paths):
 
 
 def _check_settings_object(data):
-    from src.models.tenant_settings import TenantSettings
+    from src.models.tenant.tenant_settings import TenantSettings
 
     if "legacy_token_secret" in data:
         raise ProvisionError("legacy_token_secret is never set by this script (Sweet Vanilla only, Phase 10).")
@@ -390,7 +390,7 @@ def run_many(args):
     import tempfile
 
     from src.config.config import config
-    from src.dao.tenant_dao import TenantDAO
+    from src.dao.tenant.tenant_dao import TenantDAO
 
     entries = load_tenants_file(args.tenants_file)
     missing = missing_tables()

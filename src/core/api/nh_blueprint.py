@@ -33,7 +33,7 @@ class Alias:
 
         @bp.route("/<field>/<value>", aliases=[Alias("/name/<value>", {"field": "name"})])
 
-    It shares the view, role, version and (unless `ecom` is given) storefront access of the canonical route,
+    It shares the view, version, role (unless `role` is given) and (unless `ecom` is given) storefront access of the canonical route,
     and its operation id unless `operation` is given. It is published as its own route (the role tables and
     the storefront allow-list are keyed by route) with `alias_of` naming the canonical one.
     """
@@ -41,6 +41,7 @@ class Alias:
     defaults: dict = field(default_factory=dict)
     ecom: bool | None = None
     operation: str | None = None
+    role: str | None = None              # its own minimum staff role; None = the canonical route's
 
 
 class NhBlueprint(Blueprint):
@@ -59,17 +60,18 @@ class NhBlueprint(Blueprint):
             op = operation or f"{self.name}.{view.__name__}"
             allowed = tuple(fields) if fields else None
 
-            def declare(path, spec_ecom, spec_op, alias_of=None):
+            def declare(path, spec_ecom, spec_op, alias_of=None, spec_role=role):
                 for method in methods:
                     if any(s.method == method and s.rule == path for s in self.specs):
                         raise ValueError(f"{self.name}: {method} {path} is declared twice")
-                    self.specs.append(RouteSpec(spec_op, method, path, role, spec_ecom, allowed, many, since, until, alias_of))
+                    self.specs.append(RouteSpec(spec_op, method, path, spec_role, spec_ecom, allowed, many, since, until, alias_of))
 
             declare(rule, ecom, op)
             registered = quart_route(rule, **options)(wrapped)
             base = options.get("endpoint") or view.__name__
             for i, alias in enumerate(aliases):
-                declare(alias.rule, ecom if alias.ecom is None else alias.ecom, alias.operation or op, alias_of=rule)
+                declare(alias.rule, ecom if alias.ecom is None else alias.ecom, alias.operation or op, alias_of=rule,
+                        spec_role=alias.role or role)
                 self.add_url_rule(alias.rule, endpoint=f"{base}_alias{i}", view_func=wrapped, methods=methods,
                                   defaults=dict(alias.defaults))
             return registered

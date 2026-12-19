@@ -1,6 +1,6 @@
 # Discounts on BaseHandler
 
-`src/handlers/discount_management.py` is the second handler on `BaseHandler` (after categories,
+`src/handlers/crud/discount_management.py` is the second handler on `BaseHandler` (after categories,
 [CATEGORY_BASE_HANDLER.md](CATEGORY_BASE_HANDLER.md); how to write one: [BASE_HANDLER.md](BASE_HANDLER.md)).
 411 lines of hand-written routes became about 130 (of which ~50 are docstring). Tests: `tests/test_discount_handler.py`.
 

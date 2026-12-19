@@ -29,18 +29,18 @@ from moto import mock_aws  # noqa: E402
 mock = mock_aws()
 mock.start()
 
+from src.business_logic.tenant.db_setup import DbSetup  # noqa: E402
 from quart_app import app  # noqa: E402
 from src.config.config import config  # noqa: E402
-from src.dao import base_dao  # noqa: E402
-from src.dao.tenant_api_key_dao import TenantApiKeyDAO  # noqa: E402
-from src.dao.tenant_dao import TenantDAO  # noqa: E402
-from src.dao.tenant_slug_dao import TenantSlugDAO  # noqa: E402
+from src.core import base_dao  # noqa: E402
+from src.dao.tenant.tenant_api_key_dao import TenantApiKeyDAO  # noqa: E402
+from src.dao.tenant.tenant_dao import TenantDAO  # noqa: E402
+from src.dao.tenant.tenant_slug_dao import TenantSlugDAO  # noqa: E402
 from src.exceptions import RouteManifestError  # noqa: E402
-from src.models.tenant import Tenant  # noqa: E402
-from src.models.tenant_settings import TenantSettings  # noqa: E402
+from src.models.tenant.tenant import Tenant  # noqa: E402
+from src.models.tenant.tenant_settings import TenantSettings  # noqa: E402
 from src.services import cache as cache_module, staff_email  # noqa: E402
 from src.services.active_sessions import ActiveSessions  # noqa: E402
-from src.business_logic.db_setup import setup_all_tables  # noqa: E402
 from src.core.api.route_registry import RouteRegistry  # noqa: E402
 from src.utils.tenant_context import tenant_scope  # noqa: E402
 
@@ -87,7 +87,7 @@ def last_code(pattern):
 
 
 def setup():
-    assert not setup_all_tables()["errors"]
+    assert not DbSetup.setup_all_tables()["errors"]
     for tid in ("a", "b"):
         TenantDAO.create(Tenant(tenant_id=tid, name=f"Tenant {tid.upper()}", settings=TenantSettings.from_dict({"store": {
             "name": f"Tenant {tid.upper()}", "email": f"hello@{tid}.example.test", "phone": "+1-506-555-0100",
@@ -132,14 +132,14 @@ def names(body):
 
 # ------------------------------------------------------------------------------------------------ checks
 
-from src.dao.client_dao import ClientDAO  # noqa: E402
-from src.dao.invoice_dao import InvoiceDAO  # noqa: E402
-from src.dao.order_dao import OrderDAO  # noqa: E402
-from src.dao.payment_dao import PaymentDAO  # noqa: E402
-from src.models.client import Client  # noqa: E402
-from src.models.invoice import Invoice  # noqa: E402
-from src.models.order import Order  # noqa: E402
-from src.models.payment import Payment  # noqa: E402
+from src.dao.customer.client_dao import ClientDAO  # noqa: E402
+from src.dao.sales.invoice_dao import InvoiceDAO  # noqa: E402
+from src.dao.sales.order_dao import OrderDAO  # noqa: E402
+from src.dao.sales.payment_dao import PaymentDAO  # noqa: E402
+from src.models.customer.client import Client  # noqa: E402
+from src.models.sales.invoice import Invoice  # noqa: E402
+from src.models.sales.order import Order  # noqa: E402
+from src.models.sales.payment import Payment  # noqa: E402
 from src.core.security.access_control import generate_access_token, hash_access_token  # noqa: E402
 
 ADDR = {"civic_number": "1", "street_name": "A St", "town": "B", "province": "NB", "postal_code": "E1E 1E1"}
@@ -174,9 +174,9 @@ def pay(tenant, order_id, invoice_id, amount, number, status="Completed", stage=
 
 import time  # noqa: E402
 
-from src.business_logic import payment_logic  # noqa: E402
-from src.dao.client_credit_dao import ClientCreditDAO  # noqa: E402
-from src.models.client_credit import ClientCreditEntry  # noqa: E402
+from src.business_logic.sales import payment_logic  # noqa: E402
+from src.dao.customer.client_credit_dao import ClientCreditDAO  # noqa: E402
+from src.models.customer.client_credit import ClientCreditEntry  # noqa: E402
 from src.core.security.access_control import mint_order_link_token  # noqa: E402
 
 payment_logic.EmailService = FakeEmail

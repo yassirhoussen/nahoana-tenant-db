@@ -26,12 +26,13 @@ from moto import mock_aws  # noqa: E402
 mock = mock_aws()
 mock.start()
 
+from src.business_logic.tenant.auth_logic import AuthLogic  # noqa: E402
+from src.business_logic.tenant.db_setup import DbSetup  # noqa: E402
 from quart_app import app  # noqa: E402
-from src.dao.audit_log_dao import AuditLog, PlatformAuditLog  # noqa: E402
-from src.dao.tenant_api_key_dao import TenantApiKeyDAO  # noqa: E402
-from src.dao.tenant_dao import TenantDAO  # noqa: E402
-from src.models.tenant import Tenant  # noqa: E402
-from src.business_logic.db_setup import setup_all_tables  # noqa: E402
+from src.dao.tenant.audit_log_dao import AuditLog, PlatformAuditLog  # noqa: E402
+from src.dao.tenant.tenant_api_key_dao import TenantApiKeyDAO  # noqa: E402
+from src.dao.tenant.tenant_dao import TenantDAO  # noqa: E402
+from src.models.tenant.tenant import Tenant  # noqa: E402
 from src.utils.tenant_context import tenant_scope  # noqa: E402
 
 PLATFORM = "platform-test-key"
@@ -63,21 +64,20 @@ def call(method, path, key, body=None, operator="ops-alice", named=None, token=N
 
 
 def setup():
-    assert not setup_all_tables()["errors"]
+    assert not DbSetup.setup_all_tables()["errors"]
     boto3.client("s3", region_name="ca-central-1").create_bucket(
         Bucket="test-offboarding", CreateBucketConfiguration={"LocationConstraint": "ca-central-1"})
     from werkzeug.security import generate_password_hash
-    from src.business_logic import auth_logic
-    from src.dao.user_dao import UserDAO
-    from src.models.staff_session import SessionKind
-    from src.models.user import User
+    from src.dao.tenant.user_dao import UserDAO
+    from src.models.tenant.staff_session import SessionKind
+    from src.models.tenant.user import User
     TenantDAO.create(Tenant(tenant_id=OPS_TENANT, name="Nahoana", settings=SETTINGS))
     with tenant_scope(TenantDAO.get_fresh(OPS_TENANT)):
         for name, role in (("ops-alice", "SUPER_ADMIN"), ("ops-bob", "SUPER_ADMIN"), ("ops-carol", "SUPER_ADMIN"),
                            ("ops-dave", "SUPER_ADMIN"), ("ops-admin", "ADMIN")):
             user = User(username=name, email=f"{name}@nahoana.test", password_hash=generate_password_hash("x"), role=role)
             UserDAO.create(user)
-            TOKENS[name], _ = auth_logic._issue(user, SessionKind.ACCESS, 30)
+            TOKENS[name], _ = AuthLogic._issue(user, SessionKind.ACCESS, 30)
             if name == "ops-dave":
                 OPS_USERS["dave"] = user
     for tid in ("alpha", "beta", "gamma"):
@@ -125,7 +125,7 @@ def console(method, path, token, body=None):
 def check_last_operator():
     """The operator tenant must keep an active SUPER_ADMIN: the last one can't be disabled, deleted or demoted, and the
     operator tenant is a fixed constant (not a setting that could move the protection)."""
-    from src.dao.user_dao import UserDAO
+    from src.dao.tenant.user_dao import UserDAO
     from src.config.config import config as live_config
     from src.models import constants
     assert constants.OPERATOR_TENANT_ID == OPS_TENANT == "nahoana" and "OPERATOR_TENANT_ID" not in live_config["PLATFORM"]
@@ -197,7 +197,7 @@ def check_optimistic_lock():
 
 def check_operator_entry():
     from src.config.config import config as live_config
-    from src.dao.user_dao import UserDAO
+    from src.dao.tenant.user_dao import UserDAO
     # the platform door and the console door both open a session in a tenant, as the support entry, SUPER_ADMIN
     status, body = call("POST", "/api/platform/tenants/gamma/enter", PLATFORM)
     assert status == 200 and body["data"]["read_only"] is False, body
@@ -416,8 +416,8 @@ def check_rotation_due():
 
 
 def seed_alpha_records():
-    from src.dao.category_dao import CategoryDAO
-    from src.models.category import Category
+    from src.dao.catalog.category_dao import CategoryDAO
+    from src.models.catalog.category import Category
     for tid in ("alpha", "beta"):
         with tenant_scope(TenantDAO.get_fresh(tid)):
             for n in range(3):
@@ -505,10 +505,10 @@ def check_offboarding():
     assert body["data"]["deleted"]["TenantApiKeys"] >= 2
     # alpha's records are gone, beta's are not, the registry row stays
     with tenant_scope(TenantDAO.get_fresh("beta")):
-        from src.dao.category_dao import CategoryDAO
+        from src.dao.catalog.category_dao import CategoryDAO
         assert len(CategoryDAO.scan()) == 3, "beta untouched"
     from src.services.dynamodb_service import _all_pages, get_table
-    from src.models.category import Category
+    from src.models.catalog.category import Category
     with tenant_scope(TenantDAO.get_fresh("alpha")):
         from src.services.dynamodb_service import _tenant_key_condition
         assert _all_pages(get_table(Category).query, KeyConditionExpression=_tenant_key_condition()) == []

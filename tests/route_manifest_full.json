@@ -101,6 +101,7 @@
     "GET /api/markets/<field>/<value>"
   ],
   "deletes": {
+    "DELETE /api/users/<user_id>": "soft",
     "DELETE /api/categories/delete/<category_id>": "soft",
     "DELETE /api/categories/bulk-delete": "soft",
     "DELETE /api/categories/purge/<category_id>": "hard",

@@ -176,7 +176,7 @@ quantity_on_hand: int | None = None     # null when track_inventory is false; de
 low_stock_threshold: int | None = None
 ```
 
-**New table/model**, e.g. `src/models/stock_movement.py`:
+**New table/model**, e.g. `src/models/inventory/stock_movement.py`:
 ```python
 class StockMovement:
     movement_id: str            # PK

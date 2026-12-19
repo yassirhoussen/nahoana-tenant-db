@@ -42,13 +42,13 @@ sys.path.insert(0, "scripts")
 import provision_tenant  # noqa: E402
 import tenant_keys  # noqa: E402
 
+from src.business_logic.tenant.db_setup import DbSetup  # noqa: E402
 from quart_app import app  # noqa: E402
 
-from src.dao.tenant_api_key_dao import TenantApiKeyDAO  # noqa: E402
-from src.dao.tenant_dao import TenantDAO  # noqa: E402
-from src.models.tenant_api_key import TenantApiKey  # noqa: E402
+from src.dao.tenant.tenant_api_key_dao import TenantApiKeyDAO  # noqa: E402
+from src.dao.tenant.tenant_dao import TenantDAO  # noqa: E402
+from src.models.tenant.tenant_api_key import TenantApiKey  # noqa: E402
 from src.services import cache  # noqa: E402
-from src.business_logic.db_setup import setup_all_tables  # noqa: E402
 from scripts.lib.tenant_key_file import read_keys  # noqa: E402
 
 TMP = tempfile.mkdtemp(prefix="provision-test-")
@@ -202,7 +202,7 @@ def check_second_tenant():
 
 
 def check_slugs():
-    from src.dao.tenant_slug_dao import TenantSlugDAO
+    from src.dao.tenant.tenant_slug_dao import TenantSlugDAO
 
     assert TenantDAO.get("alpha").slug == "alpha" and TenantSlugDAO.get("alpha").tenant_id == "alpha", "default slug = tenant id"
     assert TenantDAO.get("beta").slug == "beta"
@@ -374,7 +374,7 @@ def check_several_files_and_given_keys():
 
 if __name__ == "__main__":
     check_tables_required()
-    setup_all_tables()
+    DbSetup.setup_all_tables()
     check_new_tenant()
     check_existing_tenant()
     check_refusals()

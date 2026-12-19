@@ -296,12 +296,15 @@ class RouteRegistry:
 
     @classmethod
     def discover(cls, package: str = None) -> dict[str, Blueprint]:
-        """Import every module of the handlers package and return its Blueprints by name."""
+        """Import every module of the handlers package (and its subfolders) and return its Blueprints by name."""
         package = package or cls.HANDLERS_PACKAGE
         pkg = importlib.import_module(package)
         found: dict[str, Blueprint] = {}
-        for info in pkgutil.iter_modules(pkg.__path__):
-            module = importlib.import_module(f"{package}.{info.name}")
+        # walk_packages, not iter_modules: handlers live in subfolders (crud/, flow/, tenant/, platform/)
+        for info in pkgutil.walk_packages(pkg.__path__, prefix=f"{package}."):
+            if info.ispkg:
+                continue
+            module = importlib.import_module(info.name)
             for value in vars(module).values():
                 if isinstance(value, Blueprint):
                     existing = found.get(value.name)

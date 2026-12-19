@@ -43,22 +43,24 @@ from moto import mock_aws  # noqa: E402
 mock = mock_aws()
 mock.start()
 
+from src.business_logic.tenant.audit_view import AuditView  # noqa: E402
+from src.business_logic.tenant.auth_logic import AuthLogic  # noqa: E402
+from src.business_logic.tenant.db_setup import DbSetup  # noqa: E402
 from quart_app import app  # noqa: E402
 from src.config.config import config  # noqa: E402
-from src.dao.order_dao import OrderDAO  # noqa: E402
-from src.dao.staff_session_dao import StaffSessionDAO  # noqa: E402
-from src.dao.tenant_api_key_dao import TenantApiKeyDAO  # noqa: E402
-from src.dao.tenant_dao import TenantDAO  # noqa: E402
-from src.dao.tenant_slug_dao import TenantSlugDAO  # noqa: E402
-from src.dao.user_dao import UserDAO  # noqa: E402
+from src.dao.sales.order_dao import OrderDAO  # noqa: E402
+from src.dao.tenant.staff_session_dao import StaffSessionDAO  # noqa: E402
+from src.dao.tenant.tenant_api_key_dao import TenantApiKeyDAO  # noqa: E402
+from src.dao.tenant.tenant_dao import TenantDAO  # noqa: E402
+from src.dao.tenant.tenant_slug_dao import TenantSlugDAO  # noqa: E402
+from src.dao.tenant.user_dao import UserDAO  # noqa: E402
 from src.models import constants  # noqa: E402
 from src.models.constants import OrderStatus  # noqa: E402
-from src.models.order import Order, OrderItem  # noqa: E402
-from src.models.staff_session import StaffSession  # noqa: E402
-from src.models.tenant import Tenant, TenantStatus  # noqa: E402
-from src.models.tenant_settings import TenantSettings  # noqa: E402
+from src.models.sales.order import Order, OrderItem  # noqa: E402
+from src.models.tenant.staff_session import StaffSession  # noqa: E402
+from src.models.tenant.tenant import Tenant, TenantStatus  # noqa: E402
+from src.models.tenant.tenant_settings import TenantSettings  # noqa: E402
 from src.services import staff_email  # noqa: E402
-from src.business_logic.db_setup import setup_all_tables  # noqa: E402
 from src.utils.tenant_context import tenant_scope  # noqa: E402
 
 from src.core.api.nh_blueprint import NhBlueprint  # noqa: E402
@@ -138,7 +140,7 @@ def client_payload(first, email, phone):
 
 
 def setup():
-    assert not setup_all_tables()["errors"]
+    assert not DbSetup.setup_all_tables()["errors"]
     for tid in ("a", "b"):
         TenantDAO.create(Tenant(tenant_id=tid, name=f"Tenant {tid.upper()}", settings=TenantSettings.from_dict({"store": {
             "name": f"Tenant {tid.upper()}", "email": f"hello@{tid}.example.test", "phone": "+1-506-555-0100",
@@ -547,8 +549,7 @@ def check_tenants_endpoints():
 
 def check_username_reset():
     """Reset keyed by workspace + username; username rule; rules route; same-as-current; override routes."""
-    from src.business_logic import auth_logic
-    from src.dao.user_dao import UserDAO
+    from src.dao.tenant.user_dao import UserDAO
 
     def get_user(uid):
         with tenant_scope(TenantDAO.get("a")):
@@ -597,7 +598,7 @@ def check_username_reset():
     assert call("POST", "/api/users/reset-password", CONSOLE, {**bad, "reset_code": first})[0] == 400, "old code replaced"
 
     # A locked account may reset; the reset clears the lock and ends sessions.
-    for _ in range(auth_logic._cfg()["LOGIN_MAX_FAILURES"]):
+    for _ in range(AuthLogic._cfg()["LOGIN_MAX_FAILURES"]):
         login("a", "samepw", "wrong-password")
     assert login("a", "samepw")[0] == 401
     status, _ = call("POST", "/api/users/reset-password", CONSOLE, {**bad, "reset_code": second})
@@ -683,7 +684,7 @@ def check_audit_log():
     from datetime import timezone
     from urllib.parse import quote
 
-    from src.dao.audit_log_dao import AuditLog  # noqa: F401  (imported to prove the module loads)
+    from src.dao.tenant.audit_log_dao import AuditLog  # noqa: F401  (imported to prove the module loads)
 
     def iso(dt):
         return quote(dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
@@ -802,8 +803,7 @@ def check_audit_log():
     # Export: CSV, audited, spreadsheet formulas neutralised.
     headers = asyncio.run(_open("GET", f"/api/audit/events/export?{window(event_type='user_created')}", CONSOLE, token=super_t))
     assert headers[0] == 200 and "text/csv" in headers[2]["Content-Type"] and "attachment" in headers[2]["Content-Disposition"]
-    from src.handlers.audit_management import _csv_safe
-    assert _csv_safe("=1+1") == "'=1+1" and _csv_safe("ok") == "ok" and _csv_safe(None) == ""
+    assert AuditView.csv_safe("=1+1") == "'=1+1" and AuditView.csv_safe("ok") == "ok" and AuditView.csv_safe(None) == ""
     assert events(super_t, event_type="audit_export")
 
     # Nothing secret anywhere in the log.

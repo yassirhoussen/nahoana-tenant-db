@@ -34,6 +34,7 @@ See docs/HOWTO/HOWTO_CREATE_HANDLER.md, "Who is calling".
 """
 from dataclasses import dataclass
 from typing import Any, Optional
+from src.business_logic.tenant.user_logic import UserLogic
 
 
 
@@ -99,8 +100,7 @@ class Caller:
         return self.kind == CallerKind.ECOM_KEY
 
     def at_least(self, role: str) -> bool:
-        from src.business_logic.user_logic import rank
-        return self.is_staff and rank(self.role) >= rank(role)
+        return self.is_staff and UserLogic.rank(self.role) >= UserLogic.rank(role)
 
 
 def scope_of(caller_or_scope) -> Optional[str]:

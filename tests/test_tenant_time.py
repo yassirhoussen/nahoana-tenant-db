@@ -16,10 +16,10 @@ os.environ.setdefault("ROUTE_MANIFEST_PATH", "tests/route_manifest_full.json")
 os.environ.update(AWS_REGION="ca-central-1", AWS_DEFAULT_REGION="ca-central-1", AWS_ACCESS_KEY_ID="testing",
                   AWS_SECRET_ACCESS_KEY="testing", TABLE_PREFIX="nh_test_")
 
-from src.business_logic import market_logic  # noqa: E402
-from src.business_logic.order_logic import OrderLogic  # noqa: E402
-from src.models.tenant import Tenant  # noqa: E402
-from src.models.tenant_settings import TenantSettings  # noqa: E402
+from src.business_logic.catalog.market_logic import MarketLogic  # noqa: E402
+from src.business_logic.sales.order_logic import OrderLogic  # noqa: E402
+from src.models.tenant.tenant import Tenant  # noqa: E402
+from src.models.tenant.tenant_settings import TenantSettings  # noqa: E402
 from src.utils import tenant_time, utils  # noqa: E402
 from src.utils.tenant_context import tenant_scope  # noqa: E402
 
@@ -58,9 +58,9 @@ def check_cutoff():
     """Cutoff Friday 08:00 for Friday's market: past in Paris (08:30), not yet in Los Angeles (Thursday 23:30)."""
     friday = date(2027, 1, 15)
     with tenant_scope(tenant("Europe/Paris")):
-        assert market_logic.is_past_cutoff(friday, cutoff_day=4, cutoff_hour=8) is True
+        assert MarketLogic.is_past_cutoff(friday, cutoff_day=4, cutoff_hour=8) is True
     with tenant_scope(tenant("America/Los_Angeles")):
-        assert market_logic.is_past_cutoff(friday, cutoff_day=4, cutoff_hour=8) is False
+        assert MarketLogic.is_past_cutoff(friday, cutoff_day=4, cutoff_hour=8) is False
     print("PASS cutoff follows the tenant's zone, not the customer's")
 
 

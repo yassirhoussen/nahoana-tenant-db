@@ -34,9 +34,9 @@ def parse_args(argv=None):
 
 def backfill_tenant(tenant, apply):
     """Returns {"users", "created", "existing", "conflicts": [...], "emails_lowercased"} for one tenant."""
-    from src.dao.user_claim_dao import UserClaimDAO
-    from src.dao.user_dao import UserDAO
-    from src.models.user_claim import UserClaim
+    from src.dao.tenant.user_claim_dao import UserClaimDAO
+    from src.dao.tenant.user_dao import UserDAO
+    from src.models.tenant.user_claim import UserClaim
     from src.utils.tenant_context import tenant_scope
 
     planned = {}
@@ -80,7 +80,7 @@ def main(argv=None):
     load_dotenv(args.env_file, override=True)
 
     from src.config.config import config
-    from src.dao.tenant_dao import TenantDAO
+    from src.dao.tenant.tenant_dao import TenantDAO
 
     print(f"ENVIRONMENT {config.get('ENVIRONMENT')}, TABLE_PREFIX {config.get('TABLE_PREFIX')!r}, "
           f"region {config.get('AWS_REGION')}, {'APPLY' if args.apply else 'dry run'}")

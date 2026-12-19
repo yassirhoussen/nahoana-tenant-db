@@ -200,7 +200,7 @@ class ItemStatus:
 
 
 class StockMovementType:
-    """Why an option's stock changed (src/models/stock_movement.py). `sale` and `return` are written by order changes only."""
+    """Why an option's stock changed (src/models/inventory/stock_movement.py). `sale` and `return` are written by order changes only."""
     SALE = "sale"              # out, automatic: an order took it
     RETURN = "return"          # in, automatic: an order change or cancel gave it back
     RESTOCK = "restock"        # in, manual
@@ -220,7 +220,7 @@ class StockMovementType:
 
 
 class CountDecision:
-    """What staff decide for one discrepancy of a stock count (src/business_logic/stock_count_logic.py)."""
+    """What staff decide for one discrepancy of a stock count (src/business_logic/inventory/stock_count_logic.py)."""
     WRITE_OFF = "write_off"                  # short: accepted as shrinkage
     LOST = "lost"                            # short: lost
     DAMAGED = "damaged"                      # short: damaged, thrown away

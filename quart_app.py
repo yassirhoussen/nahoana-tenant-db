@@ -7,6 +7,10 @@ import logging
 import json
 from decimal import Decimal
 from mangum import Mangum
+from src.business_logic.tenant.auth_logic import AuthLogic
+from src.business_logic.tenant.db_setup import DbSetup
+from src.business_logic.tenant.platform_access import PlatformAccess
+from src.business_logic.tenant.user_logic import UserLogic
 
 if os.getenv("ENVIRONMENT", "development") == "development":
     from dotenv import load_dotenv
@@ -28,17 +32,14 @@ class DecimalEncoder(json.JSONEncoder):
 
 # import config file
 from src.config.config import config
-from src.dao.tenant_api_key_dao import TenantApiKeyDAO
-from src.dao.tenant_dao import TenantDAO
-from src.models.tenant_api_key import ApiKeyScope
-from src.business_logic import auth_logic
+from src.dao.tenant.tenant_api_key_dao import TenantApiKeyDAO
+from src.dao.tenant.tenant_dao import TenantDAO
+from src.models.tenant.tenant_api_key import ApiKeyScope
 from src.config.route_roles import CONSOLE_PUBLIC_ROUTES, LOGOUT_ROUTE, NON_STAFF_ROUTES, VERSIONS_ROUTE, min_role
-from src.business_logic.user_logic import rank
 from src.exceptions import AuthError
 from src.models.constants import ErrorCode
 from src.core.api.response import auth_error_response, error_response, success_response
 from src.core.api.api_lifecycle import ApiLifecycle
-from src.business_logic import platform_access
 from src.services import audit, metrics, rate_limit, structured_logging
 from src.core.api.error_mapper import install_error_mapper
 from src.core.api.route_registry import RouteRegistry
@@ -119,7 +120,7 @@ async def _authenticate_operator():
     """The caller must carry the bearer token of a signed-in Nahoana operator; sets `g.operator`. Returns an
     error response, or None when allowed."""
     try:
-        g.operator = platform_access.validate_operator(_bearer_token())
+        g.operator = PlatformAccess.validate_operator(_bearer_token())
     except AuthError as e:
         return await auth_error_response(e)
     g.api_scope = "platform"
@@ -206,7 +207,7 @@ async def check_api_key():
             g.api_scope = "console_public"  # the handler resolves the tenant from tenant_slug
             return
         try:
-            session, user, tenant = auth_logic.validate_access_token(_bearer_token())
+            session, user, tenant = AuthLogic.validate_access_token(_bearer_token())
         except AuthError as e:
             if (method, rule) == LOGOUT_ROUTE:  # logging out with a dead token is still a success
                 g.api_scope = "console_public"
@@ -221,7 +222,7 @@ async def check_api_key():
         spec = RouteRegistry.spec_for(method, rule, RouteRegistry.version_of(request.path))
         declared_role = spec.role if spec is not None else None
         required = None if (method, rule) in NON_STAFF_ROUTES else (declared_role or min_role(method, rule))
-        if required is None or rank(user.role) < rank(required):
+        if required is None or UserLogic.rank(user.role) < UserLogic.rank(required):
             logger.warning(f"Role {user.role} denied for {method} {request.path}")
             return await _forbidden(ErrorCode.ROLE_FORBIDDEN)
         g.api_scope = "admin"
@@ -305,7 +306,7 @@ async def clear_tenant(exc=None):
 # as listed in src/config/route_manifest.json.
 RouteRegistry.mount(app)
 
-# One place for errors raised under a route (AppError -> the standard response), and the API version
+# One place for errors raised under a route (NhBaseException -> the standard response), and the API version
 # lifecycle: Deprecation / Sunset headers, 410 for retired versions and routes, GET /api/versions.
 install_error_mapper(app)
 ApiLifecycle.install(app)
@@ -358,9 +359,8 @@ async def setup_platform_db():
     same tables, keyed by tenant_id). Platform key only; it only ever creates
     missing tables. Adding a tenant needs no table.
     """
-    from src.business_logic.db_setup import setup_all_tables
 
-    outcome = setup_all_tables()
+    outcome = DbSetup.setup_all_tables()
     failed = bool(outcome["errors"])
     data = {"tables": outcome["results"], "errors": outcome["errors"]}
     if failed:
@@ -371,6 +371,14 @@ async def setup_platform_db():
 
 # prod
 handler = Mangum(app)
+
+# In Lambda, build the DynamoDB resource while the function initialises rather than on the first request: the init phase runs
+# with full CPU and is not part of any caller's latency, and creating the resource (loading botocore's service model) costs
+# ~150 ms. Outside Lambda (tests, local) it stays lazy, so a mock or a local endpoint set up after import still applies.
+if os.environ.get("AWS_LAMBDA_FUNCTION_NAME"):
+    from src.services.dynamodb_service import get_dynamodb
+    get_dynamodb()
+
 
 if __name__ == "__main__":
     app.run(port=5001, host="localhost", debug=True)

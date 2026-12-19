@@ -17,7 +17,7 @@ use `tests/route_manifest_full.json` (everything mounted) so they keep covering 
 
 ## The handler
 
-`src/handlers/category_management.py`: `CategoryHandler(BaseHandler)` with `CategoryIn` / `CategoryPatch` /
+`src/handlers/crud/category_management.py`: `CategoryHandler(BaseHandler)` with `CategoryIn` / `CategoryPatch` /
 `CategoryOut` schemas, `searchable = (name, description)`, `filters = (status,)`, `sortable = (sort_order, name,
 status)`, `lookups = {"name": Lookup(index="NameIndex", unique=True)}`, `ecom_verbs = ("list",)`.
 

@@ -2,7 +2,7 @@
 
 Handler pass, 2026-12-14. Tests: `tests/test_items_handler.py`. Postman: `postman/nahoana-tenant-db.items.collection.json`.
 
-`src/handlers/item_management.py` is `ItemHandler(BaseHandler)`; rules in `src/business_logic/item_logic.py`.
+`src/handlers/crud/item_management.py` is `ItemHandler(BaseHandler)`; rules in `src/business_logic/catalog/item_logic.py`.
 
 - Standard verbs: `list`, `get`, `create`, `update`, `delete` (soft), `bulk_create`, `bulk_update`.
 - Lookups: `sku` (unique, `SkuIndex`), `category_id` (`CategoryIndex`), `status`. `GET /list/category/<value>` is an

@@ -21,12 +21,12 @@ os.environ.update(ENVIRONMENT="development", AWS_ACCESS_KEY_ID="x", AWS_SECRET_A
 
 from botocore.awsrequest import AWSResponse
 
-from src.business_logic import payment_logic as pl
-from src.dao import payment_dao as pd
-from src.models.payment import Payment
-from src.models.payment_claim import PaymentClaim
+from src.business_logic.sales import payment_logic as pl
+from src.dao.sales import payment_dao as pd
+from src.models.sales.payment import Payment
+from src.models.sales.payment_claim import PaymentClaim
 from src.services import dynamodb_service as ds
-from src.models.tenant import Tenant
+from src.models.tenant.tenant import Tenant
 from src.utils.tenant_context import tenant_scope
 
 # Every check runs as one tenant: tenant tables need a tenant context.

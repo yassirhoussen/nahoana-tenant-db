@@ -15,7 +15,7 @@ import re
 from datetime import datetime, timedelta, timezone
 
 from src.config.config import config
-from src.models.audit_event import AuditChange, AuditEvent, PlatformAuditEvent
+from src.models.tenant.audit_event import AuditChange, AuditEvent, PlatformAuditEvent
 from src.models.constants import UserRole
 
 logger = logging.getLogger(__name__)

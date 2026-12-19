@@ -22,7 +22,7 @@ os.environ.update(ENVIRONMENT="production", AWS_REGION="ca-central-1", AWS_DEFAU
 from quart import Blueprint, Quart  # noqa: E402
 
 from src.exceptions import (  # noqa: E402
-    AppError, AuthError, Conflict, Forbidden, Gone, NotFound, RateLimited, RouteManifestError, RuleViolation,
+    NhBaseException, AuthError, Conflict, Forbidden, Gone, NotFound, RateLimited, RouteManifestError, RuleViolation,
     UserRuleError, ValidationFailed,
 )
 from src.core.api.api_lifecycle import ApiLifecycle  # noqa: E402
@@ -84,7 +84,7 @@ def build_app(manifest=MANIFEST):
                "rate": RateLimited("Slow down", retry_after=42), "validation": ValidationFailed("Bad", data={"errors": [1]}),
                "forbidden": Forbidden(), "rule": RuleViolation("Rule"), "gone": Gone("Gone"),
                "auth": AuthError("Session expired", 401, "SESSION_EXPIRED"), "user_rule": UserRuleError("Weak"),
-               "plain": AppError("Server side", 500), "unexpected": RuntimeError("secret detail")}[kind]
+               "plain": NhBaseException("Server side", 500), "unexpected": RuntimeError("secret detail")}[kind]
 
     @app.route("/api/health")
     async def health():
@@ -123,11 +123,11 @@ def check_error_mapper():
     logging.disable(logging.CRITICAL)
     try:
         status, body, _ = get(app, "/boom/plain")
-        assert status == 500 and body["message"] == "Server side", "an AppError with status 500 is still an AppError response"
+        assert status == 500 and body["message"] == "Server side", "an NhBaseException with status 500 is still an NhBaseException response"
     finally:
         logging.disable(logging.NOTSET)
-    assert issubclass(AuthError, AppError) and issubclass(UserRuleError, AuthError)
-    print("PASS error mapper: every AppError becomes the standard response (status, error_code, data, Retry-After)")
+    assert issubclass(AuthError, NhBaseException) and issubclass(UserRuleError, AuthError)
+    print("PASS error mapper: every NhBaseException becomes the standard response (status, error_code, data, Retry-After)")
 
 
 def check_headers_by_version():

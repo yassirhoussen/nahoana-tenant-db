@@ -1,5 +1,5 @@
 """
-Reports (src/handlers/analytics.py + src/business_logic/analytics_logic.py), against the REAL route manifest. Offline, on moto:
+Reports (src/handlers/analytics.py + src/business_logic/reporting/analytics_logic.py), against the REAL route manifest. Offline, on moto:
 
     python3 tests/test_analytics_handler.py
 
@@ -28,19 +28,18 @@ from moto import mock_aws  # noqa: E402
 mock = mock_aws()
 mock.start()
 
+from src.business_logic.tenant.db_setup import DbSetup  # noqa: E402
 from quart_app import app  # noqa: E402
 from src.config.config import config  # noqa: E402
-from src.dao import base_dao  # noqa: E402
-from src.dao.tenant_api_key_dao import TenantApiKeyDAO  # noqa: E402
-from src.dao.tenant_dao import TenantDAO  # noqa: E402
-from src.dao.tenant_slug_dao import TenantSlugDAO  # noqa: E402
+from src.core import base_dao  # noqa: E402
+from src.dao.tenant.tenant_api_key_dao import TenantApiKeyDAO  # noqa: E402
+from src.dao.tenant.tenant_dao import TenantDAO  # noqa: E402
+from src.dao.tenant.tenant_slug_dao import TenantSlugDAO  # noqa: E402
 from src.exceptions import RouteManifestError  # noqa: E402
-from src.models.tenant import Tenant  # noqa: E402
-from src.models.tenant_settings import TenantSettings  # noqa: E402
-from src.business_logic import invoice_logic  # noqa: E402
+from src.models.tenant.tenant import Tenant  # noqa: E402
+from src.models.tenant.tenant_settings import TenantSettings  # noqa: E402
 from src.services import cache as cache_module, staff_email  # noqa: E402
 from src.services.active_sessions import ActiveSessions  # noqa: E402
-from src.business_logic.db_setup import setup_all_tables  # noqa: E402
 from src.core.api.route_registry import RouteRegistry  # noqa: E402
 from src.utils.tenant_context import tenant_scope  # noqa: E402
 
@@ -87,7 +86,7 @@ def last_code(pattern):
 
 
 def setup():
-    assert not setup_all_tables()["errors"]
+    assert not DbSetup.setup_all_tables()["errors"]
     for tid in ("a", "b"):
         TenantDAO.create(Tenant(tenant_id=tid, name=f"Tenant {tid.upper()}", settings=TenantSettings.from_dict({"tax": {"rate": "0.15"}, "store": {
             "name": f"Tenant {tid.upper()}", "email": f"hello@{tid}.example.test", "phone": "+1-506-555-0100",
@@ -114,12 +113,12 @@ def session_for(tenant, username, role):
 
 # ------------------------------------------------------------------------------------------------ seeding
 
-from src.dao.client_dao import ClientDAO  # noqa: E402
-from src.dao.invoice_dao import InvoiceDAO  # noqa: E402
-from src.dao.item_dao import ItemDAO  # noqa: E402
-from src.dao.order_dao import OrderDAO  # noqa: E402
-from src.models.client import Client  # noqa: E402
-from src.models.item import Item  # noqa: E402
+from src.dao.customer.client_dao import ClientDAO  # noqa: E402
+from src.dao.sales.invoice_dao import InvoiceDAO  # noqa: E402
+from src.dao.catalog.item_dao import ItemDAO  # noqa: E402
+from src.dao.sales.order_dao import OrderDAO  # noqa: E402
+from src.models.customer.client import Client  # noqa: E402
+from src.models.catalog.item import Item  # noqa: E402
 
 ADDR = {"civic_number": "1", "street_name": "A St", "town": "B", "province": "NB", "postal_code": "E1E 1E1", "country": "Canada"}
 
@@ -220,8 +219,8 @@ def check_reports():
     assert call("GET", "/api/stats/revenue", A)[0] == 400 and call("GET", "/api/stats/revenue?period=hourly", A)[0] == 400
     # sources and markets
     with tenant_scope(TenantDAO.get("a")):
-        from src.dao.payment_dao import PaymentDAO
-        from src.models.payment import Payment
+        from src.dao.sales.payment_dao import PaymentDAO
+        from src.models.sales.payment import Payment
         PaymentDAO.save(Payment(order_id=o1, payment_type="Cash", transaction_number="c1", total=40, invoice_id=inv1.invoice_id, payment_source="Cash", status="Completed", payment_stage="Full"))
         PaymentDAO.save(Payment(order_id=o1, payment_type="Cash", transaction_number="c2", total=-40, invoice_id=inv1.invoice_id, payment_source="Cash", status="Completed", payment_stage="Refund"))
     sources = {s["source"]: s["amount"] for s in call("GET", "/api/stats/revenue-by-source", A)[1]["data"]}

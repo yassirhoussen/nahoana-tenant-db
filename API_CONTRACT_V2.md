@@ -1,6 +1,6 @@
 # API_CONTRACT_V2: nahoana-tenant-db
 
-**Document version: `V2-0.0.5`** (2026-12-18). Source of truth for the HTTP API of `nahoana-tenant-db`, for its two consumers: the shared admin console (`nahoana-tenant-admin`) and the storefront back end (`nahoana-core-front`).
+**Document version: `V2-0.0.6`** (2026-12-18). Source of truth for the HTTP API of `nahoana-tenant-db`, for its two consumers: the shared admin console (`nahoana-tenant-admin`) and the storefront back end (`nahoana-core-front`).
 
 How this document is made: everything under "Resource reference" (every route, who may call it, request bodies field by field, query parameters, the shape of a record, a recorded request and answer) is **generated from the code** by `scripts/build_contract.py`, and `tests/test_api_contract_v2.py` fails when the file is out of date. Only this overview, the per-resource notes (`docs/contract_v2/notes/`) and the appendix are hand-written. If you find a difference between this file and the running API, it is a bug in the code or in this file: report it with the `X-Request-Id` of the call.
 
@@ -18,6 +18,7 @@ Every change to the API or to this file adds one row below, in the same commit.
 
 | Version | Date | Author | Summary |
 |---|---|---|---|
+| V2-0.0.6 | 2026-12-18 | Romy Lai (yha) | **Every handler is now declared; no plain Quart blueprint is left.** `/api/users`, `/api/tenants`, `/api/audit` and `/api/platform/...` (tenants and audit) now declare their routes and request bodies, so the reference lists each body field with its type and limits and an operation id per route. **Changed:** a bad body on a users, sign-in or platform route is `400 VALIDATION_FAILED` with `data.errors[]` (it was a hand-written message such as "Field(s) not accepted by this route"); an empty body on an optional-body platform route (`suspend`, `offboard`, `enter`, key `revoke`) is still accepted. `/api/users` answers the same URLs, roles and success shapes; `GET /api/users/<field>/<value>` (field `user_id`) is new, the same view as `/id/<user_id>`; the bulk answers carry `errors[]` (and `etags`) always. Routes, roles and the platform and console key rules are unchanged. |
 | V2-0.0.5 | 2026-12-18 | Romy Lai (yha) | **Review fixes, text only.** Section 8 now carries the whole feature-flag reference inline (no outside file needed); the two consumers are named (`nahoana-tenant-admin`, `nahoana-core-front`); section 4 explains the `{{variable}}` placeholders in examples; new section 10.6 summarises the four operations features. No behaviour change. Also: the changelog now says `PATCH /api/orders/bulk-status` (V2-0.0.3 and V2-0.0.4 said `PUT`); a list of the routes that accept several verbs and which one to use (section 4); section 4 states that a route the key may not call is `403`, not `404`; the V2-0.0.1 route count is frozen at 297; versioning rule for the `0.0.x` series (document control). |
 | V2-0.0.4 | 2026-12-18 | Romy Lai (yha) | **Feature flags for the operations features.** Two new tenant features, both off by default: `bulk_order_status` gates `PATCH /api/orders/bulk-status`; `market_hours` gates both `/api/markets/<id>/hours` routes (the storefront read too). Off: `403 FEATURE_DISABLED`. `order_board` (prep queue) and `waitlist` were already gated. `GET /api/tenants/current` and the settings `features` object list the two new flags. |
 | V2-0.0.3 | 2026-12-18 | Romy Lai (yha) | **Four operations features.** `PATCH /api/orders/bulk-status` (one status for up to 100 orders, partial success). Prep queue, feature `order_board`: `GET /api/orders/prep-queue`, `PATCH /api/orders/<id>/prep-status`; orders gain `prep_status`. Market opening hours: `GET` / `PUT /api/markets/<id>/hours`; markets gain `weekly_hours` (read-only on create and update). Waitlist, new feature `waitlist`: `POST` / `GET /api/items/<id>/waitlist`, `POST /api/items/<id>/restock-notify`; new `Waitlist` table (run `POST /api/platform/setup-db`). New audit type `order_prep_status_changed`. No existing field changed. |
@@ -264,7 +265,6 @@ All four are `403 FEATURE_DISABLED` while their flag is off (section 8). Request
 - The order record's override history field is spelled **`ovverride`** (sic) in answers. It is part of the stored shape; do not rely on a corrected spelling until a MAJOR change says so.
 - Several record fields in answers are declared as free JSON (`any JSON` in the reference tables) because the record carries nested structures; the recorded example under each route shows the real shape.
 - `GET /api/stats/...` report routes validate their date filters but have no typed record; see the Analytics notes.
-- Old-style routes under `/api/users` validate by hand rather than through a declared schema, so their body tables in the reference are empty; the notes under "Staff users" list their fields.
 
 ---
 
@@ -274,7 +274,7 @@ Generated from the code by `scripts/build_contract.py`. Resources, in order: [St
 
 ## Staff users, login and sessions
 
-**Routes with no declared schema.** The sign-in and account routes below validate their bodies by hand, so their field tables in the reference are empty. The fields they read (anything else is `400` "Field(s) not accepted by this route"):
+**Request bodies.** Every `/api/users` route declares its body, so the field tables in the reference list each field with its type and limits. A missing required field, a wrong type, a value outside an enum or an unknown field is `400 VALIDATION_FAILED` with `data.errors[]` (section 4). Business rules (rank, last admin, taken email or username, password strength) are answered with their own `error_code`. What each route reads:
 
 | Route | Body |
 |---|---|
@@ -295,9 +295,120 @@ Generated from the code by `scripts/build_contract.py`. Resources, in order: [St
 
 Mounted at `/api/users` (`/api/v1/users` is the same route).
 
+### GET `/api/users/<field>/<value>`
+
+The one read route. `field` and `value` come from the URL, or are fixed by an alias; `/list` is the
+alias with neither: every record, through the same filters, order and paging.
+
+- **Who can call it:** tenant admin key, or console key + staff bearer token (role >= VIEWER).
+- **Same view also at:** `/api/users/id/<value>`, `/api/users/list`
+- **Operation id:** `users.find`
+
+**Query parameters**
+
+| Parameter | Meaning |
+|---|---|
+| `limit` | page size (default and maximum from the tenant's pagination settings) |
+| `cursor` | opaque `next_cursor` of the previous page |
+| `q` | case-insensitive text search over `username`, `email`, `firstname`, `lastname` |
+| `status` | exact-match filter on `status` |
+| `role` | exact-match filter on the user's role |
+| `exact` | `true`: an exact match on the looked-up value instead of a contains match (`1`, `true`, `yes`) |
+
+**Record in the answer (`data`)**
+
+| Field | Type |
+|---|---|
+| `user_id` | string |
+| `tenant_id` | string |
+| `username` | string |
+| `email` | string |
+| `phone` | string |
+| `firstname` | string |
+| `lastname` | string |
+| `client_id` | string |
+| `role` | string |
+| `status` | string |
+| `mfa` | string |
+| `created_at` | any JSON |
+| `updated_at` | any JSON |
+| `otp_expiry` | any JSON |
+| `last_login_at` | any JSON |
+| `last_failed_login_at` | any JSON |
+| `failed_login_count` | any JSON |
+| `locked_until` | any JSON |
+| `locked` | any JSON |
+
+**Example** (`200`): `GET /api/users/id/{{user_id}}`
+
+Answer:
+
+```json
+{
+  "data": {
+    "client_id": "",
+    "created_at": "2026-12-16T02:02:26.160642",
+    "email": "pm1797400946062@postman.example.test",
+    "failed_login_count": 0,
+    "firstname": "",
+    "last_failed_login_at": null,
+    "last_login_at": null,
+    "lastname": "",
+    "locked": false,
+    "locked_until": null,
+    "mfa": "none",
+    "otp_expiry": null,
+    "phone": "",
+    "role": "VIEWER",
+    "status": "active",
+    "tenant_id": "a",
+    "updated_at": "2026-12-16T02:02:26.160649",
+    "user_id": "users_87e21f149b91",
+    "username": "pm1797400946062"
+  },
+  "message": "User found"
+}
+```
+
+**Example error** (`404`): `GET /api/users/id/users_missing`
+
+Answer:
+
+```json
+{
+  "data": null,
+  "message": "User not found"
+}
+```
+
 ### DELETE `/api/users/<user_id>`
 
 - **Who can call it:** tenant admin key, or console key + staff bearer token (role >= ADMIN).
+- **Operation id:** `users.delete`
+
+**Record in the answer (`data`)**
+
+| Field | Type |
+|---|---|
+| `user_id` | string |
+| `tenant_id` | string |
+| `username` | string |
+| `email` | string |
+| `phone` | string |
+| `firstname` | string |
+| `lastname` | string |
+| `client_id` | string |
+| `role` | string |
+| `status` | string |
+| `mfa` | string |
+| `created_at` | any JSON |
+| `updated_at` | any JSON |
+| `otp_expiry` | any JSON |
+| `last_login_at` | any JSON |
+| `last_failed_login_at` | any JSON |
+| `failed_login_count` | any JSON |
+| `locked_until` | any JSON |
+| `locked` | any JSON |
 
 **Example** (`200`): `DELETE /api/users/{{user_id}}`
 
@@ -326,10 +437,18 @@ Answer:
 ### PUT `/api/users/<user_id>/grant-admin`
 
 - **Who can call it:** tenant admin key, or console key + staff bearer token (role >= ADMIN).
+- **Operation id:** `users.grant_admin`
 
 ### PUT `/api/users/<user_id>/mfa`
 
 - **Who can call it:** tenant admin key, or console key + staff bearer token (role >= ADMIN).
+- **Operation id:** `users.set_mfa`
+
+**Body (`UserMfaChange`)**
+
+| Field | Type | Required | Default | Rules |
+|---|---|---|---|---|
+| `mfa` | string (enum) | yes |  | one of `none`, `email`, `sms`, `push`, `otp` |
 
 **Example** (`200`): `PUT /api/users/{{user_id}}/mfa`
 
@@ -373,12 +492,14 @@ Answer:
 ### PUT `/api/users/<user_id>/revoke-admin`
 
 - **Who can call it:** tenant admin key, or console key + staff bearer token (role >= ADMIN).
+- **Operation id:** `users.revoke_admin`
 
 ### POST `/api/users/<user_id>/revoke-sessions`
 
 End every live session of a user (ADMIN+, rank rule).
 
 - **Who can call it:** tenant admin key, or console key + staff bearer token (role >= ADMIN).
+- **Operation id:** `users.revoke_sessions`
 
 **Example** (`200`): `POST /api/users/{{user_id}}/revoke-sessions`
 
@@ -397,6 +518,13 @@ Answer:
 ### PUT `/api/users/<user_id>/role`
 
 - **Who can call it:** tenant admin key, or console key + staff bearer token (role >= ADMIN).
+- **Operation id:** `users.set_role`
+
+**Body (`UserRoleChange`)**
+
+| Field | Type | Required | Default | Rules |
+|---|---|---|---|---|
+| `role` | string (enum) | yes |  | one of `VIEWER`, `MANAGER`, `ADMIN`, `SUPER_ADMIN` |
 
 **Example** (`200`): `PUT /api/users/{{user_id}}/role`
 
@@ -440,6 +568,13 @@ Answer:
 ### PUT `/api/users/<user_id>/status`
 
 - **Who can call it:** tenant admin key, or console key + staff bearer token (role >= ADMIN).
+- **Operation id:** `users.set_status`
+
+**Body (`UserStatusChange`)**
+
+| Field | Type | Required | Default | Rules |
+|---|---|---|---|---|
+| `status` | string (enum) | yes |  | one of `active`, `inactive`, `suspended`, `deleted` |
 
 **Example** (`200`): `PUT /api/users/{{user_id}}/status`
 
@@ -485,6 +620,7 @@ Answer:
 Clear a locked-out user's login lock and failed-login counters (ADMIN+, rank rule).
 
 - **Who can call it:** tenant admin key, or console key + staff bearer token (role >= ADMIN).
+- **Operation id:** `users.unlock`
 
 **Example** (`200`): `POST /api/users/{{user_id}}/unlock`
 
@@ -520,21 +656,88 @@ Answer:
 ### POST `/api/users/bulk-create`
 
 - **Who can call it:** tenant admin key, or console key + staff bearer token (role >= ADMIN).
+- **Operation id:** `users.bulk_create`
+
+**Body: one object, or a list of objects, each:**
+
+| Field | Type | Required | Default | Rules |
+|---|---|---|---|---|
+| `firstname` | string | no |  | max 100 chars |
+| `lastname` | string | no |  | max 100 chars |
+| `first_name` | string | no |  | max 100 chars |
+| `last_name` | string | no |  | max 100 chars |
+| `email` | string | yes |  | max 254 chars; not blank |
+| `phone` | string | no |  | max 40 chars |
+| `username` | string | yes |  | not blank |
+| `role` | string (enum) | no |  | one of `VIEWER`, `MANAGER`, `ADMIN`, `SUPER_ADMIN` |
+| `status` | string (enum) | no |  | one of `active`, `inactive`, `suspended`, `deleted` |
+| `mfa` | string (enum) | no |  | one of `none`, `email`, `sms`, `push`, `otp` |
+| `client_id` | string | no |  | max 100 chars |
 
 ### PUT `/api/users/bulk-update`
 
 - **Who can call it:** tenant admin key, or console key + staff bearer token (role >= ADMIN).
+- **Operation id:** `users.bulk_update`
+
+**Body: one object, or a list of objects, each (carries the key; optional `if_match`):**
+
+| Field | Type | Required | Default | Rules |
+|---|---|---|---|---|
+| `firstname` | string | no |  | max 100 chars |
+| `lastname` | string | no |  | max 100 chars |
+| `first_name` | string | no |  | max 100 chars |
+| `last_name` | string | no |  | max 100 chars |
+| `email` | string | no |  | max 254 chars |
+| `phone` | string | no |  | max 40 chars |
+| `user_id` | string | no |  |  |
+| `role` | string (enum) | no |  | one of `VIEWER`, `MANAGER`, `ADMIN`, `SUPER_ADMIN` |
+| `status` | string (enum) | no |  | one of `active`, `inactive`, `suspended`, `deleted` |
+| `mfa` | string (enum) | no |  | one of `none`, `email`, `sms`, `push`, `otp` |
 
 ### POST `/api/users/create`
 
-Create a user. Only username, email, firstname/first_name,
-lastname/last_name, phone, role, status, mfa and client_id are read; the
-user ID is generated and no password is accepted (a set-password link is
-emailed). An email that belongs to a deleted account reactivates that
-account (200) instead of creating a new one (201). Role defaults to VIEWER.
-Email and username are unique inside the tenant (EMAIL_TAKEN / USERNAME_TAKEN).
-
 - **Who can call it:** tenant admin key, or console key + staff bearer token (role >= ADMIN).
+- **Operation id:** `users.create`
+
+**Body**
+
+| Field | Type | Required | Default | Rules |
+|---|---|---|---|---|
+| `firstname` | string | no |  | max 100 chars |
+| `lastname` | string | no |  | max 100 chars |
+| `first_name` | string | no |  | max 100 chars |
+| `last_name` | string | no |  | max 100 chars |
+| `email` | string | yes |  | max 254 chars; not blank |
+| `phone` | string | no |  | max 40 chars |
+| `username` | string | yes |  | not blank |
+| `role` | string (enum) | no |  | one of `VIEWER`, `MANAGER`, `ADMIN`, `SUPER_ADMIN` |
+| `status` | string (enum) | no |  | one of `active`, `inactive`, `suspended`, `deleted` |
+| `mfa` | string (enum) | no |  | one of `none`, `email`, `sms`, `push`, `otp` |
+| `client_id` | string | no |  | max 100 chars |
+
+**Record in the answer (`data`)**
+
+| Field | Type |
+|---|---|
+| `user_id` | string |
+| `tenant_id` | string |
+| `username` | string |
+| `email` | string |
+| `phone` | string |
+| `firstname` | string |
+| `lastname` | string |
+| `client_id` | string |
+| `role` | string |
+| `status` | string |
+| `mfa` | string |
+| `created_at` | any JSON |
+| `updated_at` | any JSON |
+| `otp_expiry` | any JSON |
+| `last_login_at` | any JSON |
+| `last_failed_login_at` | any JSON |
+| `failed_login_count` | any JSON |
+| `locked_until` | any JSON |
+| `locked` | any JSON |
 
 **Example** (`201`): `POST /api/users/create`
 
@@ -598,6 +801,14 @@ Answer:
 ### POST `/api/users/forgot-password`
 
 - **Who can call it:** console key (no session).
+- **Operation id:** `users.forgot_password`
+
+**Body (`ForgotPassword`)**
+
+| Field | Type | Required | Default | Rules |
+|---|---|---|---|---|
+| `tenant_slug` | string | yes |  | max 100 chars; not blank |
+| `username` | string | yes |  | max 200 chars; not blank |
 
 **Example** (`200`): `POST /api/users/forgot-password`
 
@@ -619,107 +830,18 @@ Answer:
 }
 ```
 
-### GET `/api/users/id/<user_id>`
-
-- **Who can call it:** tenant admin key, or console key + staff bearer token (role >= VIEWER).
-
-**Example** (`200`): `GET /api/users/id/{{user_id}}`
-
-Answer:
-
-```json
-{
-  "data": {
-    "client_id": "",
-    "created_at": "2026-12-16T02:02:26.160642",
-    "email": "pm1797400946062@postman.example.test",
-    "failed_login_count": 0,
-    "firstname": "",
-    "last_failed_login_at": null,
-    "last_login_at": null,
-    "lastname": "",
-    "locked": false,
-    "locked_until": null,
-    "mfa": "none",
-    "otp_expiry": null,
-    "phone": "",
-    "role": "VIEWER",
-    "status": "active",
-    "tenant_id": "a",
-    "updated_at": "2026-12-16T02:02:26.160649",
-    "user_id": "users_87e21f149b91",
-    "username": "pm1797400946062"
-  },
-  "message": "User found"
-}
-```
-
-**Example error** (`404`): `GET /api/users/id/users_missing`
-
-Answer:
-
-```json
-{
-  "data": null,
-  "message": "User not found"
-}
-```
-
-### GET `/api/users/list`
-
-- **Who can call it:** tenant admin key, or console key + staff bearer token (role >= ADMIN).
-
-**Query parameters**
-
-| Parameter | Meaning |
-|---|---|
-| `q` | see the route description |
-| `status` | exact-match filter on `status` |
-| `role` | exact-match filter on the user's role |
-
-**Example** (`200`): `GET /api/users/list`
-
-Answer:
-
-```json
-{
-  "data": [
-    {
-      "client_id": "",
-      "created_at": "2026-12-16T02:02:26.160642",
-      "email": "pm1797400946062@postman.example.test",
-      "failed_login_count": 0,
-      "firstname": "",
-      "last_failed_login_at": null,
-      "last_login_at": null,
-      "lastname": "",
-      "locked": false,
-      "locked_until": null,
-      "mfa": "none",
-      "otp_expiry": null,
-      "phone": "",
-      "role": "VIEWER",
-      "status": "active",
-      "tenant_id": "a",
-      "updated_at": "2026-12-16T02:02:26.160649",
-      "user_id": "users_87e21f149b91",
-      "username": "pm1797400946062"
-    },
-    "..."
-  ],
-  "message": "Users retrieved successfully",
-  "pagination": {
-    "cursor": null,
-    "has_more": false,
-    "limit": 5,
-    "next_cursor": null
-  }
-}
-```
-
 ### POST `/api/users/login`
 
 - **Who can call it:** console key (no session).
+- **Operation id:** `users.login`
+
+**Body (`Login`)**
+
+| Field | Type | Required | Default | Rules |
+|---|---|---|---|---|
+| `tenant_slug` | string | yes |  | max 100 chars; not blank |
+| `username` | string | yes |  | max 200 chars; not blank |
+| `password` | string | yes |  | max 1024 chars; not blank |
 
 **Example** (`200`): `POST /api/users/login`
 
@@ -798,6 +920,7 @@ Answer:
 End this session. Idempotent: a missing, expired or already-ended token still answers 200.
 
 - **Who can call it:** console key + bearer token (a dead token still succeeds).
+- **Operation id:** `users.logout`
 
 **Example** (`200`): `POST /api/users/logout`
 
@@ -815,6 +938,7 @@ Answer:
 The password rules (lengths and reason codes), so pre-login forms need not copy the numbers.
 
 - **Who can call it:** console key (no session).
+- **Operation id:** `users.password_rules`
 
 **Example** (`200`): `GET /api/users/password-rules`
 
@@ -837,16 +961,37 @@ Answer:
 ### POST `/api/users/resend-otp`
 
 - **Who can call it:** console key (no session).
+- **Operation id:** `users.resend_otp`
+
+**Body (`ResendOtp`)**
+
+| Field | Type | Required | Default | Rules |
+|---|---|---|---|---|
+| `challenge_token` | string | yes |  | max 1024 chars; not blank |
 
 ### POST `/api/users/reset-password`
 
 - **Who can call it:** console key (no session).
+- **Operation id:** `users.reset_password`
+
+**Body (`ResetPassword`)**
+
+| Field | Type | Required | Default | Rules |
+|---|---|---|---|---|
+| `tenant_slug` | string | yes |  | max 100 chars; not blank |
+| `username` | string | yes |  | max 200 chars; not blank |
+| `reset_code` | string | yes |  | max 1024 chars; not blank |
+| `new_password` | string | no |  | max 1024 chars; not blank |
+| `confirm_password` | string | no |  | max 1024 chars; not blank |
+| `password` | string | no |  | max 1024 chars; not blank |
+| `confirmPassword` | string | no |  | max 1024 chars; not blank |
 
 ### POST `/api/users/token/refresh`
 
 Extend the session when within the refresh window; never past the absolute cap.
 
 - **Who can call it:** console key + staff bearer token.
+- **Operation id:** `users.refresh_token`
 
 **Example** (`200`): `POST /api/users/token/refresh`
 
@@ -866,12 +1011,54 @@ Answer:
 Change the signed-in user's own password. Their other sessions end.
 
 - **Who can call it:** console key + staff bearer token.
+- **Operation id:** `users.update_password`
+
+**Body (`UpdatePassword`)**
+
+| Field | Type | Required | Default | Rules |
+|---|---|---|---|---|
+| `current_password` | string | yes |  | max 1024 chars; not blank |
+| `new_password` | string | yes |  | max 1024 chars; not blank |
 
 ### PUT `/api/users/update/<user_id>`
 
-Profile fields only: first_name/firstname, last_name/lastname, email, phone.
-
 - **Who can call it:** tenant admin key, or console key + staff bearer token (role >= VIEWER).
+- **Operation id:** `users.update`
+
+**Body (partial: send only what changes)**
+
+| Field | Type | Required | Default | Rules |
+|---|---|---|---|---|
+| `firstname` | string | no |  | max 100 chars |
+| `lastname` | string | no |  | max 100 chars |
+| `first_name` | string | no |  | max 100 chars |
+| `last_name` | string | no |  | max 100 chars |
+| `email` | string | no |  | max 254 chars |
+| `phone` | string | no |  | max 40 chars |
+
+**Record in the answer (`data`)**
+
+| Field | Type |
+|---|---|
+| `user_id` | string |
+| `tenant_id` | string |
+| `username` | string |
+| `email` | string |
+| `phone` | string |
+| `firstname` | string |
+| `lastname` | string |
+| `client_id` | string |
+| `role` | string |
+| `status` | string |
+| `mfa` | string |
+| `created_at` | any JSON |
+| `updated_at` | any JSON |
+| `otp_expiry` | any JSON |
+| `last_login_at` | any JSON |
+| `last_failed_login_at` | any JSON |
+| `failed_login_count` | any JSON |
+| `locked_until` | any JSON |
+| `locked` | any JSON |
 
 **Example** (`200`): `PUT /api/users/update/{{user_id}}`
 
@@ -916,6 +1103,14 @@ Answer:
 ### POST `/api/users/verify-otp`
 
 - **Who can call it:** console key (no session).
+- **Operation id:** `users.verify_otp`
+
+**Body (`VerifyOtp`)**
+
+| Field | Type | Required | Default | Rules |
+|---|---|---|---|---|
+| `challenge_token` | string | yes |  | max 1024 chars; not blank |
+| `otp` | string | yes |  | max 1024 chars; not blank |
 
 **Example** (`200`): `POST /api/users/verify-otp`
 
@@ -976,6 +1171,7 @@ Mounted at `/api/tenants` (`/api/v1/tenants` is the same route).
 ### GET `/api/tenants/current`
 
 - **Who can call it:** tenant admin key, or console key + staff bearer token (role >= VIEWER).
+- **Operation id:** `tenants.current`
 
 **Example** (`200`): `GET /api/tenants/current`
 
@@ -1051,6 +1247,7 @@ Answer:
 ### GET `/api/tenants/public/<slug>`
 
 - **Who can call it:** console key (no session).
+- **Operation id:** `tenants.public`
 
 **Example** (`200`): `GET /api/tenants/public/{{tenant_slug}}`
 
@@ -10963,6 +11160,7 @@ Mounted at `/api/audit` (`/api/v1/audit` is the same route).
 ### GET `/api/audit/events`
 
 - **Who can call it:** tenant admin key, or console key + staff bearer token (role >= SUPER_ADMIN).
+- **Operation id:** `audit.events`
 
 **Example** (`200`): `GET /api/audit/events`
 
@@ -11022,6 +11220,7 @@ Answer:
 ### GET `/api/audit/events/export`
 
 - **Who can call it:** tenant admin key, or console key + staff bearer token (role >= SUPER_ADMIN).
+- **Operation id:** `audit.export`
 
 **Example** (`200`): `GET /api/audit/events/export`
 
@@ -11035,6 +11234,7 @@ Mounted at `/api/platform/tenants` (`/api/v1/platform/tenants` is the same route
 ### GET `/api/platform/tenants`
 
 - **Who can call it:** platform key + operator bearer token, or console key + operator bearer token.
+- **Operation id:** `platform_tenants.list`
 
 **Query parameters**
 
@@ -11092,6 +11292,7 @@ Answer:
 ### GET `/api/platform/tenants/<tenant_id>`
 
 - **Who can call it:** platform key + operator bearer token, or console key + operator bearer token.
+- **Operation id:** `platform_tenants.get`
 
 **Example** (`200`): `GET /api/platform/tenants/{{target_tenant_id}}`
 
@@ -11140,6 +11341,13 @@ Delete an offboarded tenant's records and keys once the retention period has end
 still in the bucket. The registry row stays, as `deleted`, with its settings cleared.
 
 - **Who can call it:** platform key + operator bearer token.
+- **Operation id:** `platform_tenants.delete`
+
+**Body (`DeleteTenant`)**
+
+| Field | Type | Required | Default | Rules |
+|---|---|---|---|---|
+| `confirm` | string | yes |  | max 100 chars |
 
 ### POST `/api/platform/tenants/<tenant_id>/enter`
 
@@ -11147,6 +11355,13 @@ Open a staff session in the tenant for the signed-in operator, as a support entr
 The tenant gets no user record. A tenant that is suspended or offboarding can be entered, read-only.
 
 - **Who can call it:** platform key + operator bearer token, or console key + operator bearer token.
+- **Operation id:** `platform_tenants.enter`
+
+**Body (`EnterTenant`)**
+
+| Field | Type | Required | Default | Rules |
+|---|---|---|---|---|
+| `entry` | string | no |  | max 100 chars |
 
 **Example** (`200`): `POST /api/platform/tenants/{{target_tenant_id}}/enter`
 
@@ -11223,24 +11438,42 @@ Answer:
 A copy of the tenant's records in the offboarding bucket; the tenant keeps running.
 
 - **Who can call it:** platform key + operator bearer token.
+- **Operation id:** `platform_tenants.export`
 
 ### POST `/api/platform/tenants/<tenant_id>/keys`
 
 - **Who can call it:** platform key + operator bearer token.
+- **Operation id:** `platform_tenants.issue_key`
+
+**Body (`IssueKey`)**
+
+| Field | Type | Required | Default | Rules |
+|---|---|---|---|---|
+| `scope` | string (enum) | yes |  | one of `admin`, `ecom` |
+| `label` | string | no |  | max 100 chars |
 
 ### POST `/api/platform/tenants/<tenant_id>/keys/<key_id>/revoke`
 
 - **Who can call it:** platform key + operator bearer token.
+- **Operation id:** `platform_tenants.revoke_key`
+
+**Body (`RevokeKey`)**
+
+| Field | Type | Required | Default | Rules |
+|---|---|---|---|---|
+| `allow_last` | boolean | no |  |  |
 
 ### POST `/api/platform/tenants/<tenant_id>/offboard`
 
 Export, then stop the tenant (its keys and staff sessions stop) and start the retention period.
 
 - **Who can call it:** platform key + operator bearer token.
+- **Operation id:** `platform_tenants.offboard`
 
 ### POST `/api/platform/tenants/<tenant_id>/reactivate`
 
 - **Who can call it:** platform key + operator bearer token.
+- **Operation id:** `platform_tenants.reactivate`
 
 **Example** (`200`): `POST /api/platform/tenants/{{target_tenant_id}}/reactivate`
 
@@ -11269,6 +11502,7 @@ Answer:
 ### POST `/api/platform/tenants/<tenant_id>/suspend`
 
 - **Who can call it:** platform key + operator bearer token.
+- **Operation id:** `platform_tenants.suspend`
 
 **Example** (`200`): `POST /api/platform/tenants/{{target_tenant_id}}/suspend`
 
@@ -11408,6 +11642,7 @@ Answer:
 Events with no tenant (platform key only; the key check is in check_api_key).
 
 - **Who can call it:** platform key + operator bearer token.
+- **Operation id:** `platform_audit.events`
 
 **Example** (`200`): `GET /api/platform/audit/events`
 

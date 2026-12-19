@@ -12,7 +12,7 @@ every handler. Related: [`BASE_HANDLER_SPEC.md`](BASE_HANDLER_SPEC.md) ("As buil
 | Route manifest | `src/config/route_manifest.json` | Which blueprints exist, their prefix, which versions are served and how each is doing; per-route lifecycle entries. Read once per container. |
 | `RouteRegistry` | `src/core/api/route_registry.py` | Finds every Blueprint in `src/handlers`, mounts it at `/api/<version>/<prefix>` for every version plus the unversioned alias; keeps what `NhBlueprint` routes declare (`spec_for`, `availability`). A blueprint missing from the manifest, or a manifest entry with no blueprint, stops startup. |
 | `ApiLifecycle` | `src/core/api/api_lifecycle.py` | The hooks and `GET /api/versions`. |
-| Error mapper | `src/core/api/error_mapper.py` | Turns any `AppError` (`src/exceptions/app_exceptions.py`) raised under a route into the standard response. The 410s above are `Gone`. |
+| Error mapper | `src/core/api/error_mapper.py` | Turns any `NhBaseException` (`src/exceptions/request/request_exceptions.py`) raised under a route into the standard response. The 410s above are `Gone`. |
 | `check_api_key()` | `quart_app.py` | Strips `/api/vN` before looking a route up, so `route_roles.py`, `ECOM_ALLOWED_ROUTES` and the console tables stay keyed by the version-less rule. Reads the role and storefront access an `NhBlueprint` route declares (`role=`, `ecom=`); routes that declare nothing use the old tables. |
 
 ## What a caller sees

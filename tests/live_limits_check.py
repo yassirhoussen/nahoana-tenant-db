@@ -73,9 +73,9 @@ DEPLOY = dotenv_values(args.deploy_env)
 
 import boto3  # noqa: E402
 
-from src.dao.tenant_api_key_dao import TenantApiKeyDAO  # noqa: E402
-from src.dao.tenant_dao import TenantDAO  # noqa: E402
-from src.models.tenant_settings import LimitSettings  # noqa: E402
+from src.dao.tenant.tenant_api_key_dao import TenantApiKeyDAO  # noqa: E402
+from src.dao.tenant.tenant_dao import TenantDAO  # noqa: E402
+from src.models.tenant.tenant_settings import LimitSettings  # noqa: E402
 from scripts.lib.tenant_key_file import read_keys  # noqa: E402
 
 REGION = DEPLOY.get("AWS_REGION") or os.environ.get("AWS_REGION", "ca-central-1")

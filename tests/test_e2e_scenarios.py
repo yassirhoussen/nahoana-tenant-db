@@ -26,16 +26,17 @@ from moto import mock_aws  # noqa: E402
 mock = mock_aws()
 mock.start()
 
+from src.business_logic.tenant.db_setup import DbSetup  # noqa: E402
 from quart_app import app  # noqa: E402
 from scripts.e2e.tenants import TENANTS  # noqa: E402
 from scripts.e2e.run import TENANT_IDS, run_tenant  # noqa: E402
-from src.business_logic import delivery_logic, market_logic  # noqa: E402
-from src.business_logic.db_setup import setup_all_tables  # noqa: E402
-from src.dao.tenant_api_key_dao import TenantApiKeyDAO  # noqa: E402
-from src.dao.tenant_dao import TenantDAO  # noqa: E402
-from src.dao.tenant_slug_dao import TenantSlugDAO  # noqa: E402
-from src.models.tenant import Tenant  # noqa: E402
-from src.models.tenant_settings import TenantSettings  # noqa: E402
+from src.business_logic.sales import delivery_logic
+from src.business_logic.catalog import market_logic  # noqa: E402
+from src.dao.tenant.tenant_api_key_dao import TenantApiKeyDAO  # noqa: E402
+from src.dao.tenant.tenant_dao import TenantDAO  # noqa: E402
+from src.dao.tenant.tenant_slug_dao import TenantSlugDAO  # noqa: E402
+from src.models.tenant.tenant import Tenant  # noqa: E402
+from src.models.tenant.tenant_settings import TenantSettings  # noqa: E402
 from src.services import email_service, staff_email  # noqa: E402
 
 
@@ -99,7 +100,7 @@ def staff_for(tenant, slug, admin_key):
 
 
 def provision():
-    assert not setup_all_tables()["errors"]
+    assert not DbSetup.setup_all_tables()["errors"]
     keys = {}
     for t in TENANTS:
         TenantDAO.create(Tenant(tenant_id=t["tenant_id"], name=t["name"], slug=t["slug"], settings=TenantSettings.from_dict(t["settings"])))

@@ -1,10 +1,11 @@
 """
-Application exception classes, one module per area. Import them from here:
+Application exception classes, grouped by area (request/, tenant/, sales/, customer/, framework/); the base class is
+`NhBaseException` in src/core/base_exception.py. Import any of them from here:
 
     from src.exceptions import TenantSettingsError, PaymentRejectedError
 """
-from src.exceptions.app_exceptions import (
-    AppError,
+from src.core.base_exception import NhBaseException
+from src.exceptions.request.request_exceptions import (
     Conflict,
     Forbidden,
     Gone,
@@ -15,12 +16,12 @@ from src.exceptions.app_exceptions import (
     RuleViolation,
     ValidationFailed,
 )
-from src.exceptions.auth_exceptions import AuthError, UserRuleError
-from src.exceptions.email_exceptions import SenderUnavailableError
-from src.exceptions.payment_exceptions import PaymentRejectedError
-from src.exceptions.registry_exceptions import RouteManifestError
-from src.exceptions.schema_exceptions import FieldValueError, HandlerDeclarationError
-from src.exceptions.tenant_exceptions import (
+from src.exceptions.tenant.auth_exceptions import AuthError, UserRuleError
+from src.exceptions.customer.email_exceptions import SenderUnavailableError
+from src.exceptions.sales.payment_exceptions import PaymentRejectedError
+from src.exceptions.framework.registry_exceptions import RouteManifestError
+from src.exceptions.framework.schema_exceptions import FieldValueError, HandlerDeclarationError
+from src.exceptions.tenant.tenant_exceptions import (
     TenantContextError,
     TenantMismatchError,
     TenantNotSetError,
@@ -32,7 +33,7 @@ from src.exceptions.tenant_exceptions import (
 )
 
 __all__ = [
-    "AppError",
+    "NhBaseException",
     "Conflict",
     "Forbidden",
     "Gone",

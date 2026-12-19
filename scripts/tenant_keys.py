@@ -65,7 +65,7 @@ def parse_args(argv=None):
 
 
 def load_tenant(tenant_id):
-    from src.dao.tenant_dao import TenantDAO
+    from src.dao.tenant.tenant_dao import TenantDAO
 
     tenant = TenantDAO.get(tenant_id)
     if tenant is None:
@@ -74,7 +74,7 @@ def load_tenant(tenant_id):
 
 
 def cmd_list(args, tenant):
-    from src.dao.tenant_api_key_dao import TenantApiKeyDAO
+    from src.dao.tenant.tenant_api_key_dao import TenantApiKeyDAO
 
     keys = TenantApiKeyDAO.list_for_tenant(tenant.tenant_id)
     print(f"Tenant {tenant.tenant_id!r} ({tenant.name}): {len(keys)} key(s)")
@@ -92,7 +92,7 @@ def cmd_issue(args, tenant):
 
 
 def cmd_revoke(args, tenant):
-    from src.dao.tenant_api_key_dao import TenantApiKeyDAO
+    from src.dao.tenant.tenant_api_key_dao import TenantApiKeyDAO
     from scripts.lib.tenant_key_file import mark_revoked
 
     prefix = args.key_id.strip().lower()

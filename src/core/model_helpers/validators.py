@@ -1,5 +1,5 @@
 """
-Format checks for request values (moved out of src/models/client.py).
+Format checks for request values (moved out of src/models/customer/client.py).
 Return True/False; callers decide the error.
 """
 import re

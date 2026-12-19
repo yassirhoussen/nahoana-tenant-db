@@ -40,7 +40,7 @@ async def auth_error_response(error):
 
 async def app_error_response(error):
     """
-    Any AppError as an error response: error_code and the exception's extra keys sit beside
+    Any NhBaseException as an error response: error_code and the exception's extra keys sit beside
     message/data; a 429 with `retry_after` also carries a Retry-After header.
     """
     extra = dict(error.extra)

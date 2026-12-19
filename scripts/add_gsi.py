@@ -32,12 +32,12 @@ if not os.path.isfile(args.env_file):
 # Must happen before src.config is imported.
 load_dotenv(args.env_file, override=True)
 
+from src.business_logic.tenant.db_setup import DbSetup  # noqa: E402
 from src.services.dynamodb_service import get_dynamodb, update_table_definition
-from src.business_logic import db_setup
 
 
 def main():
-    models = {m.__name__: m for m in db_setup.tenant_tables()}
+    models = {m.__name__: m for m in DbSetup.tenant_tables()}
     model = models.get(args.model)
     if model is None:
         sys.exit(f"Unknown model {args.model!r}. Known: {', '.join(sorted(models)) or '(none found)'}")

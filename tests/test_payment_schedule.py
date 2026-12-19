@@ -1,5 +1,5 @@
 """
-The instalment schedule of a partial-payment order (docs/PARTIAL_PAYMENT_SCHEDULE_REQUEST.md; src/business_logic/payment_schedule.py).
+The instalment schedule of a partial-payment order (docs/PARTIAL_PAYMENT_SCHEDULE_REQUEST.md; src/business_logic/sales/payment_schedule.py).
 Offline, on moto:
 
     python3 tests/test_payment_schedule.py
@@ -30,18 +30,20 @@ from moto import mock_aws  # noqa: E402
 mock = mock_aws()
 mock.start()
 
+from src.business_logic.sales.pay_link_logic import PayLinkLogic  # noqa: E402
+from src.business_logic.sales.payment_schedule import PaymentSchedule  # noqa: E402
+from src.business_logic.tenant.db_setup import DbSetup  # noqa: E402
 from quart_app import app  # noqa: E402
 from src.config.config import config  # noqa: E402
-from src.dao import base_dao  # noqa: E402
-from src.dao.tenant_api_key_dao import TenantApiKeyDAO  # noqa: E402
-from src.dao.tenant_dao import TenantDAO  # noqa: E402
-from src.dao.tenant_slug_dao import TenantSlugDAO  # noqa: E402
+from src.core import base_dao  # noqa: E402
+from src.dao.tenant.tenant_api_key_dao import TenantApiKeyDAO  # noqa: E402
+from src.dao.tenant.tenant_dao import TenantDAO  # noqa: E402
+from src.dao.tenant.tenant_slug_dao import TenantSlugDAO  # noqa: E402
 from src.exceptions import RouteManifestError  # noqa: E402
-from src.models.tenant import Tenant  # noqa: E402
-from src.models.tenant_settings import TenantSettings  # noqa: E402
+from src.models.tenant.tenant import Tenant  # noqa: E402
+from src.models.tenant.tenant_settings import TenantSettings  # noqa: E402
 from src.services import cache as cache_module, staff_email  # noqa: E402
 from src.services.active_sessions import ActiveSessions  # noqa: E402
-from src.business_logic.db_setup import setup_all_tables  # noqa: E402
 from src.core.api.route_registry import RouteRegistry  # noqa: E402
 from src.utils.tenant_context import tenant_scope  # noqa: E402
 
@@ -88,7 +90,7 @@ def last_code(pattern):
 
 
 def setup():
-    assert not setup_all_tables()["errors"]
+    assert not DbSetup.setup_all_tables()["errors"]
     for tid in ("a", "b"):
         TenantDAO.create(Tenant(tenant_id=tid, name=f"Tenant {tid.upper()}", settings=TenantSettings.from_dict({"store": {
             "name": f"Tenant {tid.upper()}", "email": f"hello@{tid}.example.test", "phone": "+1-506-555-0100",
@@ -133,14 +135,14 @@ def names(body):
 
 # ------------------------------------------------------------------------------------------------ checks
 
-from src.dao.client_dao import ClientDAO  # noqa: E402
-from src.dao.invoice_dao import InvoiceDAO  # noqa: E402
-from src.dao.order_dao import OrderDAO  # noqa: E402
-from src.dao.payment_dao import PaymentDAO  # noqa: E402
-from src.models.client import Client  # noqa: E402
-from src.models.invoice import Invoice  # noqa: E402
-from src.models.order import Order  # noqa: E402
-from src.models.payment import Payment  # noqa: E402
+from src.dao.customer.client_dao import ClientDAO  # noqa: E402
+from src.dao.sales.invoice_dao import InvoiceDAO  # noqa: E402
+from src.dao.sales.order_dao import OrderDAO  # noqa: E402
+from src.dao.sales.payment_dao import PaymentDAO  # noqa: E402
+from src.models.customer.client import Client  # noqa: E402
+from src.models.sales.invoice import Invoice  # noqa: E402
+from src.models.sales.order import Order  # noqa: E402
+from src.models.sales.payment import Payment  # noqa: E402
 from src.core.security.access_control import generate_access_token, hash_access_token  # noqa: E402
 
 ADDR = {"civic_number": "1", "street_name": "A St", "town": "B", "province": "NB", "postal_code": "E1E 1E1"}
@@ -175,9 +177,9 @@ def pay(tenant, order_id, invoice_id, amount, number, status="Completed", stage=
 
 import time  # noqa: E402
 
-from src.business_logic import payment_logic  # noqa: E402
-from src.dao.client_credit_dao import ClientCreditDAO  # noqa: E402
-from src.models.client_credit import ClientCreditEntry  # noqa: E402
+from src.business_logic.sales import payment_logic  # noqa: E402
+from src.dao.customer.client_credit_dao import ClientCreditDAO  # noqa: E402
+from src.models.customer.client_credit import ClientCreditEntry  # noqa: E402
 from src.core.security.access_control import mint_order_link_token  # noqa: E402
 
 payment_logic.EmailService = FakeEmail
@@ -223,22 +225,21 @@ def settings(**partial):
 
 
 def check_arithmetic():
-    from src.business_logic.payment_schedule import compute
-    s = compute("100.00", "100.00", ["30", "30", "40"], 30, 0)
+    s = PaymentSchedule.compute("100.00", "100.00", ["30", "30", "40"], 30, 0)
     assert [i["amount"] for i in s["instalments"]] == ["30.00", "30.00", "40.00"] and s["next"] == {"number": 1, "amount_due": "30.00"}, s
     assert s["minimum_deposit"] == "30.00" and [i["status"] for i in s["instalments"]] == ["next", "upcoming", "upcoming"]
-    s = compute("100.00", "70.00", ["30", "30", "40"])
+    s = PaymentSchedule.compute("100.00", "70.00", ["30", "30", "40"])
     assert [i["status"] for i in s["instalments"]] == ["paid", "next", "upcoming"] and s["next"] == {"number": 2, "amount_due": "30.00"} and s["minimum_deposit"] == "0.00", s
-    s = compute("100.00", "50.00", ["30", "30", "40"])      # 50 paid: stage 1 met, stage 2 half-way
+    s = PaymentSchedule.compute("100.00", "50.00", ["30", "30", "40"])      # 50 paid: stage 1 met, stage 2 half-way
     assert [i["status"] for i in s["instalments"]] == ["paid", "partial", "upcoming"] and s["next"] == {"number": 2, "amount_due": "10.00"}, s
-    s = compute("100.00", "0.00", ["30", "30", "40"])       # paid in full in one go
+    s = PaymentSchedule.compute("100.00", "0.00", ["30", "30", "40"])       # paid in full in one go
     assert [i["status"] for i in s["instalments"]] == ["paid"] * 3 and s["next"] is None and s["paid_percent"] == "100.00", s
-    s = compute("100.00", "20.00", ["30", "30", "40"])      # overpaying the first stage by paying 80 at once
+    s = PaymentSchedule.compute("100.00", "20.00", ["30", "30", "40"])      # overpaying the first stage by paying 80 at once
     assert [i["status"] for i in s["instalments"]] == ["paid", "paid", "partial"] and s["next"]["amount_due"] == "20.00", s
-    s = compute("10.00", "10.00", ["33.33", "33.33", "33.34"])   # cents: the last instalment absorbs rounding
+    s = PaymentSchedule.compute("10.00", "10.00", ["33.33", "33.33", "33.34"])   # cents: the last instalment absorbs rounding
     assert sum(float(i["amount"]) for i in s["instalments"]) == 10.0 and s["instalments"][-1]["due_cumulative"] == "10.00", s
-    assert compute("0", "0", ["30", "70"])["next"] is None
-    assert compute("100", "100", ["50", "50"], 0, 40)["prep_gate"] == {"percent": "40", "met": False}
+    assert PaymentSchedule.compute("0", "0", ["30", "70"])["next"] is None
+    assert PaymentSchedule.compute("100", "100", ["50", "50"], 0, 40)["prep_gate"] == {"percent": "40", "met": False}
     print("PASS schedule arithmetic: stages by cumulative target, partial stage, over-payment, cents, empty total, gate")
 
 
@@ -259,9 +260,8 @@ def check_reads():
     assert by_order["payment_schedule"]["next"]["amount_due"] == "30.00"
     assert shown["payments"] and all("status" in p and "payment_stage" in p for p in shown["payments"]), "payment lists keep status and payment_stage"
     # the pay-link read carries the narrow version
-    from src.business_logic import pay_link_logic
     with tenant_scope(TenantDAO.get("a")):
-        view = pay_link_logic.public_view(InvoiceDAO.get({"invoice_id": invoice_id}))
+        view = PayLinkLogic.public_view(InvoiceDAO.get({"invoice_id": invoice_id}))
     assert view["payment_schedule"]["next"] == {"number": 3, "amount_due": "30.00"} and set(view["payment_schedule"]) == {"paid_percent", "instalments", "next", "minimum_deposit"}, view
     # not a partial order, or the feature off: null
     c2, o2 = seed("a", partial=False)
@@ -308,9 +308,8 @@ def check_min_order_value():
 
 def check_due_dates():
     from datetime import date
-    from src.business_logic.payment_schedule import compute
     dates = {"offsets": ["order", 7, 2], "event": date(2027, 1, 15), "placed": date(2026, 12, 1), "today": date(2027, 1, 10)}
-    s = compute("100.00", "70.00", ["30", "30", "40"], dates=dates)
+    s = PaymentSchedule.compute("100.00", "70.00", ["30", "30", "40"], dates=dates)
     rows = s["instalments"]
     assert [r["due_date"] for r in rows] == ["2026-12-01", "2027-01-08", "2027-01-13"], rows
     assert [r["due_basis"] for r in rows] == ["order", "delivery_date", "delivery_date"]
@@ -318,19 +317,19 @@ def check_due_dates():
     assert s["overdue"] is True and s["overdue_amount"] == "30.00", s          # 60 should be paid by now, 30 is
     assert s["next"]["due_date"] == "2027-01-08" and s["next"]["overdue"] is True, s["next"]
     # paid instalments are never overdue; nothing late when nothing is due yet
-    assert compute("100", "100", ["30", "30", "40"], dates={**dates, "today": date(2026, 12, 1)})["overdue"] is False
-    assert compute("100", "100", ["100"], dates={**dates, "offsets": ["order"], "today": date(2026, 12, 2)})["overdue_amount"] == "100.00"
+    assert PaymentSchedule.compute("100", "100", ["30", "30", "40"], dates={**dates, "today": date(2026, 12, 1)})["overdue"] is False
+    assert PaymentSchedule.compute("100", "100", ["100"], dates={**dates, "offsets": ["order"], "today": date(2026, 12, 2)})["overdue_amount"] == "100.00"
     # no delivery date: the dated instalments have no due date (and so are never overdue); the deposit still does
-    s = compute("100", "100", ["30", "30", "40"], dates={**dates, "event": None})
+    s = PaymentSchedule.compute("100", "100", ["30", "30", "40"], dates={**dates, "event": None})
     assert [r["due_date"] for r in s["instalments"]] == ["2026-12-01", None, None] and [r["due_basis"] for r in s["instalments"]][1] == "no_delivery_date", s
     # a due date is never before the order was placed (a short-notice order)
-    s = compute("100", "100", ["50", "50"], dates={"offsets": ["order", 30], "event": date(2026, 12, 10), "placed": date(2026, 12, 5), "today": date(2026, 12, 5)})
+    s = PaymentSchedule.compute("100", "100", ["50", "50"], dates={"offsets": ["order", 30], "event": date(2026, 12, 10), "placed": date(2026, 12, 5), "today": date(2026, 12, 5)})
     assert s["instalments"][1]["due_date"] == "2026-12-05"
     # a list shorter than the schedule repeats its last entry
-    s = compute("100", "100", ["30", "30", "40"], dates={**dates, "offsets": ["order", 5]})
+    s = PaymentSchedule.compute("100", "100", ["30", "30", "40"], dates={**dates, "offsets": ["order", 5]})
     assert [r["due_date"] for r in s["instalments"]] == ["2026-12-01", "2027-01-10", "2027-01-10"]
     # the answer has no due fields without the dates
-    assert "due_date" not in compute("100", "100", ["100"])["instalments"][0]
+    assert "due_date" not in PaymentSchedule.compute("100", "100", ["100"])["instalments"][0]
     print("PASS due dates: order / days before delivery, never before placing, overdue and amount, no delivery date, short list, absent without dates")
 
 
@@ -352,9 +351,8 @@ def check_due_dates_reads_and_flag():
     assert [r["due_date"] for r in s["instalments"]] == ["2020-01-01", "2020-01-13", "2020-01-18"], s      # default: order, 7, 2
     assert s["overdue"] is True and s["overdue_amount"] == "70.00" and s["next"]["days_overdue"] > 1000, s
     assert [r["overdue"] for r in s["instalments"]] == [False, True, True]
-    from src.business_logic import pay_link_logic
     with tenant_scope(TenantDAO.get("a")):
-        view = pay_link_logic.public_view(InvoiceDAO.get({"invoice_id": invoice_id}))
+        view = PayLinkLogic.public_view(InvoiceDAO.get({"invoice_id": invoice_id}))
     assert view["payment_schedule"]["overdue"] is True and view["payment_schedule"]["overdue_amount"] == "70.00"
     # a tenant's own plan: 50/50, deposit at order and the rest on the day
     settings(schedule=[Decimal("50"), Decimal("50")], due_days_before=["order", 0])
@@ -368,7 +366,7 @@ def check_due_dates_reads_and_flag():
 
 
 def check_flag_rules():
-    from src.models.tenant_settings import TenantSettings
+    from src.models.tenant.tenant_settings import TenantSettings
     v = lambda **parts: TenantSettings.validate(parts, require_complete=False)
     assert v(features={"payment_due_dates": True}), "default partial_payment is off"
     assert v(features={"payment_due_dates": True, "partial_payment": False})

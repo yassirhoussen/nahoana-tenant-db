@@ -1,4 +1,4 @@
-from src.models.base_model import BaseModel
+from src.core.base_model import BaseModel
 
 
 class Address(BaseModel):

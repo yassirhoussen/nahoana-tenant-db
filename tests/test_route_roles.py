@@ -79,7 +79,7 @@ def check_table_shape():
     }, viewer_writes
     # Every user-management route other than own-account ones needs ADMIN.
     for (method, rule), role in rr.ROLE_TABLE.items():
-        if rule.startswith("/api/users/") and (method, rule) not in viewer_writes and rule != "/api/users/id/<user_id>":
+        if rule.startswith("/api/users/") and (method, rule) not in viewer_writes and rule != "/api/users/id/<value>":
             assert role == UserRole.ADMIN, (method, rule, role)
     print("PASS table shape (VIEWER writes limited, user management is ADMIN)")
 

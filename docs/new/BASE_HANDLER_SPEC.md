@@ -1,6 +1,6 @@
 # BaseHandler specification (DRAFT, to be implemented in the handler pass)
 
-**Status:** `BaseHandler` is built (`src/handlers/base_handler.py`) and every handler was ported in the handler pass (2026-12-14, `HANDLER_UPDATE_BACKLOG.md`); specification dated 2026-12-09. Originally: implemented when all handlers are
+**Status:** `BaseHandler` is built (`src/core/base_handler.py`) and every handler was ported in the handler pass (2026-12-14, `HANDLER_UPDATE_BACKLOG.md`); specification dated 2026-12-09. Originally: implemented when all handlers are
 reviewed and ported (the **handler pass**), after the last functional phase and before Phase 9
 ([`../HANDLER_UPDATE_BACKLOG.md`](../HANDLER_UPDATE_BACKLOG.md)).
 **Companion to:** [`API_HANDLER_STANDARD.md`](API_HANDLER_STANDARD.md) (the contract and the template;
@@ -22,7 +22,7 @@ routing**, not the class-with-`@route`-registry design below. What exists:
 | `TTLCache` | `src/services/cache.py` | The reusable cache; `BaseDAO` uses the default instance. |
 | `Schema`, `Str`, `Int`, `Bool`, `Money`, `Enum`, `Raw` | `src/core/api/schema.py` | Hand-written typed schemas (no library). `parse()` collects errors; `dump()` is the only way a model leaves the API; a field can be tied to a tenant feature (`feature=`, `when_disabled="ignore"/"refuse"`). |
 | `ListQuery` | `src/core/api/list_query.py` | The `?q`, filter, `?sort`/`?order` and offset-cursor logic every list handler repeated. |
-| `BaseHandler`, `@endpoint` | `src/handlers/base_handler.py` | An `NhBlueprint` that serves the five standard routes from declarations. |
+| `BaseHandler`, `@endpoint` | `src/core/base_handler.py` | An `NhBlueprint` that serves the five standard routes from declarations. |
 | `ok()`, `created()` | `src/core/api/response.py` | Replace the `Ok` / `Created` result types: same envelope as `success_response`, data first. |
 
 Differences from the draft below: routes stay Quart routes (no `ctx` object, no result classes, no unit of work
@@ -32,7 +32,7 @@ existing ones (`/list`, `/id/<id>`, `/create`, `/update/<id>`, `/delete/<id>`), 
 `paths`. Schemas are **required**: a handler exposing `create` must declare `create_schema`, one exposing `patch`
 `patch_schema`, every handler `response_schema`, checked when the class is defined (`HandlerDeclarationError`).
 Not built yet: the unit of work (so audit events for multi-record handlers), the app-level error mapper
-(`AppError`), generated OpenAPI, the lifecycle hooks (`Deprecation`/`Sunset` headers, `410`) and
+(`NhBaseException`), generated OpenAPI, the lifecycle hooks (`Deprecation`/`Sunset` headers, `410`) and
 `GET /api/versions`. No existing handler has been ported yet.
 
 ## 1. Purpose
@@ -161,8 +161,8 @@ name, type, required/optional, default, enum, min/max/length, nested schema, and
 
 **Errors:** business logic and the base raise typed exceptions from `src/exceptions/` (each carries `status`
 and `error_code`): `NotFound`, `Conflict`, `RuleViolation` (422), `ValidationFailed` (400),
-`Forbidden`, `AuthError` / `UserRuleError` (existing, kept as subclasses of one `AppError`), `RateLimited`.
-Handlers contain **no `try/except`**. The app-level error mapper converts `AppError` to the envelope, and
+`Forbidden`, `AuthError` / `UserRuleError` (existing, kept as subclasses of one `NhBaseException`), `RateLimited`.
+Handlers contain **no `try/except`**. The app-level error mapper converts `NhBaseException` to the envelope, and
 any other exception to `500` + `request_id` with the traceback logged (never in the response).
 
 **Unit of work (`ctx.uow`):** collects the writes of one request (record puts/deletes, claim rows, the audit
@@ -207,7 +207,7 @@ error mapping, unit of work (claims + audit in one transaction).
 ## 11. Files
 
 ```
-src/handlers/base_handler.py        # BaseHandler, crud() helper
+src/core/base_handler.py        # BaseHandler, crud() helper
 src/handlers/route.py               # @route, RouteSpec, registry
 src/handlers/context.py             # Context, Caller
 src/handlers/results.py             # Ok, Created, Page, Deleted, Accepted
@@ -215,7 +215,7 @@ src/handlers/schema.py              # Schema base, field types, validation, Bulk
 src/handlers/lifecycle.py           # app hooks (moved from quart_app.py)
 src/handlers/<resource>/routes.py   # subclass per resource
 src/handlers/<resource>/schemas.py  # request/response schemas
-src/exceptions/app_exceptions.py    # AppError hierarchy (AuthError/UserRuleError move under it)
+src/exceptions/request/request_exceptions.py    # NhBaseException hierarchy (AuthError/UserRuleError move under it)
 src/utils/unit_of_work.py           # UnitOfWork over transact_write
 ```
 

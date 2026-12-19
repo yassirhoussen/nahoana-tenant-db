@@ -38,6 +38,7 @@ from datetime import datetime
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO_ROOT)
+from src.business_logic.tenant.user_logic import UserLogic  # noqa: E402
 
 DEFAULT_KEYS_DIR = os.path.join(REPO_ROOT, ".tenant-keys")
 
@@ -117,7 +118,7 @@ def write_link(path, user, link):
 
 
 def tenant_or_refuse(tenant_id):
-    from src.dao.tenant_dao import TenantDAO
+    from src.dao.tenant.tenant_dao import TenantDAO
 
     tenant = TenantDAO.get(tenant_id, consistent=True)
     if tenant is None:
@@ -127,14 +128,13 @@ def tenant_or_refuse(tenant_id):
 
 def create_one(args, tenant, fields):
     """Create (or reactivate) one user in `tenant`, write its set-password link. Returns (user, created, link file)."""
-    from src.business_logic import user_logic
     from src.exceptions import UserRuleError
     from src.services import staff_email
     from src.utils.tenant_context import tenant_scope
 
     with tenant_scope(tenant):
         try:
-            user, created, reset_code = user_logic.create_user(dict(fields), actor=None)
+            user, created, reset_code = UserLogic.create_user(dict(fields), actor=None)
         except UserRuleError as e:
             raise UsersError(f"{e.message}" + (f" ({e.error_code})" if e.error_code else "")) from e
         link = staff_email.set_password_link(tenant.slug, user.username, reset_code)
@@ -194,7 +194,7 @@ def run_from_files(args):
 
 def run_create(args):
     from src.config.config import config
-    from src.models.user import UserRole
+    from src.models.tenant.user import UserRole
 
     if args.role not in UserRole.ALL:
         raise UsersError(f"Invalid role {args.role!r}. One of: {', '.join(UserRole.ALL)}")
@@ -213,7 +213,7 @@ def run_create(args):
 
 
 def run_list(args):
-    from src.dao.user_dao import UserDAO
+    from src.dao.tenant.user_dao import UserDAO
     from src.utils.tenant_context import tenant_scope
 
     tenant = tenant_or_refuse(args.tenant_id)

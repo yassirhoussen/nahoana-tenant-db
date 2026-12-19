@@ -3,7 +3,7 @@
 Handler pass, 2026-12-14. Tests: `tests/test_pay_link_notification_handlers.py`. Postman:
 `postman/nahoana-tenant-db.pay-link.collection.json`, `postman/nahoana-tenant-db.notifications.collection.json`.
 
-## Pay links (`src/handlers/pay_link_management.py`, `src/business_logic/pay_link_logic.py`)
+## Pay links (`src/handlers/flow/pay_link_management.py`, `src/business_logic/sales/pay_link_logic.py`)
 
 Service endpoints: `GET /<invoice_id>/token?exp=` (MANAGER or the tenant admin key; never the storefront key),
 `GET /<invoice_id>` and `POST /<invoice_id>/payments` (storefront key + `X-Pay-Link-Token`, no staff role).
@@ -12,7 +12,7 @@ Service endpoints: `GET /<invoice_id>/token?exp=` (MANAGER or the tenant admin k
   tolerated and ignored (the link decides them). `payment_source` must be `Helcim` or `Square`.
 - Single use is still the atomic `PayLinkConsumption` reservation; the token is HMAC-signed with the tenant's key.
 
-## Notifications (`src/handlers/notification_management.py`, `src/business_logic/notification_logic.py`)
+## Notifications (`src/handlers/crud/notification_management.py`, `src/business_logic/customer/notification_logic.py`)
 
 `NotificationHandler(BaseHandler)` over `Inquiry`, served under `/inquiries`: `GET /inquiries` and `/inquiries/<id>`
 are aliases of `/inquiries/list` and `/inquiries/id/<id>`; lookups `/inquiries/status/<s>`, `/inquiries/email/<e>`.

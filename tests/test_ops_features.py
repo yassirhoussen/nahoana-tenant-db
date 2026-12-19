@@ -29,19 +29,20 @@ from moto import mock_aws  # noqa: E402
 mock = mock_aws()
 mock.start()
 
+from src.business_logic.catalog.market_hours import MarketHours  # noqa: E402
+from src.business_logic.tenant.db_setup import DbSetup  # noqa: E402
 from quart_app import app  # noqa: E402
 from src.config.config import config  # noqa: E402
-from src.dao import base_dao  # noqa: E402
-from src.dao.tenant_api_key_dao import TenantApiKeyDAO  # noqa: E402
-from src.dao.tenant_dao import TenantDAO  # noqa: E402
-from src.dao.tenant_slug_dao import TenantSlugDAO  # noqa: E402
+from src.core import base_dao  # noqa: E402
+from src.dao.tenant.tenant_api_key_dao import TenantApiKeyDAO  # noqa: E402
+from src.dao.tenant.tenant_dao import TenantDAO  # noqa: E402
+from src.dao.tenant.tenant_slug_dao import TenantSlugDAO  # noqa: E402
 from src.exceptions import RouteManifestError  # noqa: E402
-from src.models.tenant import Tenant  # noqa: E402
-from src.models.tenant_settings import TenantSettings  # noqa: E402
-from src.business_logic import market_logic, waitlist_logic  # noqa: E402
+from src.models.tenant.tenant import Tenant  # noqa: E402
+from src.models.tenant.tenant_settings import TenantSettings  # noqa: E402
+from src.business_logic.customer import waitlist_logic  # noqa: E402
 from src.services import cache as cache_module, staff_email  # noqa: E402
 from src.services.active_sessions import ActiveSessions  # noqa: E402
-from src.business_logic.db_setup import setup_all_tables  # noqa: E402
 from src.core.api.route_registry import RouteRegistry  # noqa: E402
 from src.utils.tenant_context import tenant_scope  # noqa: E402
 from src.utils.tenant_time import tenant_today  # noqa: E402
@@ -91,7 +92,7 @@ def last_code(pattern):
 
 
 def setup():
-    assert not setup_all_tables()["errors"]
+    assert not DbSetup.setup_all_tables()["errors"]
     for tid in ("a", "b"):
         TenantDAO.create(Tenant(tenant_id=tid, name=f"Tenant {tid.upper()}", settings=TenantSettings.from_dict({"store": {
             "name": f"Tenant {tid.upper()}", "email": f"hello@{tid}.example.test", "phone": "+1-506-555-0100",
@@ -279,16 +280,15 @@ def check_business_hours():
     assert shown["weekly_hours"][5]["open"] == "07:30" and isinstance(shown["open_now"], bool) and shown["timezone"]
     assert call("GET", f"/api/markets/{mid}/hours", A)[1]["data"]["weekly_hours"] == shown["weekly_hours"]
     assert call("GET", f"/api/markets/id/{mid}", A)[1]["data"]["weekly_hours"] == shown["weekly_hours"], "the market record carries them"
-    from src.business_logic import market_hours
-    from src.models.market import Market
+    from src.models.catalog.market import Market
     with tenant_scope(TenantDAO.get("a")):
         market = Market(name="m", weekly_hours=[{"day": 0, "open": "08:00", "close": "17:00"}, {"day": 1, "closed": True}])
         monday = datetime(2026, 12, 14, 12, 0)                       # a Monday
         from src.utils.tenant_time import tenant_zone
-        assert market_hours.open_now(market, monday.replace(tzinfo=tenant_zone())) is True
-        assert market_hours.open_now(market, monday.replace(hour=17, tzinfo=tenant_zone())) is False, "closing time itself is closed"
-        assert market_hours.open_now(market, (monday + timedelta(days=1)).replace(tzinfo=tenant_zone())) is False, "a closed day"
-        assert market_hours.open_now(market, (monday + timedelta(days=2)).replace(tzinfo=tenant_zone())) is False, "a day with no entry"
+        assert MarketHours.open_now(market, monday.replace(tzinfo=tenant_zone())) is True
+        assert MarketHours.open_now(market, monday.replace(hour=17, tzinfo=tenant_zone())) is False, "closing time itself is closed"
+        assert MarketHours.open_now(market, (monday + timedelta(days=1)).replace(tzinfo=tenant_zone())) is False, "a closed day"
+        assert MarketHours.open_now(market, (monday + timedelta(days=2)).replace(tzinfo=tenant_zone())) is False, "a day with no entry"
     for bad in ([{"day": 0, "open": "08:00", "close": "17:00"}, {"day": 0, "closed": True}],        # a day twice
                 [{"day": 0, "open": "17:00", "close": "08:00"}], [{"day": 0, "open": "8:00", "close": "17:00"}],
                 [{"day": 0, "open": "08:00"}], [{"day": 0, "closed": True, "open": "08:00"}], [{"day": 7, "closed": True}],

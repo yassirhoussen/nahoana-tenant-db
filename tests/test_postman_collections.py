@@ -28,20 +28,21 @@ from moto import mock_aws  # noqa: E402
 mock = mock_aws()
 mock.start()
 
+from src.business_logic.tenant.db_setup import DbSetup  # noqa: E402
 from quart_app import app  # noqa: E402
 from src.config.config import config  # noqa: E402
 from src.models import constants  # noqa: E402
-from src.dao import base_dao  # noqa: E402
-from src.dao.tenant_api_key_dao import TenantApiKeyDAO  # noqa: E402
-from src.dao.tenant_dao import TenantDAO  # noqa: E402
-from src.dao.tenant_slug_dao import TenantSlugDAO  # noqa: E402
+from src.core import base_dao  # noqa: E402
+from src.dao.tenant.tenant_api_key_dao import TenantApiKeyDAO  # noqa: E402
+from src.dao.tenant.tenant_dao import TenantDAO  # noqa: E402
+from src.dao.tenant.tenant_slug_dao import TenantSlugDAO  # noqa: E402
 from src.exceptions import RouteManifestError  # noqa: E402
-from src.models.tenant import Tenant  # noqa: E402
-from src.models.tenant_settings import TenantSettings  # noqa: E402
-from src.business_logic import delivery_logic, market_logic  # noqa: E402
+from src.models.tenant.tenant import Tenant  # noqa: E402
+from src.models.tenant.tenant_settings import TenantSettings  # noqa: E402
+from src.business_logic.sales import delivery_logic
+from src.business_logic.catalog import market_logic  # noqa: E402
 from src.services import cache as cache_module, staff_email  # noqa: E402
 from src.services.active_sessions import ActiveSessions  # noqa: E402
-from src.business_logic.db_setup import setup_all_tables  # noqa: E402
 from src.core.api.route_registry import RouteRegistry  # noqa: E402
 from src.utils.tenant_context import tenant_scope  # noqa: E402
 
@@ -88,7 +89,7 @@ def last_code(pattern):
 
 
 def setup():
-    assert not setup_all_tables()["errors"]
+    assert not DbSetup.setup_all_tables()["errors"]
     for tid in ("a", "b", "ops"):
         TenantDAO.create(Tenant(tenant_id=tid, name=f"Tenant {tid.upper()}", settings=TenantSettings.from_dict({"store": {
             "name": f"Tenant {tid.upper()}", "email": f"hello@{tid}.example.test", "phone": "+1-506-555-0100",
@@ -146,8 +147,8 @@ import json  # noqa: E402
 import time  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
 
-from src.dao.order_dao import OrderDAO  # noqa: E402
-from src.models.order import Order  # noqa: E402
+from src.dao.sales.order_dao import OrderDAO  # noqa: E402
+from src.models.sales.order import Order  # noqa: E402
 from src.core.security.access_control import generate_access_token, hash_access_token  # noqa: E402
 
 
@@ -278,9 +279,9 @@ def seed_alpha_staff():
 def seed_money_orders():
     """The orders the invoices and payments collections expect: a Draft order that allows partial payment, and a
     Confirmed one that does not, each with one priced line (a 50.00 tip line: it needs no catalogue item), for a client that exists."""
-    from src.dao.client_dao import ClientDAO
-    from src.models.client import Client
-    from src.models.order import OrderItem
+    from src.dao.customer.client_dao import ClientDAO
+    from src.models.customer.client import Client
+    from src.models.sales.order import OrderItem
 
     token = generate_access_token()
     address = {"civic_number": "1", "street_name": "A St", "town": "B", "province": "NB", "postal_code": "E1E 1E1"}

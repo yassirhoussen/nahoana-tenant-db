@@ -22,7 +22,7 @@ HEADER = "| Method | URL | Min. role | Storefront key | Alias of | Deprecated |\
 
 def handlers():
     """[(url prefix like '/api/discounts', handler)] for every mounted BaseHandler and service blueprint, in the manifest's order."""
-    from src.handlers.base_handler import BaseHandler
+    from src.core.base_handler import BaseHandler
     from src.core.api.route_registry import RouteRegistry
 
     manifest = RouteRegistry.manifest()

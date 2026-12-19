@@ -1,5 +1,5 @@
 """
-Field validators for typed settings models (first user: src/models/tenant_settings.py).
+Field validators for typed settings models (first user: src/models/tenant/tenant_settings.py).
 
 Each converter takes a raw value from a settings dict and returns the typed
 value, or raises TenantSettingsError with a short reason ("must be ..."). The
@@ -15,6 +15,7 @@ import re
 from decimal import Decimal, InvalidOperation
 
 from src.exceptions import TenantSettingsError
+from src.business_logic.sales.tax_regions import TaxRegions
 
 EMAIL_RE = re.compile(r"^[^@\s<>\"']+@[^@\s<>\"']+\.[^@\s<>\"']+$")
 
@@ -293,9 +294,8 @@ def tax_region(v):
 
 def tax_regions(v):
     """A list of tax_region entries with no region listed twice."""
-    from src.business_logic.tax_regions import region_code
     regions = list_of(tax_region)(v)
-    codes = [region_code(r["region"]) for r in regions]
+    codes = [TaxRegions.region_code(r["region"]) for r in regions]
     if len(codes) != len(set(codes)):
         raise TenantSettingsError("a region is listed twice")
     return regions

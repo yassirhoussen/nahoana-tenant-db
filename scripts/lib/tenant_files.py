@@ -35,7 +35,7 @@ def load(paths) -> list:
     """The merged entries of every file, or raise TenantFileError listing every problem found."""
     from src.exceptions import TenantIdError
     from src.models.constants import UserRole
-    from src.models.tenant_api_key import ApiKeyScope
+    from src.models.tenant.tenant_api_key import ApiKeyScope
     from src.utils.tenant_ids import validate_slug, validate_tenant_id
 
     paths = [paths] if isinstance(paths, str) else list(paths)

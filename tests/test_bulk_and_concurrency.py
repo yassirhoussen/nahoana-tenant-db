@@ -13,12 +13,12 @@ sys.path.insert(0, ".")
 import test_category_handler as T  # noqa: E402  (starts moto, builds the app; its checks only run from its own __main__)
 
 from src.config.config import config  # noqa: E402
-from src.dao.category_dao import CategoryDAO  # noqa: E402
-from src.dao.tenant_dao import TenantDAO  # noqa: E402
+from src.dao.catalog.category_dao import CategoryDAO  # noqa: E402
+from src.dao.tenant.tenant_dao import TenantDAO  # noqa: E402
 from src.exceptions import HandlerDeclarationError  # noqa: E402
-from src.handlers.category_management import category_management  # noqa: E402
-from src.handlers.base_handler import BaseHandler  # noqa: E402
-from src.models.category import Category  # noqa: E402
+from src.handlers.crud.category_management import category_management  # noqa: E402
+from src.core.base_handler import BaseHandler  # noqa: E402
+from src.models.catalog.category import Category  # noqa: E402
 from src.services import cache as cache_module  # noqa: E402
 from src.services.cache import TTLCache  # noqa: E402
 from src.core.api.schema import Schema, Str  # noqa: E402

@@ -3,7 +3,7 @@
 Show, edit and validate a tenant's business settings (Phase 2 record, 2.5).
 
 Settings live in Tenant.settings (platform `Tenants` table), modelled by
-TenantSettings and its section classes in src/models/tenant_settings.py
+TenantSettings and its section classes in src/models/tenant/tenant_settings.py
 (fields, defaults, required fields and validation rules). Until the
 platform API exists (roadmap Phase 7), this script is how they're edited.
 
@@ -67,9 +67,9 @@ elif os.getenv("ENVIRONMENT", "development") == "development":
     load_dotenv()
 
 from src.config.config import config  # noqa: E402
-from src.dao.tenant_dao import TenantDAO  # noqa: E402
+from src.dao.tenant.tenant_dao import TenantDAO  # noqa: E402
 from src.exceptions import TenantVersionConflict  # noqa: E402
-from src.models.tenant_settings import CacheSettings, TenantSettings  # noqa: E402
+from src.models.tenant.tenant_settings import CacheSettings, TenantSettings  # noqa: E402
 
 
 def _deep_merge(base, update):

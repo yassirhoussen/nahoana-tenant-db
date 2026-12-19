@@ -1,5 +1,5 @@
 """
-BaseHandler (src/handlers/base_handler.py): the standard CRUD served from declarations.
+BaseHandler (src/core/base_handler.py): the standard CRUD served from declarations.
 
 Offline, on moto (requirements-dev.txt). Run directly:
 
@@ -33,14 +33,14 @@ mock.start()
 
 from quart import Quart  # noqa: E402
 
-from src.dao.category_dao import CategoryDAO  # noqa: E402
-from src.dao.tenant_dao import TenantDAO  # noqa: E402
+from src.business_logic.tenant.db_setup import DbSetup  # noqa: E402
+from src.dao.catalog.category_dao import CategoryDAO  # noqa: E402
+from src.dao.tenant.tenant_dao import TenantDAO  # noqa: E402
 from src.exceptions import HandlerDeclarationError  # noqa: E402
-from src.handlers.base_handler import BaseHandler, endpoint  # noqa: E402
-from src.models.category import Category  # noqa: E402
+from src.core.base_handler import BaseHandler, endpoint  # noqa: E402
+from src.models.catalog.category import Category  # noqa: E402
 from src.models.constants import CategoryStatus, UserRole  # noqa: E402
-from src.models.tenant import Tenant  # noqa: E402
-from src.business_logic.db_setup import setup_all_tables, setup_platform_tables  # noqa: E402
+from src.models.tenant.tenant import Tenant  # noqa: E402
 from src.core.api.response import ok  # noqa: E402
 from src.core.api.route_registry import RouteRegistry as rr  # noqa: E402
 from src.core.api.schema import Enum, Int, Schema, Str  # noqa: E402
@@ -139,7 +139,7 @@ def codes(body):
 
 
 def setup():
-    assert not setup_all_tables()["errors"] and not setup_platform_tables()["errors"]
+    assert not DbSetup.setup_all_tables()["errors"] and not DbSetup.setup_platform_tables()["errors"]
     for tid in ("a", "b"):
         TenantDAO.create(Tenant(tenant_id=tid, name=f"Tenant {tid}"))
 

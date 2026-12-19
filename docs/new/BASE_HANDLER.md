@@ -1,9 +1,9 @@
 # BaseHandler: writing a handler (as built, 2026-12-12)
 
-`src/handlers/base_handler.py`. A handler is a class that **declares what is specific to its resource**; everything
+`src/core/base_handler.py`. A handler is a class that **declares what is specific to its resource**; everything
 standard comes from `BaseHandler` and the model. Categories went from 340 lines (hand-written routes, schemas,
 bulk code, cache and error handling) to **113**, most of them comments and the five rules below.
-Worked example: `src/handlers/category_management.py`. Detail per feature: `CATEGORY_BASE_HANDLER.md`.
+Worked example: `src/handlers/crud/category_management.py`. Detail per feature: `CATEGORY_BASE_HANDLER.md`.
 The original design draft (`BASE_HANDLER_SPEC.md`) is the "why"; this file is the "what exists".
 
 ## The smallest handler
@@ -48,7 +48,7 @@ That serves list, get, find, create, update, delete with derived schemas, valida
 | **Writes** | `create` 201; `update` partial; `delete` soft (`status="deleted"`); `purge` hard, ADMIN, audited in one transaction, `before_purge` can refuse (409). The manifest's `deletes` says which is soft or hard; startup fails on disagreement. |
 | **Bulk** | One object or an array, partial success with `errors[]`, `BULK_MAX_ENTRIES`, every entry parsed before any write, one cache-stamp bump per request, the schema a parameter (`bulk_create_records(entries, schema=...)`). |
 | **Concurrency** | `ETag` = `updated_at`; `If-Match` makes update one conditional write (`412 VERSION_CONFLICT` with the current version); `require_if_match` makes it mandatory (`428`). |
-| **Errors** | `AppError` subclasses raised anywhere become the standard envelope (`install_error_mapper`); no per-handler try/except. |
+| **Errors** | `NhBaseException` subclasses raised anywhere become the standard envelope (`install_error_mapper`); no per-handler try/except. |
 | **Roles, versions, storefront** | Declared on each route, published to `RouteRegistry`; manifest lifecycle (`since`, `until`, `Deprecation`/`Sunset`, `410`), `GET /api/versions`. |
 | **Declaration checks** | A wrong declaration (unknown lookup field, missing index, bad `paths`, bulk verb to the storefront, rule for a missing field) stops the class at import, not a request. |
 

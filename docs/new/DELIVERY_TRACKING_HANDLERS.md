@@ -9,7 +9,7 @@ table, no CRUD, so `BaseHandler` does not fit. They use the other half of the fr
 
 ## Delivery: `POST /api/delivery/estimate`
 
-`src/handlers/delivery_management.py` (35 lines, was 75), maths in `src/business_logic/delivery_logic.py`.
+`src/handlers/flow/delivery_management.py` (35 lines, was 75), maths in `src/business_logic/sales/delivery_logic.py`.
 Same URL, MANAGER minimum for staff (as in `route_roles.py` before), storefront key allowed, same answers:
 `fee`, `distance_km`, `in_range`, `geocode_source` (`payload` / `nominatim` / `default`). Pricing and the store
 location come from the calling tenant's settings. The fee is `base + km x per_km`, rounded up to a quarter.
@@ -24,7 +24,7 @@ Behaviour changes to confirm with the storefront (`nahoana-core-front`) and `nah
 
 ## Order tracking: `GET /api/tracking/<order_id>`
 
-`src/handlers/order_tracking.py`, logic in `src/business_logic/tracking_logic.py`. It was a stub
+`src/handlers/flow/order_tracking.py`, logic in `src/business_logic/sales/tracking_logic.py`. It was a stub
 (`GET /api/tracking/api/orders/<id>/tracking` returned `{"order_id": ...}` and nothing else, with no access check).
 Now:
 

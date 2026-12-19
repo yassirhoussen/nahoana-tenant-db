@@ -1,8 +1,6 @@
 import logging
 from email.utils import formataddr
 
-import boto3
-
 from src.config.config import config
 from src.config.tenant_settings import current_settings
 from src.exceptions import SenderUnavailableError, TenantSettingsError
@@ -46,6 +44,7 @@ def resolve_sender():
 
 class EmailService:
     def __init__(self):
+        import boto3  # an EmailService is only built when a mail is about to be sent
         self.ses_client = boto3.client(
             "ses", region_name=config.get("AWS_REGION", "ca-central-1")
         )

@@ -30,20 +30,20 @@ from moto import mock_aws  # noqa: E402
 mock = mock_aws()
 mock.start()
 
+from src.business_logic.tenant.db_setup import DbSetup  # noqa: E402
 from quart_app import app  # noqa: E402
 from src.config.config import config  # noqa: E402
-from src.dao import base_dao  # noqa: E402
-from src.dao.tenant_api_key_dao import TenantApiKeyDAO  # noqa: E402
-from src.dao.tenant_dao import TenantDAO  # noqa: E402
-from src.dao.tenant_slug_dao import TenantSlugDAO  # noqa: E402
+from src.core import base_dao  # noqa: E402
+from src.dao.tenant.tenant_api_key_dao import TenantApiKeyDAO  # noqa: E402
+from src.dao.tenant.tenant_dao import TenantDAO  # noqa: E402
+from src.dao.tenant.tenant_slug_dao import TenantSlugDAO  # noqa: E402
 from src.exceptions import RouteManifestError  # noqa: E402
-from src.models.tenant import Tenant  # noqa: E402
-from src.models.tenant_settings import TenantSettings  # noqa: E402
+from src.models.tenant.tenant import Tenant  # noqa: E402
+from src.models.tenant.tenant_settings import TenantSettings  # noqa: E402
 from datetime import datetime, timedelta, timezone  # noqa: E402
-from src.dao.audit_log_dao import AuditLog  # noqa: E402
+from src.dao.tenant.audit_log_dao import AuditLog  # noqa: E402
 from src.services import cache as cache_module, staff_email  # noqa: E402
 from src.services.active_sessions import ActiveSessions  # noqa: E402
-from src.business_logic.db_setup import setup_all_tables  # noqa: E402
 from src.core.api.route_registry import RouteRegistry  # noqa: E402
 from src.utils.tenant_context import tenant_scope  # noqa: E402
 
@@ -90,7 +90,7 @@ def last_code(pattern):
 
 
 def setup():
-    assert not setup_all_tables()["errors"]
+    assert not DbSetup.setup_all_tables()["errors"]
     for tid in ("a", "b"):
         TenantDAO.create(Tenant(tenant_id=tid, name=f"Tenant {tid.upper()}", settings=TenantSettings.from_dict({"tax": {"rate": "0.15"}, "store": {
             "name": f"Tenant {tid.upper()}", "email": f"hello@{tid}.example.test", "phone": "+1-506-555-0100",
@@ -200,7 +200,7 @@ def check_masked_and_clients():
     assert len(of("a", "client_merged", cid)) == 1 and changed(of("a", "client_merged", cid)[0])["merged_clients"][1] == other["data"]["client_id"]
     # The merge's commit (secondaries marked merged + the event) is one transaction; if it fails the moved records go
     # back, the account stays active, no "merged" event exists and the failed attempt is on record.
-    from src.dao.client_dao import ClientDAO
+    from src.dao.customer.client_dao import ClientDAO
     primary_email = call("GET", f"/api/clients/id/{cid}", A)[1]["data"]["email"]
     status, third = call("POST", "/api/clients/create", A, {"first_name": "Tia", "last_name": "Dup", "email": primary_email, "phone_number": "5065550998", "billing_address": address})
     tid = third["data"]["client_id"]

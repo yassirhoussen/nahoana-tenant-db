@@ -78,7 +78,7 @@ _add(V,
      "GET /api/categories/list/category/<category_id>", "GET /api/categories/list/status/<value>",
      "GET /api/tenants/current",
      "POST /api/users/update-password", "POST /api/users/token/refresh", "POST /api/users/logout",
-     "GET /api/users/id/<user_id>", "PUT /api/users/update/<user_id>",  # own account only below ADMIN (user_logic)
+     "GET /api/users/id/<value>", "PUT /api/users/update/<user_id>",  # own account only below ADMIN (user_logic)
      )
 
 _add(M,

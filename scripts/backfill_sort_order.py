@@ -22,8 +22,8 @@ if os.getenv("ENVIRONMENT", "development") == "development":
     from dotenv import load_dotenv
     load_dotenv()
 
-from src.dao.category_dao import CategoryDAO
-from src.dao.item_dao import ItemDAO
+from src.dao.catalog.category_dao import CategoryDAO
+from src.dao.catalog.item_dao import ItemDAO
 from scripts.lib.tenant_cli import script_tenant_scope
 
 

@@ -37,35 +37,35 @@ from moto import mock_aws  # noqa: E402
 mock = mock_aws()
 mock.start()
 
+from src.business_logic.catalog.market_logic import MarketLogic  # noqa: E402
+from src.business_logic.tenant.db_setup import DbSetup  # noqa: E402
 from quart_app import app  # noqa: E402
-from src.dao.category_dao import CategoryDAO  # noqa: E402
-from src.dao.client_credit_dao import ClientCreditDAO  # noqa: E402
-from src.dao.client_dao import ClientDAO  # noqa: E402
-from src.dao.discount_dao import DiscountDAO  # noqa: E402
-from src.dao.inquiry_dao import InquiryDAO  # noqa: E402
-from src.dao.invoice_dao import InvoiceDAO  # noqa: E402
-from src.dao.item_dao import ItemDAO  # noqa: E402
-from src.dao.market_dao import MarketDAO  # noqa: E402
-from src.dao.order_dao import OrderDAO  # noqa: E402
-from src.dao.pay_link_consumption_dao import PayLinkConsumptionDAO  # noqa: E402
-from src.dao.payment_claim_dao import PaymentClaimDAO  # noqa: E402
-from src.dao.payment_dao import PaymentDAO  # noqa: E402
-from src.dao.tenant_api_key_dao import TenantApiKeyDAO  # noqa: E402
-from src.dao.tenant_dao import TenantDAO  # noqa: E402
-from src.dao.user_dao import UserDAO  # noqa: E402
+from src.dao.catalog.category_dao import CategoryDAO  # noqa: E402
+from src.dao.customer.client_credit_dao import ClientCreditDAO  # noqa: E402
+from src.dao.customer.client_dao import ClientDAO  # noqa: E402
+from src.dao.catalog.discount_dao import DiscountDAO  # noqa: E402
+from src.dao.customer.inquiry_dao import InquiryDAO  # noqa: E402
+from src.dao.sales.invoice_dao import InvoiceDAO  # noqa: E402
+from src.dao.catalog.item_dao import ItemDAO  # noqa: E402
+from src.dao.catalog.market_dao import MarketDAO  # noqa: E402
+from src.dao.sales.order_dao import OrderDAO  # noqa: E402
+from src.dao.sales.pay_link_consumption_dao import PayLinkConsumptionDAO  # noqa: E402
+from src.dao.sales.payment_claim_dao import PaymentClaimDAO  # noqa: E402
+from src.dao.sales.payment_dao import PaymentDAO  # noqa: E402
+from src.dao.tenant.tenant_api_key_dao import TenantApiKeyDAO  # noqa: E402
+from src.dao.tenant.tenant_dao import TenantDAO  # noqa: E402
+from src.dao.tenant.user_dao import UserDAO  # noqa: E402
 from src.exceptions import TenantContextError, TenantMismatchError, TenantNotSetError  # noqa: E402
-from src.business_logic.market_logic import generate_available_dates, active_messages as get_active_market_messages  # noqa: E402
 from src.models.address import Address  # noqa: E402
-from src.models.client import Client, ClientNotes  # noqa: E402
-from src.models.invoice import InvoiceItem, InvoiceItemCustomization, InvoiceLineDiscount  # noqa: E402
-from src.models.item import Item, ItemImage, ItemOption  # noqa: E402
-from src.models.market import Market, MarketExtraDate, MarketMessage  # noqa: E402
-from src.models.order import CustomizationSelection, Order, OrderItem, OrderItemCustomization  # noqa: E402
-from src.models.pay_link_consumption import PayLinkConsumption  # noqa: E402
-from src.models.payment_claim import PaymentClaim  # noqa: E402
-from src.models.tenant import Tenant  # noqa: E402
+from src.models.customer.client import Client, ClientNotes  # noqa: E402
+from src.models.sales.invoice import InvoiceItem, InvoiceItemCustomization, InvoiceLineDiscount  # noqa: E402
+from src.models.catalog.item import Item, ItemImage, ItemOption  # noqa: E402
+from src.models.catalog.market import Market, MarketExtraDate, MarketMessage  # noqa: E402
+from src.models.sales.order import CustomizationSelection, Order, OrderItem, OrderItemCustomization  # noqa: E402
+from src.models.sales.pay_link_consumption import PayLinkConsumption  # noqa: E402
+from src.models.sales.payment_claim import PaymentClaim  # noqa: E402
+from src.models.tenant.tenant import Tenant  # noqa: E402
 from src.services import dynamodb_service as ds  # noqa: E402
-from src.business_logic.db_setup import setup_all_tables  # noqa: E402
 from src.utils.tenant_context import tenant_scope  # noqa: E402
 
 TENANTS = {}
@@ -77,7 +77,7 @@ TENANT_DAOS = [
 
 
 def setup():
-    assert not setup_all_tables()["errors"]  # once per environment, no tenant needed
+    assert not DbSetup.setup_all_tables()["errors"]  # once per environment, no tenant needed
     for tid in ("a", "b"):
         tenant = Tenant(tenant_id=tid, name=f"Tenant {tid.upper()}")
         TenantDAO.create(tenant)
@@ -148,7 +148,7 @@ def check_every_dao_method_guards_explicitly():
     """Each public method a tenant DAO defines itself (BaseDAO's and subclasses')
     must call require_tenant_id() in its own body, not rely on a method it calls."""
     import inspect
-    from src.dao.base_dao import BaseDAO
+    from src.core.base_dao import BaseDAO
     missing = []
     for dao in [BaseDAO] + TENANT_DAOS:
         for name, attr in vars(dao).items():
@@ -163,8 +163,8 @@ def check_every_dao_method_guards_explicitly():
 
 def check_requires_tenant_declared():
     """Every DAO states requires_tenant; a missing or wrong declaration fails at class definition."""
-    from src.dao.base_dao import BaseDAO
-    from src.models.category import Category
+    from src.core.base_dao import BaseDAO
+    from src.models.catalog.category import Category
     for dao in TENANT_DAOS:
         assert vars(dao).get("requires_tenant") is True, dao.__name__
     for dao in (TenantDAO, TenantApiKeyDAO):
@@ -186,7 +186,7 @@ def check_write_of_foreign_model_refused():
 
 
 def Category_new(name):
-    from src.models.category import Category
+    from src.models.catalog.category import Category
     return Category(name=name)
 
 
@@ -364,8 +364,8 @@ def check_market_typed_and_endpoints():
         assert isinstance(market.extra_dates[0], MarketExtraDate)
         assert isinstance(market.messages[0], MarketMessage)
         market.to_dict()  # used to fail: a stored message's created_at is a string
-        assert [m["title"] for m in get_active_market_messages(market)] == ["Welcome"]
-        dates = generate_available_dates(market)
+        assert [m["title"] for m in MarketLogic.active_messages(market)] == ["Welcome"]
+        dates = MarketLogic.generate_available_dates(market)
         assert any(d["type"] == "extra" and d["label"] == "Holiday market" and d["hours"] == "8am – 1pm" for d in dates)
         setattr(market, "extra_dates", [{"date": today.isoformat(), "hours": "9-12"}])
         assert isinstance(market.extra_dates[0], MarketExtraDate)
@@ -449,13 +449,12 @@ def check_consistent_and_composite_get():
 
 # ── shared tables: physical keys and indexes (Phase 3 record 3.8 / P1, P2) ──
 def check_physical_schema():
-    from src.models.discount import Discount
-    from src.models.order import Order
-    from src.models.tenant_api_key import TenantApiKey
-    from src.business_logic.db_setup import tenant_tables
+    from src.models.catalog.discount import Discount
+    from src.models.sales.order import Order
+    from src.models.tenant.tenant_api_key import TenantApiKey
 
     client = ds.get_dynamodb().meta.client
-    for model in tenant_tables():
+    for model in DbSetup.tenant_tables():
         desc = client.describe_table(TableName=model.get_table_name())["Table"]
         assert model.get_table_name() == f"nh_test_{model.base_table_name}", "one table per environment"
         assert desc["KeySchema"] == [

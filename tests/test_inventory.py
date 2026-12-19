@@ -1,5 +1,5 @@
 """
-Inventory management (docs/INVENTORY_MANAGEMENT_REQUEST.md; src/business_logic/inventory_logic.py). Offline, on moto:
+Inventory management (docs/INVENTORY_MANAGEMENT_REQUEST.md; src/business_logic/inventory/inventory_logic.py). Offline, on moto:
 
     python3 tests/test_inventory.py
 
@@ -257,7 +257,7 @@ def check_reads_and_isolation():
 
 
 def check_settings():
-    from src.models.tenant_settings import TenantSettings
+    from src.models.tenant.tenant_settings import TenantSettings
     v = lambda **parts: TenantSettings.validate(parts, require_complete=False)
     assert v(features={"inventory": True}) == [] and v(features={"inventory": "maybe"})
     assert v(inventory={"block_on_insufficient_stock": True, "low_stock_alerts": True, "alert_email": "a@b.co", "low_stock_threshold_default": 3}) == []

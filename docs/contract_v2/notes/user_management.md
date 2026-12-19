@@ -1,4 +1,4 @@
-**Routes with no declared schema.** The sign-in and account routes below validate their bodies by hand, so their field tables in the reference are empty. The fields they read (anything else is `400` "Field(s) not accepted by this route"):
+**Request bodies.** Every `/api/users` route declares its body, so the field tables in the reference list each field with its type and limits. A missing required field, a wrong type, a value outside an enum or an unknown field is `400 VALIDATION_FAILED` with `data.errors[]` (section 4). Business rules (rank, last admin, taken email or username, password strength) are answered with their own `error_code`. What each route reads:
 
 | Route | Body |
 |---|---|

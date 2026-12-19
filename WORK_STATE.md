@@ -15,7 +15,7 @@ deployed to prod. The full suite is `for t in tests/test_*.py` with the scratchp
 ## Session log
 
 ### 2026-12-09: Phase 4 steps 4.2–4.7
-- New: `src/business_logic/auth_logic.py` (slug resolution, login, OTP challenge, tokens, refresh, lockout, limits, reset), `user_logic.py` (claims, rank guards, last admin, session ending), `src/config/route_roles.py`, `src/handlers/tenant_management.py`, `src/business_logic/features.py`, `password_rules.py`, `src/services/staff_email.py`; models `TenantSlug`, `StaffSession`, `AuthAttempt`, `UserClaim` (+ DAOs); `dynamodb_service.update_item`, `transact_write`, `enable_ttl`; scripts `tenant_users.py`, `backfill_user_claims.py`; `provision_tenant.py --slug`.
+- New: `src/business_logic/tenant/auth_logic.py` (slug resolution, login, OTP challenge, tokens, refresh, lockout, limits, reset), `user_logic.py` (claims, rank guards, last admin, session ending), `src/config/route_roles.py`, `src/handlers/tenant/tenant_management.py`, `src/business_logic/tenant/features.py`, `password_rules.py`, `src/services/staff_email.py`; models `TenantSlug`, `StaffSession`, `AuthAttempt`, `UserClaim` (+ DAOs); `dynamodb_service.update_item`, `transact_write`, `enable_ttl`; scripts `tenant_users.py`, `backfill_user_claims.py`; `provision_tenant.py --slug`.
 - Changed: `check_api_key()` (console branch, token validation, role table), `user_management.py` (rewritten again), `Tenant` (`slug`, `config_version`), `User` (login-tracking fields), VIEWER guards in `order_management.py` / `analytics.py`, IAM policies, `API_CONTRACT.md` v7.8, `CLAUDE.md`.
 - Decision worth knowing: staff calls use `g.api_scope = "admin"` (4.D5).
 - Tests: new `test_staff_auth`, `test_route_roles`, `test_user_scripts`; `test_user_routes` and `test_provision_tenant` extended. All 12 pass.
@@ -30,7 +30,7 @@ deployed to prod. The full suite is `for t in tests/test_*.py` with the scratchp
 - `src/config/config.py`: Sweet Vanilla defaults removed (store address,
   phone, emails, `SES_SOURCE_EMAIL`, `STORE_NAME`). The order-number prefix
   defaults to `NH`.
-- `src/business_logic/payment_logic.py`:
+- `src/business_logic/sales/payment_logic.py`:
   - the internal payment notification goes to `STORE_EMAIL` (skipped with a
     warning when unset) instead of a hard-coded Sweet Vanilla address
   - email subjects use `STORE_NAME`
@@ -93,8 +93,8 @@ deployed to prod. The full suite is `for t in tests/test_*.py` with the scratchp
 - New:
   - `src/utils/tenant_context.py` (ContextVar, fail-closed, `tenant_scope()`)
   - `scripts/lib/tenant_cli.py` (`--tenant` for scripts)
-  - `src/models/tenant.py`, `src/models/tenant_api_key.py`
-  - `src/dao/tenant_dao.py` (`TenantDAO`, `TenantApiKeyDAO.issue()` / `find_active()`)
+  - `src/models/tenant/tenant.py`, `src/models/tenant/tenant_api_key.py`
+  - `src/dao/tenant/tenant_dao.py` (`TenantDAO`, `TenantApiKeyDAO.issue()` / `find_active()`)
   - `tests/test_tenant_isolation.py`, `requirements-dev.txt` (moto)
 - Changed:
   - `quart_app.py`: `check_api_key()` resolves key → tenant; platform key
@@ -177,7 +177,7 @@ deployed to prod. The full suite is `for t in tests/test_*.py` with the scratchp
 - Owner answers 2.1–2.5: core required settings; shared sender plus own
   verified domain; branding dict on shared templates; settings edited with a
   script. 2.4 (one platform geocoding User-Agent) taken as the default.
-- Built: typed settings model `src/models/tenant_settings.py`
+- Built: typed settings model `src/models/tenant/tenant_settings.py`
   (`TenantSettings` + section classes, after owner feedback 2.6: no opaque
   dicts) read via `current_settings()` in `src/config/tenant_settings.py`, `src/core/security/token_keys.py` (per-tenant token keys),
   `scripts/tenant_settings.py`, per-tenant sender in `EmailService`, all 10

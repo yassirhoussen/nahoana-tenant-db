@@ -1,7 +1,7 @@
 """
 Read the current tenant's business settings (docs/MULTI_TENANCY_ROADMAP.md, Phase 2).
 
-The settings themselves are modelled in src/models/tenant_settings.py
+The settings themselves are modelled in src/models/tenant/tenant_settings.py
 (`TenantSettings` and one class per section) and stored on the tenant's row
 in the platform `Tenants` table. Business code reads them as attributes:
 
@@ -15,7 +15,7 @@ admin console URL) stay in `src/config/config.py`. Never read a business
 value from there.
 """
 from src.exceptions import TenantSettingsError  # noqa: F401 (re-exported)
-from src.models.tenant_settings import TenantSettings  # noqa: F401 (re-exported)
+from src.models.tenant.tenant_settings import TenantSettings  # noqa: F401 (re-exported)
 from src.utils.tenant_context import get_current_tenant
 
 

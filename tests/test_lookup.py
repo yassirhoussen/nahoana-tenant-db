@@ -27,17 +27,17 @@ mock.start()
 
 from quart import Quart  # noqa: E402
 
-from src.dao import base_dao  # noqa: E402
-from src.dao.market_dao import MarketDAO  # noqa: E402
-from src.dao.tenant_dao import TenantDAO  # noqa: E402
+from src.business_logic.tenant.db_setup import DbSetup  # noqa: E402
+from src.core import base_dao  # noqa: E402
+from src.dao.catalog.market_dao import MarketDAO  # noqa: E402
+from src.dao.tenant.tenant_dao import TenantDAO  # noqa: E402
 from src.exceptions import Conflict, HandlerDeclarationError, RouteManifestError  # noqa: E402
-from src.handlers.base_handler import BaseHandler  # noqa: E402
-from src.models.market import Market  # noqa: E402
-from src.models.tenant import Tenant  # noqa: E402
+from src.core.base_handler import BaseHandler  # noqa: E402
+from src.models.catalog.market import Market  # noqa: E402
+from src.models.tenant.tenant import Tenant  # noqa: E402
 from src.services import cache as cache_module  # noqa: E402
 from src.services.active_sessions import ActiveSessions  # noqa: E402
 from src.services.cache import CONTAINER, TTLCache  # noqa: E402
-from src.business_logic.db_setup import setup_all_tables, setup_platform_tables  # noqa: E402
 from src.core.api.error_mapper import install_error_mapper  # noqa: E402
 from src.core.api.lookup import Lookup, find_all, matches, wanted_values  # noqa: E402
 from src.core.api.route_registry import RouteRegistry as rr  # noqa: E402
@@ -201,7 +201,7 @@ def names(body):
 
 
 def setup():
-    assert not setup_all_tables()["errors"] and not setup_platform_tables()["errors"]
+    assert not DbSetup.setup_all_tables()["errors"] and not DbSetup.setup_platform_tables()["errors"]
     for tid in ("a", "b"):
         TenantDAO.create(Tenant(tenant_id=tid, name=f"Tenant {tid.upper()}"))
     with tenant_scope(TenantDAO.get("a")):
@@ -349,7 +349,7 @@ def check_dao_cache_rules():
         MarketDAO.save(Market(name="No List Yet"))
         assert MarketDAO.peek_scan_cache() is None
         # a platform table keeps drop-on-write
-        from src.dao.tenant_dao import TenantDAO as T
+        from src.dao.tenant.tenant_dao import TenantDAO as T
         assert T.requires_tenant is False
     # TTL 0: nothing is stored
     with tenant_scope(TenantDAO.get("a")):
