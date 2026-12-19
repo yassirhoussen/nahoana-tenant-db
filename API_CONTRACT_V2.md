@@ -1,6 +1,6 @@
 # API_CONTRACT_V2: nahoana-tenant-db
 
-**Document version: `V2-0.0.4`** (2026-12-18). Source of truth for the HTTP API of `nahoana-tenant-db`, for the shared admin console (`nahoana-tenant-admin`) and the storefront backends (`sw-ecom-lambda`, `nahoana-core-front`).
+**Document version: `V2-0.0.5`** (2026-12-18). Source of truth for the HTTP API of `nahoana-tenant-db`, for its two consumers: the shared admin console (`nahoana-tenant-admin`) and the storefront back end (`nahoana-core-front`).
 
 How this document is made: everything under "Resource reference" (every route, who may call it, request bodies field by field, query parameters, the shape of a record, a recorded request and answer) is **generated from the code** by `scripts/build_contract.py`, and `tests/test_api_contract_v2.py` fails when the file is out of date. Only this overview, the per-resource notes (`docs/contract_v2/notes/`) and the appendix are hand-written. If you find a difference between this file and the running API, it is a bug in the code or in this file: report it with the `X-Request-Id` of the call.
 
@@ -12,14 +12,17 @@ Version format `V2-MAJOR.MINOR.PATCH`, independent of the URL version (`/api/v1/
 - **MINOR**: an additive change: a new route, a new optional field, a new error code, a new setting.
 - **PATCH**: the same API described better (a fix to this text or to an example). The code did not change behaviour.
 
+While the version is `V2-0.0.x` (the first edition, still being completed before it is issued to the consumers) every change, additive or not, bumps PATCH; the MAJOR and MINOR rules apply from the first issued edition.
+
 Every change to the API or to this file adds one row below, in the same commit.
 
 | Version | Date | Author | Summary |
 |---|---|---|---|
-| V2-0.0.4 | 2026-12-18 | Romy Lai (yha) | **Feature flags for the operations features.** Two new tenant features, both off by default: `bulk_order_status` gates `PUT /api/orders/bulk-status`; `market_hours` gates both `/api/markets/<id>/hours` routes (the storefront read too). Off: `403 FEATURE_DISABLED`. `order_board` (prep queue) and `waitlist` were already gated. `GET /api/tenants/current` and the settings `features` object list the two new flags. |
-| V2-0.0.3 | 2026-12-18 | Romy Lai (yha) | **Four operations features.** `PUT /api/orders/bulk-status` (one status for up to 100 orders, partial success). Prep queue, feature `order_board`: `GET /api/orders/prep-queue`, `PATCH /api/orders/<id>/prep-status`; orders gain `prep_status`. Market opening hours: `GET` / `PUT /api/markets/<id>/hours`; markets gain `weekly_hours` (read-only on create and update). Waitlist, new feature `waitlist`: `POST` / `GET /api/items/<id>/waitlist`, `POST /api/items/<id>/restock-notify`; new `Waitlist` table (run `POST /api/platform/setup-db`). New audit type `order_prep_status_changed`. No existing field changed. |
+| V2-0.0.5 | 2026-12-18 | Romy Lai (yha) | **Review fixes, text only.** Section 8 now carries the whole feature-flag reference inline (no outside file needed); the two consumers are named (`nahoana-tenant-admin`, `nahoana-core-front`); section 4 explains the `{{variable}}` placeholders in examples; new section 10.6 summarises the four operations features. No behaviour change. Also: the changelog now says `PATCH /api/orders/bulk-status` (V2-0.0.3 and V2-0.0.4 said `PUT`); a list of the routes that accept several verbs and which one to use (section 4); section 4 states that a route the key may not call is `403`, not `404`; the V2-0.0.1 route count is frozen at 297; versioning rule for the `0.0.x` series (document control). |
+| V2-0.0.4 | 2026-12-18 | Romy Lai (yha) | **Feature flags for the operations features.** Two new tenant features, both off by default: `bulk_order_status` gates `PATCH /api/orders/bulk-status`; `market_hours` gates both `/api/markets/<id>/hours` routes (the storefront read too). Off: `403 FEATURE_DISABLED`. `order_board` (prep queue) and `waitlist` were already gated. `GET /api/tenants/current` and the settings `features` object list the two new flags. |
+| V2-0.0.3 | 2026-12-18 | Romy Lai (yha) | **Four operations features.** `PATCH /api/orders/bulk-status` (one status for up to 100 orders, partial success). Prep queue, feature `order_board`: `GET /api/orders/prep-queue`, `PATCH /api/orders/<id>/prep-status`; orders gain `prep_status`. Market opening hours: `GET` / `PUT /api/markets/<id>/hours`; markets gain `weekly_hours` (read-only on create and update). Waitlist, new feature `waitlist`: `POST` / `GET /api/items/<id>/waitlist`, `POST /api/items/<id>/restock-notify`; new `Waitlist` table (run `POST /api/platform/setup-db`). New audit type `order_prep_status_changed`. No existing field changed. |
 | V2-0.0.2 | 2026-12-17 | Romy Lai (yha) | **Four refusals the first end-to-end run found missing.** `POST /api/items/create` and `PUT /api/items/update/<id>`: an unknown `category_id` is `404` (as `category_ids[]` already was). `POST /api/items/<id>/options/<id>/stock-movements`: a manual stock-out that would take the count below zero is `409 INSUFFICIENT_STOCK`. `POST /api/orders/create`: an unknown `client_id` is `404`. Orders (create, address edits, items edit): a delivery address beyond `max_distance_km` is `422` with the new error code `OUTSIDE_DELIVERY_AREA` instead of being priced with no delivery line. No field added or removed. |
-| V2-0.0.1 | 2026-12-17 | Romy Lai (yha) | **First V2 edition.** Replaces `API_CONTRACT.md` (frozen at 7.40, kept only as history). Rebuilt from the code: all 310 mounted method and path pairs with their callers and roles, every request field with its type and limits, query parameters, record shapes and recorded examples. Fixes the drift found in V1: three paths it named that are not mounted (`GET /api/clients/get/by/email`, `GET /api/invoices/<id>`, `POST /api/setup-db`, now `POST /api/platform/setup-db`); request fields it never described (items: `item_type`, `short_description`, `related_items`, `combo_items`; payments: `transaction_idempotency_key`). Documents the code layout change (no API change). Known quirk kept for compatibility, see "Known quirks". |
+| V2-0.0.1 | 2026-12-17 | Romy Lai (yha) | **First V2 edition.** Replaces `API_CONTRACT.md` (frozen at 7.40, kept only as history). Rebuilt from the code: all 297 mounted method and path pairs (at that edition; the Resource reference below is always current) with their callers and roles, every request field with its type and limits, query parameters, record shapes and recorded examples. Fixes the drift found in V1: three paths it named that are not mounted (`GET /api/clients/get/by/email`, `GET /api/invoices/<id>`, `POST /api/setup-db`, now `POST /api/platform/setup-db`); request fields it never described (items: `item_type`, `short_description`, `related_items`, `combo_items`; payments: `transaction_idempotency_key`). Documents the code layout change (no API change). Known quirk kept for compatibility, see "Known quirks". |
 
 Earlier history (V1, revisions 1.0 to 7.40, 2026-06 to 2026-12-16) stays in `API_CONTRACT.md`.
 
@@ -103,7 +106,7 @@ A list also carries `pagination`. An error has `data: null` (or a detail object,
 | `400` | the request does not fit the route: unknown or invalid field (`error_code` `VALIDATION_FAILED`, `data.errors[]`), missing body, a rule such as a bad date or an unreachable status change |
 | `401` | missing, wrong or revoked key; missing or expired session (`SESSION_REQUIRED`, `SESSION_EXPIRED`, `SESSION_REVOKED`) |
 | `403` | not allowed: key kind, role (`ROLE_FORBIDDEN`), feature off (`FEATURE_DISABLED`), read-only tenant (`TENANT_READ_ONLY`), wrong or missing order token |
-| `404` | no such record, or a route the caller may not know exists |
+| `404` | no such record, or no such route. A route that exists but that the key may not call is `403`, never `404` |
 | `409` | a conflict with current state: duplicate, already done, not payable, stock (`INSUFFICIENT_STOCK`) |
 | `410` | retired API version or route |
 | `412` / `428` | `If-Match` no longer matches (`VERSION_CONFLICT`) / the route insists on `If-Match` (`IF_MATCH_REQUIRED`) |
@@ -134,6 +137,16 @@ Field error `code` is one of `REQUIRED`, `INVALID_TYPE`, `INVALID_VALUE`, `TOO_L
 | IDs | opaque strings with a type prefix (`orders_3a04ea518c9e`); never parse them. Human-readable numbers (`order_number`, `invoice_number`, for example `NH-261216-08214`) are for display and search, not keys |
 | Enums | exact strings as listed (case matters unless the reference says case-insensitive) |
 
+**Placeholders in examples.** Paths in the recorded examples such as `GET /api/users/{{user_id}}` use `{{name}}` as a variable (the Postman collections fill it with the ID the earlier step created). It is never literal text: send the real ID.
+
+**Routes that accept several verbs.** A few routes answer to more than one method and the Resource reference lists each as its own entry with the same text. They are one route; use the canonical method:
+
+| Route | Use | Also accepted |
+|---|---|---|
+| `/api/orders/bulk-status` | `PATCH` | `PUT`, `POST` |
+| `/api/orders/<order_id>/prep-status` | `PATCH` | `PUT`, `POST` |
+| `/api/markets/<market_id>/hours` | `PUT` (read: `GET`) | `POST` |
+
 ## 5. Listing, searching, sorting, paging
 
 Every list route (`/list`, `/<field>/<value>`) takes the same parameters, and says which fields `q`, filters and `sort` apply to:
@@ -156,7 +169,37 @@ A single-record answer carries `ETag: "<updated_at>"`. Send it back as `If-Match
 
 ## 8. Tenant settings and feature flags
 
-Each tenant has settings (`GET /api/tenants/current` returns the subset a client may read: features, branding, locale, store) and feature flags in `settings.features`. A route or field that needs a flag answers `403 FEATURE_DISABLED` when it is off. Flags and their rules: `docs/TENANT_FEATURE_FLAGS_REFERENCE.md`. Defaults in code: `customization` and `sort_order` on, everything else off, `order_self_service_mode` `pay_only`. Flags: `customization`, `shared_customization_groups`, `multi_category`, `sort_order`, `partial_payment`, `payment_due_dates`, `store_credit`, `inventory`, `order_self_service_mode`, `order_board`, `prep_sheet`, `order_calendar`, `waitlist`, `bulk_order_status`, `market_hours`.
+Each tenant has settings (`GET /api/tenants/current` returns the subset a client may read: features, branding, locale, store) and feature flags in `settings.features`. Nothing is read from the environment.
+
+**What "off" means (the same for every flag).**
+- A write that would use the feature is refused with `403 FEATURE_DISABLED`, whoever calls (staff, the tenant admin key, the storefront). Sending the *off value* of a field (`allow_partial_payment: false`, an empty list) is harmless. Two exceptions: with `sort_order` off a single write ignores the field and only a bulk reorder is refused; with `customization` on or off, a line that already carried selections is an edit and is allowed.
+- Nothing already stored is deleted or hidden. Turning a flag off after use keeps the data and keeps reads working; it only stops new writes.
+- Two rules are checked when settings are written (`400`): `shared_customization_groups` needs `customization`; `payment_due_dates` needs `partial_payment`.
+- A flag is checked per request and per tenant, never cached across tenants. Read `X-Tenant-Config-Version` to know when to re-read the settings.
+
+| Flag | Default | Needs | When on, it allows | Settings section |
+|---|---|---|---|---|
+| `customization` | **on** | | customization groups on items, categories and the library; new selections on order lines. Off: reading groups still works, existing orders keep their snapshots | |
+| `shared_customization_groups` | off | `customization` | one library group used by more than one item, option or category (one owner is always fine). Off after use: groups already shared stay shared | |
+| `multi_category` | off | | an item in more than one category (checked only when the list changes) | |
+| `sort_order` | **on** | | `sort_order` on categories and items | |
+| `partial_payment` | off | | `allow_partial_payment: true` on orders, `PATCH /api/orders/<id>/partial-payment`, `payment_schedule` on invoice and pay-link reads (`null` when off), part-payments in a payment intent (off: only the whole balance) | `partial_payment.*` (`min_deposit_percent`, `min_order_value`, `prep_gate_percent`, `schedule`, `due_days_before`, `intent_rule`) |
+| `payment_due_dates` | off | `partial_payment` | `due_date`, `due_basis`, `overdue_from`, `overdue`, `days_overdue` on each instalment and `overdue` / `overdue_amount` on the schedule | `partial_payment.due_days_before` |
+| `store_credit` | off | | `POST /api/payments/redeem-credit` and the client store-credit routes | |
+| `inventory` | off | | stock per option, the ledger, stock counts, low-stock alerts, order stock movements, `POST /api/orders/release-stale-drafts`. Not gated by it: `Item.is_available`. Off after use: counts and ledger stay, they stop moving; re-enabling resumes from the stored counts | `inventory.*` (`block_on_insufficient_stock`, `low_stock_alerts`, `alert_email`, `low_stock_threshold_default`, `draft_hold_days`, `count_signoff_by_other`) |
+| `order_self_service_mode` | `pay_only` | | not on/off: the highest scope an order-view link may have: `staff_only` (`read`), `pay_only` (up to `pay`), `full_self_service` (up to `full`). Applied when a link is minted, so lowering it does not revoke a link already sent | `links.*` |
+| `order_board` | off | | the prep queue: `GET /api/orders/prep-queue` and `PATCH /api/orders/<id>/prep-status` (a `VIEWER` may use them). Also drives the console's board screen | `board.*` |
+| `waitlist` | off | | `POST` / `GET /api/items/<id>/waitlist` and `POST /api/items/<id>/restock-notify` (counted against `limits.emails_per_day`). Needs no other flag; stock-based "sold out" counts only when `inventory` is on | |
+| `bulk_order_status` | off | | `PATCH /api/orders/bulk-status` (`PUT` and `POST` are accepted too). Each order still follows the normal status rules | |
+| `market_hours` | off | | `GET` / `PUT /api/markets/<id>/hours` (`POST` is accepted too), the storefront read included. `Market.weekly_hours` stays stored when switched off | |
+| `prep_sheet`, `order_calendar` | off | | **console screens only**: this API has no route behind them; the values are stored and returned for the admin console | `prep_sheet.*` |
+
+Defaults in code: `customization` and `sort_order` on, everything else off, `order_self_service_mode` `pay_only`.
+
+**Which availability rule wins.**
+1. `is_available: false` always wins: adding the item to an order is `422 ITEM_UNAVAILABLE` whether `inventory` is on or off, and a restock does not make an unavailable item orderable again. With `inventory` off it is the only availability control.
+2. With `inventory` on, stock is a second, separate check (`block_on_insufficient_stock`): an option out of stock is refused only when the tenant blocks; otherwise the count goes negative and is recorded.
+3. `is_front_visible` only controls whether the storefront lists the item; it has no effect on ordering.
 
 ## 9. Limits
 
@@ -206,6 +249,15 @@ Statuses and the moves the API allows (`Canceled` is reachable from any status b
 ### 10.5 Inventory and stock counts (feature `inventory`)
 
 Stock is tracked per item **option** (`track_inventory`, `quantity_on_hand` read-only, `low_stock_threshold`). The count only moves through the append-only ledger (`/api/inventory/stock-movements`): orders write `sale` and `return` rows by themselves, staff write `restock`, `lost`, `damaged`, `expired`, `adjustment`, `write_off`, `theft` (reason required except for `restock`). With `settings.inventory.block_on_insufficient_stock` an order asking for more than is on hand is `409 INSUFFICIENT_STOCK` (`data.short[]`), decided atomically so two simultaneous orders cannot both take the last unit; an order line for an item with `is_available: false` is `422 ITEM_UNAVAILABLE` whether or not the feature is on. Turning tracking on needs `initial_quantity` (the opening count). `POST /api/orders/release-stale-drafts` cancels Draft orders untouched for `inventory.draft_hold_days` that hold stock. Stock counts (`/api/inventory/counts`) record who counted, when, and per option expected versus counted; each difference is signed off by a signed-in staff user with a decision (`write_off`, `lost`, `damaged`, `expired`, `theft` for a shortage; `found`, `unrecorded_restock` for a surplus; `count_error` for either), which writes the movement. With `inventory.count_signoff_by_other` the signer must differ from the counter.
+
+### 10.6 Operations features (each behind its own flag)
+
+All four are `403 FEATURE_DISABLED` while their flag is off (section 8). Request fields and answers are in the Orders, Markets and Items references.
+
+- **Bulk order status** (`bulk_order_status`): `PATCH /api/orders/bulk-status` applies one status to up to 100 orders (`MANAGER`+). Partial success: the answer has `updated[]` and `errors[]` and is `200` whenever the request itself is valid, so inspect `errors[]`. Every order follows the normal status rules from 10.2.
+- **Prep queue** (`order_board`): `GET /api/orders/prep-queue?date=YYYY-MM-DD` lists the orders due that day (default today in the tenant's time zone) that are between `Confirmed` and ready, earliest first, with the lines to make and a `counts` tally. `PATCH /api/orders/<id>/prep-status` sets `pending`, `in_prep` or `ready` (`VIEWER`+). It never changes the order's `status`, is audited (`order_prep_status_changed`), and every order record now carries `prep_status`.
+- **Market opening hours** (`market_hours`): `GET /api/markets/<id>/hours` returns the weekly hours and whether the market is open now (storefront key allowed); `PUT` replaces them (`MANAGER`+, audited; `[]` clears). `weekly_hours` on a market is read-only on create and update.
+- **Waitlist** (`waitlist`): a customer joins a sold-out item's waitlist with `POST /api/items/<id>/waitlist` (storefront key or `MANAGER`+; `201` first time, `200` when the same email asks again, `409` while in stock). Staff list it with `GET` (`VIEWER`+) and email everyone now in stock with `POST /api/items/<id>/restock-notify` (`MANAGER`+, once per person, `dry_run` available). A new `Waitlist` table must exist: run `POST /api/platform/setup-db`. There is no reservation: the first to order gets the stock.
 
 ## 11. Known quirks (kept for compatibility)
 
