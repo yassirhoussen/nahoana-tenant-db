@@ -174,6 +174,9 @@ def new_order(key, client, item, day, status="Confirmed", method="Pickup"):
 
 def check_bulk_status():
     A, B = KEYS["a"], KEYS["b"]
+    off = call("PUT", "/api/orders/bulk-status", A, {"order_ids": ["x"], "status": "Canceled"})
+    assert off[0] == 403 and off[1]["error_code"] == "FEATURE_DISABLED", "bulk_order_status is off by default"
+    features("a", bulk_order_status=True)
     client = new_client(A, "Bulk")
     item = new_item(A, "Bulk item", qty=50)
     day = tenant_today().isoformat()
@@ -202,6 +205,8 @@ def check_bulk_status():
     viewer, manager = session_for("a", "bulk-viewer", "VIEWER"), session_for("a", "bulk-manager", "MANAGER")
     assert staff("PUT", "/api/orders/bulk-status", viewer, {"order_ids": [fresh_ok], "status": "Canceled"})[0] == 403
     assert staff("PUT", "/api/orders/bulk-status", manager, {"order_ids": [fresh_ok], "status": "Canceled"})[1]["data"]["updated"], "a MANAGER may"
+    assert call("PUT", "/api/orders/bulk-status", B, {"order_ids": [fresh_bad], "status": "Canceled"})[0] == 403, "tenant b has bulk_order_status off"
+    features("b", bulk_order_status=True)
     other = call("PUT", "/api/orders/bulk-status", B, {"order_ids": [fresh_bad, draft], "status": "Canceled"})[1]["data"]
     assert other["updated"] == [] and len(other["errors"]) == 2, "another tenant's orders are not found"
     print("PASS bulk order status: partial success, flow rules per order, validation, roles, isolation")
@@ -257,6 +262,9 @@ def check_prep_queue():
 
 def check_business_hours():
     A, B = KEYS["a"], KEYS["b"]
+    assert call("GET", "/api/markets/markets_x/hours", A)[0] == 403 and call("GET", "/api/markets/markets_x/hours", ECOM["a"])[0] == 403, "market_hours is off by default"
+    assert call("PUT", "/api/markets/markets_x/hours", A, {"weekly_hours": []})[0] == 403
+    features("a", market_hours=True)
     status, body = call("POST", "/api/markets/create", A, {
         "name": "Hours Market", "status": "Active", "market_type": "seasonal", "start_date": "2026-01-01", "end_date": "2026-12-31",
         "operation_days": [5], "location": {"street_name": "1 Main", "town": "Moncton", "province": "NB", "country": "Canada", "latitude": 46.09, "longitude": -64.78}})
@@ -299,6 +307,8 @@ def check_business_hours():
     assert staff("GET", f"/api/markets/{mid}/hours", viewer)[0] == 200 and staff("PUT", f"/api/markets/{mid}/hours", viewer, {"weekly_hours": []})[0] == 403
     assert staff("PUT", f"/api/markets/{mid}/hours", manager, {"weekly_hours": week})[0] == 200
     assert call("GET", f"/api/markets/{mid}/hours", ECOM["a"])[0] == 200 and call("PUT", f"/api/markets/{mid}/hours", ECOM["a"], {"weekly_hours": []})[0] == 403
+    assert call("GET", f"/api/markets/{mid}/hours", B)[0] == 403, "tenant b has market_hours off"
+    features("b", market_hours=True)
     assert call("GET", f"/api/markets/{mid}/hours", B)[0] == 404 and call("PUT", f"/api/markets/{mid}/hours", B, {"weekly_hours": week})[0] == 404
     print("PASS business hours: set / read / clear, open_now, validation, not settable by a plain update, roles, storefront read, isolation")
 

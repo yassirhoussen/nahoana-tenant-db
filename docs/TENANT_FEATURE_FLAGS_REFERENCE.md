@@ -22,6 +22,8 @@ Guide with every field: `docs/HOWTO/HOWTO_CREATE_TENANT.md`.
 | `order_self_service_mode` | `pay_only` | | highest scope an order-view link may have (`staff_only` / `pay_only` / `full_self_service`) | `links.*` |
 | `order_board` | off | | the prep queue: `GET /api/orders/prep-queue` and `PATCH /api/orders/<id>/prep-status` (also drives the console's board screen) | `board.*` |
 | `waitlist` | off | | the waitlist for sold-out items: `POST` / `GET /api/items/<id>/waitlist`, `POST /api/items/<id>/restock-notify` | |
+| `bulk_order_status` | off | | `PATCH /api/orders/bulk-status` (one status for up to 100 orders) | |
+| `market_hours` | off | | weekly opening hours per market: `GET` / `PUT /api/markets/<id>/hours` | |
 | `prep_sheet`, `order_calendar` | off | | **console screens only**: this API has no endpoint behind them | `prep_sheet.*` |
 
 Two rules are checked when settings are written (`FeatureSettings.validate`, so `400` / a refused script, never a silent half state):
@@ -76,6 +78,12 @@ Two rules are checked when settings are written (`FeatureSettings.validate`, so 
 ### `order_board`
 - Gates the kitchen view: `GET /api/orders/prep-queue` (the day's orders, earliest first, with what to make) and `PATCH /api/orders/<id>/prep-status` (`pending` / `in_prep` / `ready`). Off: both are `403 FEATURE_DISABLED`. The marker is separate from the order's `status`, so a VIEWER (kitchen staff) can use it.
 - The console's board screen reads the same flag.
+
+### `bulk_order_status`
+- Off: `PATCH /api/orders/bulk-status` is `403 FEATURE_DISABLED`. Each order still follows the normal status rules when on.
+
+### `market_hours`
+- Off: both `/api/markets/<id>/hours` routes are `403 FEATURE_DISABLED` (the storefront read too). `Market.weekly_hours` stays stored when the flag is switched off.
 
 ### `waitlist`
 - A customer joins a sold-out item's waitlist (`POST /api/items/<id>/waitlist`, storefront key or staff); staff read it (`GET`) and send the restock email (`POST /api/items/<id>/restock-notify`, once per person, counted against `limits.emails_per_day`). Off: all three are `403 FEATURE_DISABLED`. Needs no other flag; stock-based "sold out" only applies when `inventory` is on (otherwise only `is_available: false` counts).

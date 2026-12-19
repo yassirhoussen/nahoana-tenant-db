@@ -12,7 +12,7 @@ def build():
     client = {"first_name": "Opal", "last_name": "Ops", "email": "opal.{{$timestamp}}@example.test", "phone_number": "5065550177", "billing_address": ADDRESS}
     return collection(
         "nahoana-tenant-db: operations (bulk status, prep queue, hours, waitlist)",
-        "Needs the tenant features `order_board` (prep queue) and `waitlist` on; otherwise those routes answer 403 FEATURE_DISABLED "
+        "Needs the tenant features `bulk_order_status`, `order_board` (prep queue), `market_hours` and `waitlist` on; otherwise those routes answer 403 FEATURE_DISABLED "
         "(the offline runner turns them on for alpha). Folder 1 creates two orders, 2 moves them in bulk, 3 is the kitchen view, "
         "4 sets a market's weekly hours, 5 is the sold-out waitlist. See docs/OPS_FEATURES_REQUEST.md.",
         {"client_id": "", "order_id": "", "order_id_2": "", "market_id": "", "item_id": ""},

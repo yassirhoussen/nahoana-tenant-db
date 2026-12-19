@@ -129,7 +129,7 @@ Built: ledger, order sync, atomic blocking, stale-draft release, stock counts wi
 Left: `[missing]` a scheduled trigger for `POST /api/orders/release-stale-drafts`; `[missing]` write the opening count in the item's own transaction; `[idea]` per-option availability, a console stock report page, waitlist for sold-out items. Details: `docs/FUTURE_RELEASES.md`.
 
 ### Operations features (built 2026-12-18)
-Built: prep queue, business hours, waitlist / restock notify, bulk order status (`docs/OPS_FEATURES_REQUEST.md`, contract V2-0.0.3).
+Built: prep queue, business hours, waitlist / restock notify, bulk order status (`docs/OPS_FEATURES_REQUEST.md`, contract V2-0.0.4). Each is behind its own tenant feature, off by default: `bulk_order_status`, `order_board`, `market_hours`, `waitlist` (`docs/TENANT_FEATURE_FLAGS_REFERENCE.md`).
 Left: `[idea]` use business hours to gate order placement and the digest windows; `[missing]` e2e scenario steps for these four (Postman: `postman/nahoana-tenant-db.operations.collection.json`).
 
 ### [idea] Soft-Delete Recovery

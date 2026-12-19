@@ -18,6 +18,7 @@ URLs and roles are those of the handler this replaces. What changes for a caller
 There is no delete route (markets are switched off with `status = "Inactive"`), as before.
 """
 from src.business_logic import market_hours, market_logic
+from src.business_logic.features import require_feature
 from src.dao.market_dao import MarketDAO
 from src.exceptions import NotFound, ValidationFailed
 from src.handlers.base_handler import BaseHandler, endpoint
@@ -117,11 +118,13 @@ class MarketHandler(BaseHandler):
     # ----- opening hours per weekday ------------------------------------------------------------------
 
     @endpoint("/<market_id>/hours", methods=["GET"], ecom=True, role=UserRole.VIEWER, operation="markets.hours")
+    @require_feature("market_hours")
     async def hours(self, market_id):
         """The market's opening hours per weekday and whether it is open right now (tenant time zone)."""
         return await ok(market_hours.view(self._market(market_id)), "Market hours retrieved")
 
     @endpoint("/<market_id>/hours", methods=["PUT", "POST"], role=UserRole.MANAGER, operation="markets.set_hours")
+    @require_feature("market_hours")
     async def set_hours(self, market_id):
         """Replace the market's weekly hours (`{weekly_hours: [{day, closed | open, close}]}`, `[]` clears them). Audited."""
         data = await parse_body(HoursBody)

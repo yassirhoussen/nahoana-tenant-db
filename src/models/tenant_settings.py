@@ -546,13 +546,15 @@ class FeatureSettings:
         "payment_due_dates": (check.boolean, False),
         "inventory": (check.boolean, False),
         "waitlist": (check.boolean, False),
+        "bulk_order_status": (check.boolean, False),
+        "market_hours": (check.boolean, False),
         "order_self_service_mode": (check.one_of(SelfServiceMode.ALL), False),
     }
 
     def __init__(self, customization=True, partial_payment=False, store_credit=False,
                  order_board=False, prep_sheet=False, order_calendar=False, sort_order=True,
                  multi_category=False, shared_customization_groups=False, payment_due_dates=False, inventory=False,
-                 waitlist=False, order_self_service_mode=SelfServiceMode.PAY_ONLY):
+                 waitlist=False, bulk_order_status=False, market_hours=False, order_self_service_mode=SelfServiceMode.PAY_ONLY):
         self.customization = customization
         self.partial_payment = partial_payment
         self.store_credit = store_credit
@@ -565,6 +567,8 @@ class FeatureSettings:
         self.payment_due_dates = payment_due_dates                        # instalments carry due dates and overdue (needs partial_payment)
         self.inventory = inventory                                        # option stock ledger, low-stock alerts (settings.inventory)
         self.waitlist = waitlist                                          # sold-out items take a waitlist and email it on restock
+        self.bulk_order_status = bulk_order_status                        # PATCH /orders/bulk-status
+        self.market_hours = market_hours                                  # weekly opening hours per market
         self.order_self_service_mode = order_self_service_mode
 
     def to_dict(self):
@@ -581,6 +585,8 @@ class FeatureSettings:
             "payment_due_dates": self.payment_due_dates,
             "inventory": self.inventory,
             "waitlist": self.waitlist,
+            "bulk_order_status": self.bulk_order_status,
+            "market_hours": self.market_hours,
             "order_self_service_mode": self.order_self_service_mode,
         }
 

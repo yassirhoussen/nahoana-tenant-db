@@ -15,3 +15,6 @@ Request (from TODO.md ideas), implemented together. Contract: V2-0.0.3. Offline 
 - Roles, storefront-key access, tenant isolation and feature gates are enforced (`tests/test_ops_features.py`).
 - Contract regenerated (`scripts/build_contract.py`), route tables in `API_CONTRACT.md` current.
 - New table is created by `POST /api/platform/setup-db`: run it on each environment after deploy.
+
+## Feature flags (per tenant, all off by default)
+`bulk_order_status` (bulk status), `order_board` (prep queue and prep status), `market_hours` (both hours routes), `waitlist` (all three waitlist routes). Off: `403 FEATURE_DISABLED`. Reference: `docs/TENANT_FEATURE_FLAGS_REFERENCE.md`.

@@ -2,7 +2,7 @@
   "info": {
     "name": "nahoana-tenant-db: operations (bulk status, prep queue, hours, waitlist)",
     "_postman_id": "4fba44f1-3590-560e-bd92-d0f7702dcdc5",
-    "description": "Needs the tenant features `order_board` (prep queue) and `waitlist` on; otherwise those routes answer 403 FEATURE_DISABLED (the offline runner turns them on for alpha). Folder 1 creates two orders, 2 moves them in bulk, 3 is the kitchen view, 4 sets a market's weekly hours, 5 is the sold-out waitlist. See docs/OPS_FEATURES_REQUEST.md.",
+    "description": "Needs the tenant features `bulk_order_status`, `order_board` (prep queue), `market_hours` and `waitlist` on; otherwise those routes answer 403 FEATURE_DISABLED (the offline runner turns them on for alpha). Folder 1 creates two orders, 2 moves them in bulk, 3 is the kitchen view, 4 sets a market's weekly hours, 5 is the sold-out waitlist. See docs/OPS_FEATURES_REQUEST.md.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [

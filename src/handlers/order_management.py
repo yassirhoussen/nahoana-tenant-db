@@ -272,6 +272,7 @@ class OrderHandler(BaseHandler):
         return await ok({"order_id": order.order_id, "status": order.status}, "Order status updated")
 
     @endpoint("/bulk-status", methods=["PATCH", "PUT", "POST"], role=UserRole.MANAGER, operation="orders.bulk_status")
+    @require_feature("bulk_order_status")
     async def bulk_status(self):
         """One status for up to 100 orders. Partial success: `updated[]` and `errors[]` (always 200 when the request itself is valid)."""
         data = await parse_body(BulkStatusBody)
