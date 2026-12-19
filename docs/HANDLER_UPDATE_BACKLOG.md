@@ -21,7 +21,7 @@ The handler pass is finished for every domain resource. Counts per file of `str(
 | File | Lines | Style | `str(e)` | `except Exception` | `get_json` | Status |
 |---|---|---|---|---|---|---|
 | All domain handlers (orders, items, clients, invoices, payments, categories, discounts, markets, delivery, tracking, notifications, pay-link, preorders, analytics, customization groups, inventory, stock counts) | 30 to 537 | `BaseHandler` / `NhBlueprint` | 0 (one `NotFound(str(e))` in `invoice_management.py:157`) | 0, except two guarded body reads in `item_management.py` and one in `payment_management.py` (`except Exception` around `get_json` on purpose, to answer `400` on a bad body) | 0 (those three) | Done |
-| `user_management.py` | 484 | plain Quart `Blueprint`, hand-written responses | 0 | **9** | **3** | **Open: the one real leftover.** Port to `BaseHandler` / `NhBlueprint` with `parse_body` schemas (login, OTP, reset-password, create, update, bulk). Security-sensitive (auth), so it needs its own spec and the existing `tests/test_users_*` coverage kept green. |
+| `user_management.py` | 248 | `BaseHandler` + `AuthEndpoints` mixin, `parse_body` schemas | 0 | 0 | 0 | **Done 2026-12-18**, now `src/handlers/tenant/user_management.py` / `user_auth.py`; rules stay in `user_logic` / `auth_logic`. |
 | `platform_tenants.py` | 338 | plain `Blueprint` (platform key) | 0 | 0 | 1 | Left as is: a small bespoke platform API with its own tests; port only if it grows. |
 | `tenant_management.py`, `audit_management.py` | 58, 160 | plain `Blueprint` | 0 | 0 | 0 | Left as is: two read routes each, no validation to share. |
 
@@ -75,4 +75,4 @@ The Phase 4 `Caller` type is done (`src/core/security/caller.py`; handlers call 
 reconcile cascades are one transaction with their events. Closed 2026-12-16: the customer-facing wording left from Phase 5 (the
 inquiry confirmation email is in the tenant's languages; money already goes through `format_money()` everywhere), and the client
 merge's event (marking the secondaries merged and the event are one transaction; the record moves stay separate and are undone on failure).
-Section B is history; the only open item is `user_management.py` (section A).
+Section B is history; section A has no open item.
