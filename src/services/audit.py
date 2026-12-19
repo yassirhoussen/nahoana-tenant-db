@@ -62,6 +62,7 @@ class AuditType:
     ORDER_STATUS_ADVANCED = "order_status_advanced"
     ORDER_EDITED = "order_edited"
     PARTIAL_PAYMENT_CHANGED = "partial_payment_changed"
+    ORDER_PREP_STATUS_CHANGED = "order_prep_status_changed"   # the kitchen moved an order along pending / in_prep / ready
     # Stock
     STOCK_COUNT_RECORDED = "stock_count_recorded"   # a physical stock count was entered (who counted, when, how many lines differ)
     STOCK_COUNT_RESOLVED = "stock_count_resolved"   # a discrepancy was signed off with a decision

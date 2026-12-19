@@ -1,0 +1,1557 @@
+{
+  "info": {
+    "name": "nahoana-tenant-db: operations (bulk status, prep queue, hours, waitlist)",
+    "_postman_id": "4fba44f1-3590-560e-bd92-d0f7702dcdc5",
+    "description": "Needs the tenant features `order_board` (prep queue) and `waitlist` on; otherwise those routes answer 403 FEATURE_DISABLED (the offline runner turns them on for alpha). Folder 1 creates two orders, 2 moves them in bulk, 3 is the kitchen view, 4 sets a market's weekly hours, 5 is the sold-out waitlist. See docs/OPS_FEATURES_REQUEST.md.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "client_id",
+      "value": ""
+    },
+    {
+      "key": "order_id",
+      "value": ""
+    },
+    {
+      "key": "order_id_2",
+      "value": ""
+    },
+    {
+      "key": "market_id",
+      "value": ""
+    },
+    {
+      "key": "item_id",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "0. Health & versions",
+      "item": [
+        {
+          "name": "Health (no key)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/health",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "health"
+              ],
+              "query": []
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () { pm.expect([200]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "API versions (what is mounted, deprecations)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/versions",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "versions"
+              ],
+              "query": []
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () { pm.expect([200]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "1. Two orders",
+      "item": [
+        {
+          "name": "Create a client (saves client_id)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/clients/create",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "clients",
+                "create"
+              ],
+              "query": []
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"first_name\": \"Opal\",\n  \"last_name\": \"Ops\",\n  \"email\": \"opal.{{$timestamp}}@example.test\",\n  \"phone_number\": \"5065550177\",\n  \"billing_address\": {\n    \"civic_number\": \"1\",\n    \"street_name\": \"A St\",\n    \"town\": \"Moncton\",\n    \"province\": \"NB\",\n    \"postal_code\": \"E1E 1E1\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 201\", function () { pm.expect([201]).to.include(pm.response.code); });",
+                  "let j = {}; try { j = pm.response.json(); } catch (e) {}",
+                  "{ const v = (() => { try { return j[\"data\"][\"client_id\"]; } catch (e) { return undefined; } })(); if (v !== undefined && v !== null) pm.collectionVariables.set(\"client_id\", v); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create order 1 (saves order_id)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/orders/create",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "orders",
+                "create"
+              ],
+              "query": []
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"client_id\": \"{{client_id}}\",\n  \"delivery_method\": \"Pickup\",\n  \"orderItems\": [\n    {\n      \"item_id\": \"tip\",\n      \"quantity\": 1,\n      \"price\": 5,\n      \"option_id\": \"5\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 201\", function () { pm.expect([201]).to.include(pm.response.code); });",
+                  "let j = {}; try { j = pm.response.json(); } catch (e) {}",
+                  "{ const v = (() => { try { return j[\"data\"][\"order_id\"]; } catch (e) { return undefined; } })(); if (v !== undefined && v !== null) pm.collectionVariables.set(\"order_id\", v); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create order 2 (saves order_id_2)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/orders/create",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "orders",
+                "create"
+              ],
+              "query": []
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"client_id\": \"{{client_id}}\",\n  \"delivery_method\": \"Pickup\",\n  \"orderItems\": [\n    {\n      \"item_id\": \"tip\",\n      \"quantity\": 1,\n      \"price\": 5,\n      \"option_id\": \"5\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 201\", function () { pm.expect([201]).to.include(pm.response.code); });",
+                  "let j = {}; try { j = pm.response.json(); } catch (e) {}",
+                  "{ const v = (() => { try { return j[\"data\"][\"order_id\"]; } catch (e) { return undefined; } })(); if (v !== undefined && v !== null) pm.collectionVariables.set(\"order_id_2\", v); }"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "2. Bulk status",
+      "item": [
+        {
+          "name": "Move both to Placed (partial success: updated[] and errors[])",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/orders/bulk-status",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "orders",
+                "bulk-status"
+              ],
+              "query": []
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"order_ids\": [\n    \"{{order_id}}\",\n    \"{{order_id_2}}\",\n    \"orders_missing\"\n  ],\n  \"status\": \"Placed\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Each order follows the normal status rules. An unknown or refused order lands in errors[] with its error_code; the rest still update."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () { pm.expect([200]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Bulk: empty list (400)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/orders/bulk-status",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "orders",
+                "bulk-status"
+              ],
+              "query": []
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"order_ids\": [],\n  \"status\": \"Placed\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 400\", function () { pm.expect([400]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Bulk: unknown status (400)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/orders/bulk-status",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "orders",
+                "bulk-status"
+              ],
+              "query": []
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"order_ids\": [\n    \"{{order_id}}\"\n  ],\n  \"status\": \"Weird\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 400\", function () { pm.expect([400]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Bulk: unknown field (400)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/orders/bulk-status",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "orders",
+                "bulk-status"
+              ],
+              "query": []
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"order_ids\": [\n    \"{{order_id}}\"\n  ],\n  \"status\": \"Placed\",\n  \"oops\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 400\", function () { pm.expect([400]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Bulk with the storefront key (403)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{ecom_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/orders/bulk-status",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "orders",
+                "bulk-status"
+              ],
+              "query": []
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"order_ids\": [\n    \"{{order_id}}\"\n  ],\n  \"status\": \"Placed\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 403\", function () { pm.expect([403]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "3. Prep queue",
+      "item": [
+        {
+          "name": "Queue for today",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/orders/prep-queue",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "orders",
+                "prep-queue"
+              ],
+              "query": []
+            },
+            "description": "Active orders for the day with items and counts per prep_status. Add ?date=YYYY-MM-DD, delivery_method, prep_status."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () { pm.expect([200]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Queue: unknown filter (400)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/orders/prep-queue?oops=1",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "orders",
+                "prep-queue"
+              ],
+              "query": [
+                {
+                  "key": "oops",
+                  "value": "1"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 400\", function () { pm.expect([400]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Prep status: in_prep (a Draft order is not in the queue: 409)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/orders/{{order_id}}/prep-status",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "orders",
+                "{{order_id}}",
+                "prep-status"
+              ],
+              "query": []
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"prep_status\": \"in_prep\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200 or 409\", function () { pm.expect([200, 409]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Prep status: unknown value (400)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/orders/{{order_id}}/prep-status",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "orders",
+                "{{order_id}}",
+                "prep-status"
+              ],
+              "query": []
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"prep_status\": \"burnt\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 400\", function () { pm.expect([400]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Prep status: unknown order (404)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/orders/orders_missing/prep-status",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "orders",
+                "orders_missing",
+                "prep-status"
+              ],
+              "query": []
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"prep_status\": \"ready\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 404\", function () { pm.expect([404]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Queue with the storefront key (403)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{ecom_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/orders/prep-queue",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "orders",
+                "prep-queue"
+              ],
+              "query": []
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 403\", function () { pm.expect([403]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "4. Market hours",
+      "item": [
+        {
+          "name": "Create a market (saves market_id)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/markets/create",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "markets",
+                "create"
+              ],
+              "query": []
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Hours market {{$timestamp}}\",\n  \"start_date\": \"{{today}}\",\n  \"end_date\": \"{{in_6_months}}\",\n  \"operation_days\": [\n    5\n  ],\n  \"location\": {\n    \"civic_number\": \"5\",\n    \"street_name\": \"Elm St\",\n    \"town\": \"Dieppe\",\n    \"province\": \"NB\",\n    \"postal_code\": \"E1A 1A1\",\n    \"country\": \"Canada\",\n    \"latitude\": 46.0984,\n    \"longitude\": -64.7131\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 201\", function () { pm.expect([201]).to.include(pm.response.code); });",
+                  "let j = {}; try { j = pm.response.json(); } catch (e) {}",
+                  "{ const v = (() => { try { return j[\"data\"][\"market_id\"]; } catch (e) { return undefined; } })(); if (v !== undefined && v !== null) pm.collectionVariables.set(\"market_id\", v); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Set the weekly hours",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/markets/{{market_id}}/hours",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "markets",
+                "{{market_id}}",
+                "hours"
+              ],
+              "query": []
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"weekly_hours\": [\n    {\n      \"day\": 0,\n      \"closed\": false,\n      \"open\": \"09:00\",\n      \"close\": \"17:00\"\n    },\n    {\n      \"day\": 1,\n      \"closed\": false,\n      \"open\": \"09:00\",\n      \"close\": \"17:00\"\n    },\n    {\n      \"day\": 2,\n      \"closed\": false,\n      \"open\": \"09:00\",\n      \"close\": \"17:00\"\n    },\n    {\n      \"day\": 3,\n      \"closed\": false,\n      \"open\": \"09:00\",\n      \"close\": \"17:00\"\n    },\n    {\n      \"day\": 4,\n      \"closed\": false,\n      \"open\": \"09:00\",\n      \"close\": \"17:00\"\n    },\n    {\n      \"day\": 5,\n      \"closed\": true\n    },\n    {\n      \"day\": 6,\n      \"closed\": true\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Days 0-6; a closed day carries no times; times are HH:MM in the tenant's timezone."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () { pm.expect([200]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Read them (storefront key allowed; open_now)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{ecom_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/markets/{{market_id}}/hours",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "markets",
+                "{{market_id}}",
+                "hours"
+              ],
+              "query": []
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () { pm.expect([200]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Hours: close before open (400)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/markets/{{market_id}}/hours",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "markets",
+                "{{market_id}}",
+                "hours"
+              ],
+              "query": []
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"weekly_hours\": [\n    {\n      \"day\": 1,\n      \"closed\": false,\n      \"open\": \"17:00\",\n      \"close\": \"09:00\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 400\", function () { pm.expect([400]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Hours: a closed day with times (400)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/markets/{{market_id}}/hours",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "markets",
+                "{{market_id}}",
+                "hours"
+              ],
+              "query": []
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"weekly_hours\": [\n    {\n      \"day\": 1,\n      \"closed\": true,\n      \"open\": \"09:00\",\n      \"close\": \"17:00\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 400\", function () { pm.expect([400]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Hours: the same day twice (400)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/markets/{{market_id}}/hours",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "markets",
+                "{{market_id}}",
+                "hours"
+              ],
+              "query": []
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"weekly_hours\": [\n    {\n      \"day\": 1,\n      \"closed\": true\n    },\n    {\n      \"day\": 1,\n      \"closed\": true\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 400\", function () { pm.expect([400]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Hours: unknown market (404)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/markets/markets_missing/hours",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "markets",
+                "markets_missing",
+                "hours"
+              ],
+              "query": []
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 404\", function () { pm.expect([404]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Set hours with the storefront key (403)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{ecom_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/markets/{{market_id}}/hours",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "markets",
+                "{{market_id}}",
+                "hours"
+              ],
+              "query": []
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"weekly_hours\": [\n    {\n      \"day\": 0,\n      \"closed\": false,\n      \"open\": \"09:00\",\n      \"close\": \"17:00\"\n    },\n    {\n      \"day\": 1,\n      \"closed\": false,\n      \"open\": \"09:00\",\n      \"close\": \"17:00\"\n    },\n    {\n      \"day\": 2,\n      \"closed\": false,\n      \"open\": \"09:00\",\n      \"close\": \"17:00\"\n    },\n    {\n      \"day\": 3,\n      \"closed\": false,\n      \"open\": \"09:00\",\n      \"close\": \"17:00\"\n    },\n    {\n      \"day\": 4,\n      \"closed\": false,\n      \"open\": \"09:00\",\n      \"close\": \"17:00\"\n    },\n    {\n      \"day\": 5,\n      \"closed\": true\n    },\n    {\n      \"day\": 6,\n      \"closed\": true\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 403\", function () { pm.expect([403]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "5. Waitlist",
+      "item": [
+        {
+          "name": "Create a sold-out item (saves item_id)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/items/create",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "items",
+                "create"
+              ],
+              "query": []
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Sold out cake {{$timestamp}}\",\n  \"price\": \"20.00\",\n  \"status\": \"active\",\n  \"is_available\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 201\", function () { pm.expect([201]).to.include(pm.response.code); });",
+                  "let j = {}; try { j = pm.response.json(); } catch (e) {}",
+                  "{ const v = (() => { try { return j[\"data\"][\"item_id\"]; } catch (e) { return undefined; } })(); if (v !== undefined && v !== null) pm.collectionVariables.set(\"item_id\", v); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Join the waitlist (storefront key, 201)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{ecom_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/items/{{item_id}}/waitlist",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "items",
+                "{{item_id}}",
+                "waitlist"
+              ],
+              "query": []
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"Fan.{{$timestamp}}@example.test\",\n  \"quantity\": 2,\n  \"name\": \"Fran\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Idempotent per item, option and email: joining again answers 200 and updates the quantity."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 201\", function () { pm.expect([201]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Join: bad email (400)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{ecom_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/items/{{item_id}}/waitlist",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "items",
+                "{{item_id}}",
+                "waitlist"
+              ],
+              "query": []
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"nope\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 400\", function () { pm.expect([400]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Join: unknown item (404)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{ecom_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/items/items_missing/waitlist",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "items",
+                "items_missing",
+                "waitlist"
+              ],
+              "query": []
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"Fan.{{$timestamp}}@example.test\",\n  \"quantity\": 2,\n  \"name\": \"Fran\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 404\", function () { pm.expect([404]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List the waiting (staff)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/items/{{item_id}}/waitlist?status=waiting",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "items",
+                "{{item_id}}",
+                "waitlist"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "waiting"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () { pm.expect([200]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List with the storefront key (403)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{ecom_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/items/{{item_id}}/waitlist",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "items",
+                "{{item_id}}",
+                "waitlist"
+              ],
+              "query": []
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 403\", function () { pm.expect([403]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Restock notify: dry run (nothing sent)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{admin_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/items/{{item_id}}/restock-notify",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "items",
+                "{{item_id}}",
+                "restock-notify"
+              ],
+              "query": []
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"dry_run\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Reports would_notify without sending. Without dry_run one email goes to each waiting customer whose item is back in stock."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () { pm.expect([200]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Restock notify with the storefront key (403)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{ecom_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/items/{{item_id}}/restock-notify",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "items",
+                "{{item_id}}",
+                "restock-notify"
+              ],
+              "query": []
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 403\", function () { pm.expect([403]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "6. Another tenant",
+      "item": [
+        {
+          "name": "The other tenant's key cannot use this waitlist (403: the feature is off for that tenant)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{other_admin_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/items/{{item_id}}/waitlist",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "items",
+                "{{item_id}}",
+                "waitlist"
+              ],
+              "query": []
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 403\", function () { pm.expect([403]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

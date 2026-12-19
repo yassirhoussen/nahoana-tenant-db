@@ -14,13 +14,13 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from scripts.postman import (audit, auth, clients, customization_groups, delivery, discounts, inventory, invoices, items, markets, notifications, orders, pay_link,  # noqa: E402
+from scripts.postman import (audit, auth, clients, customization_groups, delivery, discounts, inventory, invoices, items, markets, notifications, operations, orders, pay_link,  # noqa: E402
                              payments, platform, preorders, stats, tenants, tracking, users)
 
 COLLECTIONS = {"discounts": discounts, "markets": markets, "delivery": delivery, "tracking": tracking,
                "clients": clients, "invoices": invoices, "payments": payments, "orders": orders, "preorders": preorders,
                "items": items, "stats": stats, "notifications": notifications, "pay-link": pay_link, "platform": platform, "auth": auth,
-               "customization-groups": customization_groups, "users": users, "audit": audit, "tenants": tenants, "inventory": inventory}
+               "customization-groups": customization_groups, "users": users, "audit": audit, "tenants": tenants, "inventory": inventory, "operations": operations}
 OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "postman")
 
 

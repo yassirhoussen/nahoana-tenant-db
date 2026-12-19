@@ -20,12 +20,12 @@ import copy as _copy
 
 from quart import g, request
 
-from src.business_logic import customization_library, inventory_logic, item_logic
+from src.business_logic import customization_library, inventory_logic, item_logic, waitlist_logic
 from src.dao.category_dao import CategoryDAO
 from src.dao.item_dao import ItemDAO
 from src.exceptions import FieldValueError, NotFound, ValidationFailed
 from src.handlers.base_handler import DEFAULT_PATHS, BaseHandler, endpoint
-from src.models.constants import ItemStatus, StockMovementType
+from src.models.constants import ItemStatus, StockMovementType, UserRole
 from src.models.item import Item
 from src.core.security.caller import Caller
 from src.business_logic.features import ensure_inventory, require_feature
@@ -34,7 +34,7 @@ from src.core.api.lookup import Lookup
 from src.core.api.nh_blueprint import Alias
 from src.core.api.request_schema import parse_body
 from src.core.api.response import created, ok
-from src.core.api.schema import Enum, Field, FieldCode, Int, ListOf, Money, Obj, Raw, Schema, Str, StrList
+from src.core.api.schema import Bool, Enum, Field, FieldCode, Int, ListOf, Money, Obj, Raw, Schema, Str, StrList
 from src.utils.utils import build_pagination, normalize_bool
 
 STATUS = Enum(ItemStatus)
@@ -59,6 +59,18 @@ class StockMovementBody(Schema):
     movement_type = Enum(StockMovementType.MANUAL, required=True)   # sale / return are written by orders only
     delta = Int(required=True, coerce=True)                          # signed: negative for lost / damaged / expired, positive for restock
     reason = Str(max_length=500, nullable=True)                      # required for lost / damaged / expired / adjustment
+
+
+class WaitlistJoinBody(Schema):
+    email = Str(required=True, allow_blank=False, max_length=254)
+    quantity = Int(min=1, max=999, coerce=True)                      # how many they would like (default 1)
+    option_id = Str(allow_blank=False, max_length=64, nullable=True)  # one option of the item, or the item as a whole
+    name = Str(max_length=120, nullable=True)                         # first name for the email greeting
+
+
+class RestockNotifyBody(Schema):
+    option_id = Str(allow_blank=False, max_length=64, nullable=True)  # only this option's waiters
+    dry_run = Bool()                                                  # count who would be emailed, send nothing
 
 
 class MoveItems(Schema):
@@ -328,6 +340,37 @@ class ItemHandler(BaseHandler):
                                                               refuse_negative=True)
         return await created({"movement": movement.to_dict(), "quantity_on_hand": on_hand, "low_stock_alert_triggered": triggered},
                               "Stock movement recorded")
+
+    # ----- waitlist for sold-out items (feature: waitlist) -----------------------------------------------------------
+
+    @endpoint("/<item_id>/waitlist", methods=["POST"], ecom=True, role=UserRole.MANAGER, operation="items.join_waitlist")
+    @require_feature("waitlist")
+    async def join_waitlist(self, item_id):
+        """A customer (storefront key) or staff for them joins a sold-out item's waitlist; joining twice updates the quantity (200, else 201)."""
+        data = await parse_body(WaitlistJoinBody)
+        entry, is_new = waitlist_logic.join(item_id, data["email"], data.get("quantity") or 1, data.get("option_id"), data.get("name"))
+        # The storefront gets no one else's data: only that the request was taken.
+        shown = {"waitlist_id": entry.waitlist_id, "item_id": entry.item_id, "option_id": entry.option_id,
+                 "quantity": entry.quantity, "status": entry.status}
+        return await (created if is_new else ok)(shown, "Added to the waitlist" if is_new else "Waitlist request updated")
+
+    @endpoint("/<item_id>/waitlist", methods=["GET"], role=UserRole.VIEWER, operation="items.list_waitlist")
+    @require_feature("waitlist")
+    async def list_waitlist(self, item_id):
+        """Who is waiting for the item (staff). `?status=waiting|notified`."""
+        status = (request.args.get("status") or "").strip() or None
+        if status and status not in ("waiting", "notified"):
+            raise ValidationFailed("status must be waiting or notified")
+        rows = waitlist_logic.entries(item_id, status)
+        return await ok({"item_id": item_id, "count": len(rows), "entries": [r.to_dict() for r in rows]}, "Waitlist retrieved")
+
+    @endpoint("/<item_id>/restock-notify", methods=["POST"], role=UserRole.MANAGER, operation="items.restock_notify")
+    @require_feature("waitlist")
+    async def restock_notify(self, item_id):
+        """Email the waiting customers whose item or option is in stock now (once each). `dry_run` only counts them."""
+        data = await parse_body(RestockNotifyBody)
+        result = waitlist_logic.notify_restocked(item_id, data.get("option_id"), bool(data.get("dry_run")))
+        return await ok(result, "Restock notifications processed")
 
     @endpoint("/<item_id>/options/<option_id>/stock-movements", methods=["GET"], operation="items.list_stock_movements")
     async def list_stock_movements(self, item_id, option_id):

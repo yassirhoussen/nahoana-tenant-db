@@ -1,6 +1,6 @@
 # API_CONTRACT_V2: nahoana-tenant-db
 
-**Document version: `V2-0.0.2`** (2026-12-17). Source of truth for the HTTP API of `nahoana-tenant-db`, for the shared admin console (`nahoana-tenant-admin`) and the storefront backends (`sw-ecom-lambda`, `nahoana-core-front`).
+**Document version: `V2-0.0.3`** (2026-12-17). Source of truth for the HTTP API of `nahoana-tenant-db`, for the shared admin console (`nahoana-tenant-admin`) and the storefront backends (`sw-ecom-lambda`, `nahoana-core-front`).
 
 How this document is made: everything under "Resource reference" (every route, who may call it, request bodies field by field, query parameters, the shape of a record, a recorded request and answer) is **generated from the code** by `scripts/build_contract.py`, and `tests/test_api_contract_v2.py` fails when the file is out of date. Only this overview, the per-resource notes (`docs/contract_v2/notes/`) and the appendix are hand-written. If you find a difference between this file and the running API, it is a bug in the code or in this file: report it with the `X-Request-Id` of the call.
 
@@ -16,8 +16,9 @@ Every change to the API or to this file adds one row below, in the same commit.
 
 | Version | Date | Author | Summary |
 |---|---|---|---|
+| V2-0.0.3 | 2026-12-18 | Romy Lai (yha) | **Four operations features.** `PUT /api/orders/bulk-status` (one status for up to 100 orders, partial success). Prep queue, feature `order_board`: `GET /api/orders/prep-queue`, `PATCH /api/orders/<id>/prep-status`; orders gain `prep_status`. Market opening hours: `GET` / `PUT /api/markets/<id>/hours`; markets gain `weekly_hours` (read-only on create and update). Waitlist, new feature `waitlist`: `POST` / `GET /api/items/<id>/waitlist`, `POST /api/items/<id>/restock-notify`; new `Waitlist` table (run `POST /api/platform/setup-db`). New audit type `order_prep_status_changed`. No existing field changed. |
 | V2-0.0.2 | 2026-12-17 | Romy Lai (yha) | **Four refusals the first end-to-end run found missing.** `POST /api/items/create` and `PUT /api/items/update/<id>`: an unknown `category_id` is `404` (as `category_ids[]` already was). `POST /api/items/<id>/options/<id>/stock-movements`: a manual stock-out that would take the count below zero is `409 INSUFFICIENT_STOCK`. `POST /api/orders/create`: an unknown `client_id` is `404`. Orders (create, address edits, items edit): a delivery address beyond `max_distance_km` is `422` with the new error code `OUTSIDE_DELIVERY_AREA` instead of being priced with no delivery line. No field added or removed. |
-| V2-0.0.1 | 2026-12-17 | Romy Lai (yha) | **First V2 edition.** Replaces `API_CONTRACT.md` (frozen at 7.40, kept only as history). Rebuilt from the code: all 297 mounted method and path pairs with their callers and roles, every request field with its type and limits, query parameters, record shapes and recorded examples. Fixes the drift found in V1: three paths it named that are not mounted (`GET /api/clients/get/by/email`, `GET /api/invoices/<id>`, `POST /api/setup-db`, now `POST /api/platform/setup-db`); request fields it never described (items: `item_type`, `short_description`, `related_items`, `combo_items`; payments: `transaction_idempotency_key`). Documents the code layout change (no API change). Known quirk kept for compatibility, see "Known quirks". |
+| V2-0.0.1 | 2026-12-17 | Romy Lai (yha) | **First V2 edition.** Replaces `API_CONTRACT.md` (frozen at 7.40, kept only as history). Rebuilt from the code: all 310 mounted method and path pairs with their callers and roles, every request field with its type and limits, query parameters, record shapes and recorded examples. Fixes the drift found in V1: three paths it named that are not mounted (`GET /api/clients/get/by/email`, `GET /api/invoices/<id>`, `POST /api/setup-db`, now `POST /api/platform/setup-db`); request fields it never described (items: `item_type`, `short_description`, `related_items`, `combo_items`; payments: `transaction_idempotency_key`). Documents the code layout change (no API change). Known quirk kept for compatibility, see "Known quirks". |
 
 Earlier history (V1, revisions 1.0 to 7.40, 2026-06 to 2026-12-16) stays in `API_CONTRACT.md`.
 
@@ -1941,6 +1942,8 @@ Answer:
 
 **Bulk.** `bulk-create` / `bulk-update` take one object or a list and answer with partial success (`created[]`/`updated[]` and `errors[]`); reorder by sending only `{item_id, sort_order}` pairs to `bulk-update`.
 
+**Waitlist (feature `waitlist`).** For an item that is sold out (`is_available: false`, or, with `inventory` on, the named option tracks stock and has none left). `POST /api/items/<id>/waitlist` (storefront key, or staff MANAGER and above) takes `{email, quantity?, option_id?, name?}`: `201` the first time, `200` when the same email asks again for the same item and option (the quantity is updated, no second row); `409` while the item or option is in stock or the item already has 1,000 people waiting; the answer shows only the caller's own entry. `GET /api/items/<id>/waitlist?status=waiting|notified` (VIEWER and above) lists who is waiting, with their emails. `POST /api/items/<id>/restock-notify` (MANAGER and above; `{option_id?, dry_run?}`) emails each waiting customer whose item or option is in stock now, once, then marks the entry `notified`; the answer is `{notified, waiting, failed}` (`dry_run` adds `would_notify` and sends nothing). A send that fails (the tenant's daily email cap, no sender) leaves that entry `waiting` for the next run. All three are `403 FEATURE_DISABLED` while `waitlist` is off. There is no reservation: the first to order gets the stock.
+
 Mounted at `/api/items` (`/api/v1/items` is the same route).
 
 ### GET `/api/items/<field>/<value>`
@@ -2545,6 +2548,33 @@ Answer:
   "message": "a reason is required for lost"
 }
 ```
+
+### POST `/api/items/<item_id>/restock-notify`
+
+Email the waiting customers whose item or option is in stock now (once each). `dry_run` only counts them.
+
+- **Who can call it:** tenant admin key, or console key + staff bearer token (role >= MANAGER).
+- **Operation id:** `items.restock_notify`
+
+### GET `/api/items/<item_id>/waitlist`
+
+Who is waiting for the item (staff). `?status=waiting|notified`.
+
+- **Who can call it:** tenant admin key, or console key + staff bearer token (role >= VIEWER).
+- **Operation id:** `items.list_waitlist`
+
+**Query parameters**
+
+| Parameter | Meaning |
+|---|---|
+| `status` | exact-match filter on `status` |
+
+### POST `/api/items/<item_id>/waitlist`
+
+A customer (storefront key) or staff for them joins a sold-out item's waitlist; joining twice updates the quantity (200, else 201).
+
+- **Who can call it:** tenant admin key, or console key + staff bearer token (role >= MANAGER); storefront key.
+- **Operation id:** `items.join_waitlist`
 
 ### POST `/api/items/bulk-create`
 
@@ -5372,6 +5402,9 @@ Answer:
 
 A market is a pickup or sales location. Its address is geocoded once on create and again on update only when the address fields changed (civic number, street, town, postal code, province, country); a failed lookup leaves the market without coordinates. Orders keep the market coordinates from the time they were placed: changing a market does not move existing orders.
 
+
+**Opening hours per weekday.** `GET /api/markets/<id>/hours` (VIEWER and above; the storefront key too) returns `{market_id, name, timezone, weekly_hours, open_now}`; `PUT /api/markets/<id>/hours` (`POST` too; MANAGER and above, audited) replaces the whole list from `{weekly_hours: [{day, closed}| {day, open, close}]}` (`[]` clears it). `day` is 0 (Monday) to 6 (Sunday), listed at most once; times are 24-hour `HH:MM` in the tenant's time zone, `close` after `open` (a day that runs past midnight is two entries). A day with no entry has no hours and counts as closed for `open_now`. These are machine-readable and separate from the display sentence `hours` and from `operation_days`; `weekly_hours` is on the market record but cannot be set by create or update (`400`). Nothing in the API refuses an order outside these hours yet: orders carry no market.
+
 Mounted at `/api/markets` (`/api/v1/markets` is the same route).
 
 ### GET `/api/markets/<field>/<value>`
@@ -5417,6 +5450,7 @@ alias with neither: every record, through the same filters, order and paging.
 | `market_type` | any JSON |
 | `notes` | any JSON |
 | `messages` | any JSON |
+| `weekly_hours` | any JSON |
 
 **Example** (`200`): `GET /api/markets/id/{{market_id}}`
 
@@ -5491,6 +5525,47 @@ Answer:
   "message": "Invalid status"
 }
 ```
+
+### GET `/api/markets/<market_id>/hours`
+
+The market's opening hours per weekday and whether it is open right now (tenant time zone).
+
+- **Who can call it:** tenant admin key, or console key + staff bearer token (role >= VIEWER); storefront key.
+- **Operation id:** `markets.hours`
+
+### POST `/api/markets/<market_id>/hours`
+
+Replace the market's weekly hours (`{weekly_hours: [{day, closed | open, close}]}`, `[]` clears them). Audited.
+
+- **Who can call it:** tenant admin key, or console key + staff bearer token (role >= MANAGER).
+- **Operation id:** `markets.set_hours`
+
+**Body (`HoursBody`)**
+
+| Field | Type | Required | Default | Rules |
+|---|---|---|---|---|
+| `weekly_hours` | object[] | yes |  | max 7 entries |
+| `weekly_hours[].day` | integer | yes |  | min 0; max 6 |
+| `weekly_hours[].closed` | boolean | no |  |  |
+| `weekly_hours[].open` | string | no |  | max 5 chars; null allowed |
+| `weekly_hours[].close` | string | no |  | max 5 chars; null allowed |
+
+### PUT `/api/markets/<market_id>/hours`
+
+Replace the market's weekly hours (`{weekly_hours: [{day, closed | open, close}]}`, `[]` clears them). Audited.
+
+- **Who can call it:** tenant admin key, or console key + staff bearer token (role >= MANAGER).
+- **Operation id:** `markets.set_hours`
+
+**Body (`HoursBody`)**
+
+| Field | Type | Required | Default | Rules |
+|---|---|---|---|---|
+| `weekly_hours` | object[] | yes |  | max 7 entries |
+| `weekly_hours[].day` | integer | yes |  | min 0; max 6 |
+| `weekly_hours[].closed` | boolean | no |  |  |
+| `weekly_hours[].open` | string | no |  | max 5 chars; null allowed |
+| `weekly_hours[].close` | string | no |  | max 5 chars; null allowed |
 
 ### GET `/api/markets/active`
 
@@ -5680,6 +5755,7 @@ One object, or an array (all-or-nothing: every entry is checked and built before
 | `market_type` | any JSON |
 | `notes` | any JSON |
 | `messages` | any JSON |
+| `weekly_hours` | any JSON |
 
 **Example** (`201`): `POST /api/markets/create`
 
@@ -5882,6 +5958,7 @@ Answer:
 | `market_type` | any JSON |
 | `notes` | any JSON |
 | `messages` | any JSON |
+| `weekly_hours` | any JSON |
 
 **Example** (`200`): `POST /api/markets/update/{{market_id}}`
 
@@ -6025,6 +6102,7 @@ Answer:
 | `market_type` | any JSON |
 | `notes` | any JSON |
 | `messages` | any JSON |
+| `weekly_hours` | any JSON |
 
 **Example** (`200`): `PUT /api/markets/update/{{market_id}}`
 
@@ -6179,6 +6257,10 @@ Answer:
 
 **Release stale drafts.** `POST /api/orders/release-stale-drafts` (feature `inventory`): body `{older_than_days?: 1..365, dry_run?: bool}`; cancels Draft orders untouched longer than that (default `inventory.draft_hold_days`, 7) that still hold tracked stock, returning it. Answer: `{older_than_days, dry_run, released: [{order_id, order_number, last_touched}], failed: [{order_id, error}]}`. Nothing calls it automatically.
 
+**Bulk status.** `PUT /api/orders/bulk-status` (`PATCH` and `POST` too; MANAGER and above) takes `{order_ids: [..up to 100], status}` and moves each order the way `PATCH /api/orders/status/<id>` would: the same flow rules, balance and prep-gate checks, audit event and, for `Canceled`, the same clean-up (links revoked, stock returned). It is partial success: the answer is `200` with `updated[]` (`{order_id, status}`) and `errors[]` (`{order_id, error, error_code}`: unknown order, a step the flow does not allow, a balance owed); orders that can take the status change even when others cannot. Another tenant's order is reported as not found.
+
+**Prep queue (feature `order_board`).** `GET /api/orders/prep-queue?date=YYYY-MM-DD` (default today in the tenant's time zone; `delivery_method=pickup|delivery`, `prep_status=pending|in_prep|ready`; any other query parameter is `400`) lists the orders due that day that are Confirmed, Deposit Received, Payment Received, In Preparation, Ready for pick-up or Ready for delivery, earliest `delivery_date` first, each with `items[]` (name, option, quantity, flavour selections), `delivery_note`, `status` and `prep_status`. `counts` is the day's `pending` / `in_prep` / `ready` tally and ignores the `prep_status` filter. `PATCH /api/orders/<id>/prep-status` (`PUT` and `POST` too; VIEWER and above) sets `{prep_status}` to any of the three values (a mis-tap can be undone); it never changes the order's `status`, is audited (`order_prep_status_changed`), and is `409` for an order that is not in the queue (a Draft, a Canceled order, one already out the door). Every order record now carries `prep_status` (`pending` for orders made before this existed). Orders carry no market, so the queue has no market filter. Both routes are `403 FEATURE_DISABLED` while `order_board` is off.
+
 Mounted at `/api/orders` (`/api/v1/orders` is the same route).
 
 ### GET `/api/orders/<field>/<value>`
@@ -6228,6 +6310,7 @@ alias with neither: every record, through the same filters, order and paging.
 | `ovverride` | any JSON |
 | `source` | any JSON |
 | `allow_partial_payment` | any JSON |
+| `prep_status` | any JSON |
 
 **Example** (`200`): `GET /api/orders/id/{{order_id}}`
 
@@ -6468,10 +6551,73 @@ Answer:
 }
 ```
 
+### POST `/api/orders/<order_id>/prep-status`
+
+pending / in_prep / ready: the kitchen's own marker. Never changes the order's `status`.
+
+- **Who can call it:** tenant admin key, or console key + staff bearer token (role >= VIEWER).
+- **Operation id:** `orders.prep_status`
+
+### PUT `/api/orders/<order_id>/prep-status`
+
+pending / in_prep / ready: the kitchen's own marker. Never changes the order's `status`.
+
+- **Who can call it:** tenant admin key, or console key + staff bearer token (role >= VIEWER).
+- **Operation id:** `orders.prep_status`
+
+### PATCH `/api/orders/<order_id>/prep-status`
+
+pending / in_prep / ready: the kitchen's own marker. Never changes the order's `status`.
+
+- **Who can call it:** tenant admin key, or console key + staff bearer token (role >= VIEWER).
+- **Operation id:** `orders.prep_status`
+
 ### GET `/api/orders/address/<order_id>`
 
 - **Who can call it:** tenant admin key, or console key + staff bearer token (role >= VIEWER).
 - **Operation id:** `orders.address`
+
+### POST `/api/orders/bulk-status`
+
+One status for up to 100 orders. Partial success: `updated[]` and `errors[]` (always 200 when the request itself is valid).
+
+- **Who can call it:** tenant admin key, or console key + staff bearer token (role >= MANAGER).
+- **Operation id:** `orders.bulk_status`
+
+**Body (`BulkStatusBody`)**
+
+| Field | Type | Required | Default | Rules |
+|---|---|---|---|---|
+| `order_ids` | string[] | yes |  | max 100 entries; duplicates dropped |
+| `status` | string (enum) | yes |  | one of `Draft`, `Placed`, `Confirmed`, `Deposit Received`, `Payment Received`, `Canceled`, `In Preparation`, `Ready for pick-up`, `Ready for delivery`, `In Transit`, `Delivered`, `Completed` |
+
+### PUT `/api/orders/bulk-status`
+
+One status for up to 100 orders. Partial success: `updated[]` and `errors[]` (always 200 when the request itself is valid).
+
+- **Who can call it:** tenant admin key, or console key + staff bearer token (role >= MANAGER).
+- **Operation id:** `orders.bulk_status`
+
+**Body (`BulkStatusBody`)**
+
+| Field | Type | Required | Default | Rules |
+|---|---|---|---|---|
+| `order_ids` | string[] | yes |  | max 100 entries; duplicates dropped |
+| `status` | string (enum) | yes |  | one of `Draft`, `Placed`, `Confirmed`, `Deposit Received`, `Payment Received`, `Canceled`, `In Preparation`, `Ready for pick-up`, `Ready for delivery`, `In Transit`, `Delivered`, `Completed` |
+
+### PATCH `/api/orders/bulk-status`
+
+One status for up to 100 orders. Partial success: `updated[]` and `errors[]` (always 200 when the request itself is valid).
+
+- **Who can call it:** tenant admin key, or console key + staff bearer token (role >= MANAGER).
+- **Operation id:** `orders.bulk_status`
+
+**Body (`BulkStatusBody`)**
+
+| Field | Type | Required | Default | Rules |
+|---|---|---|---|---|
+| `order_ids` | string[] | yes |  | max 100 entries; duplicates dropped |
+| `status` | string (enum) | yes |  | one of `Draft`, `Placed`, `Confirmed`, `Deposit Received`, `Payment Received`, `Canceled`, `In Preparation`, `Ready for pick-up`, `Ready for delivery`, `In Transit`, `Delivered`, `Completed` |
 
 ### GET `/api/orders/can_cancel/<order_id>`
 
@@ -6533,6 +6679,7 @@ Answer:
 | `ovverride` | any JSON |
 | `source` | any JSON |
 | `allow_partial_payment` | any JSON |
+| `prep_status` | any JSON |
 
 **Example** (`200`): `DELETE /api/orders/cancel/{{second_order_id}}`
 
@@ -6904,6 +7051,21 @@ Answer:
   "message": "Orders overview retrieved"
 }
 ```
+
+### GET `/api/orders/prep-queue`
+
+The day's orders (`?date=YYYY-MM-DD`, default today in the tenant's zone) in production order, with what to make; `?delivery_method`, `?prep_status`.
+
+- **Who can call it:** tenant admin key, or console key + staff bearer token (role >= VIEWER).
+- **Operation id:** `orders.prep_queue`
+
+**Query parameters**
+
+| Parameter | Meaning |
+|---|---|
+| `delivery_method` | `Delivery` or `Pickup`: only orders of that method |
+| `prep_status` | see the route description |
+| `date` | see the route description |
 
 ### POST `/api/orders/release-stale-drafts`
 

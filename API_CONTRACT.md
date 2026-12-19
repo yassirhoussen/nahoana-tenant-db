@@ -515,7 +515,13 @@ Issue store credit to a client. Creates an append-only ledger entry (positive am
 | PATCH | `/api/orders/<order_id>/partial-payment` | MANAGER | no |  |  |
 | POST | `/api/orders/<order_id>/partial-payment` | MANAGER | no |  |  |
 | PUT | `/api/orders/<order_id>/partial-payment` | MANAGER | no |  |  |
+| PATCH | `/api/orders/<order_id>/prep-status` | VIEWER | no |  |  |
+| POST | `/api/orders/<order_id>/prep-status` | VIEWER | no |  |  |
+| PUT | `/api/orders/<order_id>/prep-status` | VIEWER | no |  |  |
 | GET | `/api/orders/address/<order_id>` | VIEWER | no |  |  |
+| PATCH | `/api/orders/bulk-status` | MANAGER | no |  |  |
+| POST | `/api/orders/bulk-status` | MANAGER | no |  |  |
+| PUT | `/api/orders/bulk-status` | MANAGER | no |  |  |
 | GET | `/api/orders/can_cancel/<order_id>` | VIEWER | no |  |  |
 | GET | `/api/orders/can_update_items/<order_id>` | VIEWER | no |  |  |
 | DELETE | `/api/orders/cancel/<order_id>` | MANAGER | no |  |  |
@@ -526,6 +532,7 @@ Issue store credit to a client. Creates an append-only ledger entry (positive am
 | GET | `/api/orders/list/items/<item_id>` | VIEWER | no |  |  |
 | GET | `/api/orders/next_statuses/<order_id>` | VIEWER | no |  |  |
 | GET | `/api/orders/overview` | VIEWER | no |  |  |
+| GET | `/api/orders/prep-queue` | VIEWER | no |  |  |
 | POST | `/api/orders/release-stale-drafts` | MANAGER | no |  |  |
 | PATCH | `/api/orders/status/<order_id>` | VIEWER | no |  |  |
 | POST | `/api/orders/status/<order_id>` | VIEWER | no |  |  |
@@ -1601,6 +1608,9 @@ Customizations are **snapshotted** at order time — `choice_name` and `group_na
 | PUT | `/api/items/<item_id>/options/<option_id>/customization-groups` | MANAGER | no |  |  |
 | GET | `/api/items/<item_id>/options/<option_id>/stock-movements` | VIEWER | no |  |  |
 | POST | `/api/items/<item_id>/options/<option_id>/stock-movements` | MANAGER | no |  |  |
+| POST | `/api/items/<item_id>/restock-notify` | MANAGER | no |  |  |
+| GET | `/api/items/<item_id>/waitlist` | VIEWER | no |  |  |
+| POST | `/api/items/<item_id>/waitlist` | MANAGER | yes |  |  |
 | POST | `/api/items/bulk-create` | MANAGER | no |  |  |
 | POST | `/api/items/bulk-update` | MANAGER | no |  |  |
 | PUT | `/api/items/bulk-update` | MANAGER | no |  |  |
@@ -3119,6 +3129,9 @@ Markets represent pickup locations (farmers markets, pop-ups, etc.) with schedul
 | Method | URL | Min. role | Storefront key | Alias of | Deprecated |
 |---|---|---|---|---|---|
 | GET | `/api/markets/<field>/<value>` | VIEWER | no |  |  |
+| GET | `/api/markets/<market_id>/hours` | VIEWER | yes |  |  |
+| POST | `/api/markets/<market_id>/hours` | MANAGER | no |  |  |
+| PUT | `/api/markets/<market_id>/hours` | MANAGER | no |  |  |
 | GET | `/api/markets/active` | VIEWER | no |  |  |
 | GET | `/api/markets/available-dates/<market_id>` | VIEWER | no |  |  |
 | POST | `/api/markets/create` | MANAGER | no |  |  |

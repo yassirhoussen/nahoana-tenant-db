@@ -311,8 +311,10 @@ if __name__ == "__main__":
     set_flag_on("a", "payment_due_dates")
     set_flag_on("a", "shared_customization_groups")
     set_flag_on("a", "inventory")
+    set_flag_on("a", "order_board")
+    set_flag_on("a", "waitlist")
     super_token = session_for("a", "pmsuper", "SUPER_ADMIN")
-    for name in (sys.argv[1:] or ["discounts", "markets", "delivery", "tracking", "clients", "invoices", "payments", "orders", "preorders", "items", "stats", "notifications", "pay-link", "platform", "auth", "customization-groups", "users", "audit", "tenants", "inventory"]):
+    for name in (sys.argv[1:] or ["discounts", "markets", "delivery", "tracking", "clients", "invoices", "payments", "orders", "preorders", "items", "stats", "notifications", "pay-link", "platform", "auth", "customization-groups", "users", "audit", "tenants", "inventory", "operations"]):
         run(name, {**environment, **({"access_token": super_token} if name == "audit" else {}), **(seed_money_orders() if name in ("invoices", "payments", "pay-link") else {})})
     if os.environ.get("CAPTURE_EXAMPLES"):
         secret = re.compile(r"(token|password|secret|otp|reset_code|key|hash|authorization|challenge)", re.I)

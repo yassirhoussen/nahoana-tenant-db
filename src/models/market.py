@@ -78,6 +78,24 @@ class MarketExtraDate:
         return cls(date=data.get("date"), label=data.get("label"), hours=data.get("hours"))
 
 
+class MarketDayHours:
+    """One weekday of a market's opening hours: a day number (Monday=0 ... Sunday=6) and either `closed` or an open and close time."""
+
+    def __init__(self, day=None, closed=False, open_time=None, close_time=None):
+        self.day = day
+        self.closed = bool(closed)
+        self.open_time = None if closed else open_time      # "HH:MM", 24-hour, in the tenant's time zone
+        self.close_time = None if closed else close_time
+
+    def to_dict(self):
+        return {"day": self.day, "closed": self.closed, "open": self.open_time, "close": self.close_time}
+
+    @classmethod
+    def from_dict(cls, data):
+        return cls(day=int(data["day"]) if data.get("day") is not None else None, closed=data.get("closed", False),
+                   open_time=data.get("open"), close_time=data.get("close"))
+
+
 class Market(BaseModel):
     base_table_name = "Markets"
     key_schema = [{"AttributeName": "market_id", "KeyType": "HASH"}]
@@ -102,6 +120,7 @@ class Market(BaseModel):
         market_type: str = MarketType.SEASONAL,
         notes: list = None,
         messages=None,
+        weekly_hours=None,
     ):
         # Owning tenant: always the request's tenant, never a payload value.
         # Set once; see BaseModel.current_tenant_id() / __setattr__.
@@ -123,6 +142,7 @@ class Market(BaseModel):
         self.created_at = created_at or datetime.now()
         self.updated_at = updated_at or datetime.now()
         self.messages = messages                     # [MarketMessage] (see setter)
+        self.weekly_hours = weekly_hours             # [MarketDayHours]: set only through PUT /<id>/hours (see setter)
 
     # The update handler assigns request values with setattr(), so the typed
     # fields convert on every assignment, not only in __init__/from_dict.
@@ -150,6 +170,14 @@ class Market(BaseModel):
     def messages(self, value):
         self._messages = typed_list(MarketMessage, value)
 
+    @property
+    def weekly_hours(self):
+        return self._weekly_hours
+
+    @weekly_hours.setter
+    def weekly_hours(self, value):
+        self._weekly_hours = typed_list(MarketDayHours, value)
+
     def to_dict(self):
         return {
             "market_id": self.market_id,
@@ -168,6 +196,7 @@ class Market(BaseModel):
             "market_type": self.market_type,
             "notes": self.notes,
             "messages": [m.to_dict() for m in self.messages],
+            "weekly_hours": [h.to_dict() for h in self.weekly_hours],
             "created_at": to_iso(self.created_at),
             "updated_at": to_iso(self.updated_at),
         }
@@ -192,4 +221,5 @@ class Market(BaseModel):
             market_type=data.get("market_type", MarketType.SEASONAL),
             notes=data.get("notes") or [],
             messages=data.get("messages") or [],
+            weekly_hours=data.get("weekly_hours") or [],
         )

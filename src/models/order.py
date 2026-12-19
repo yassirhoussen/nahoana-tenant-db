@@ -219,6 +219,7 @@ class Order(BaseModel):
         allow_partial_payment=False,
         access_token_hash=None,  # SHA-256 hash of the ecom capability token; never store plaintext
         active_order_link_exp=None,  # unix seconds; exp of the most-recently-minted derived order-view link token
+        prep_status=None,  # "pending" | "in_prep" | "ready": the kitchen's own progress, separate from `status`
     ):
         # Owning tenant: always the request's tenant, never a payload value.
         # Set once; see BaseModel.current_tenant_id() / __setattr__.
@@ -246,6 +247,7 @@ class Order(BaseModel):
         self.allow_partial_payment = normalize_bool(allow_partial_payment, default=False)
         self.access_token_hash = access_token_hash
         self.active_order_link_exp = active_order_link_exp
+        self.prep_status = prep_status or "pending"
 
     def to_dict(self):
         return {
@@ -268,6 +270,7 @@ class Order(BaseModel):
             "allow_partial_payment": self.allow_partial_payment,
             "access_token_hash": self.access_token_hash,
             "active_order_link_exp": self.active_order_link_exp,
+            "prep_status": self.prep_status,
             "ovverride": [override.to_dict() for override in self.ovverride],
         }
 
@@ -304,5 +307,6 @@ class Order(BaseModel):
             allow_partial_payment=data.get("allow_partial_payment", False),
             access_token_hash=data.get("access_token_hash"),
             active_order_link_exp=data.get("active_order_link_exp"),
+            prep_status=data.get("prep_status"),
             ovverride=data.get("ovverride") or [],
         )

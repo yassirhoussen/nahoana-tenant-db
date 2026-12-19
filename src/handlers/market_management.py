@@ -17,15 +17,16 @@ URLs and roles are those of the handler this replaces. What changes for a caller
   - records no longer carry `tenant_id`; list takes `?sort=` / `?order=` and refuses unknown query parameters (`400`).
 There is no delete route (markets are switched off with `status = "Inactive"`), as before.
 """
-from src.business_logic import market_logic
+from src.business_logic import market_hours, market_logic
 from src.dao.market_dao import MarketDAO
-from src.exceptions import ValidationFailed
+from src.exceptions import NotFound, ValidationFailed
 from src.handlers.base_handler import BaseHandler, endpoint
-from src.models.constants import MarketStatus, MarketType
+from src.models.constants import MarketStatus, MarketType, UserRole
 from src.models.market import Market
 from src.core.api.lookup import Lookup
+from src.core.api.request_schema import parse_body
 from src.core.api.response import created, error_response, ok
-from src.core.api.schema import Bool, Coordinate, Date, Enum, FieldError, Int, ListOf, Obj, Str
+from src.core.api.schema import Schema, Bool, Coordinate, Date, Enum, FieldError, Int, ListOf, Obj, Str
 
 STATUS = Enum(MarketStatus, ignore_case=True)
 MESSAGE_TYPES = ("info", "warning", "alert")
@@ -58,6 +59,13 @@ MESSAGE = Obj(
 )
 
 
+DAY_HOURS = Obj(day=Int(min=0, max=6, required=True), closed=Bool(), open=Str(max_length=5, nullable=True), close=Str(max_length=5, nullable=True))
+
+
+class HoursBody(Schema):
+    weekly_hours = ListOf(DAY_HOURS, max_items=7, required=True)
+
+
 class MarketHandler(BaseHandler):
     blueprint_name = "market_management"
     model = Market
@@ -83,6 +91,7 @@ class MarketHandler(BaseHandler):
     sortable = ("name", "start_date", "end_date", "status")
     default_sort = ("name",)
     exposes = ("list", "get", "create", "update")
+    readonly = ("weekly_hours",)                # only through PUT /<id>/hours
     lookups = {"status": Lookup(values=STATUS.allowed)}
     ecom_verbs = ("list",)                  # the storefront key lists markets, as before
     label = "Market"
@@ -104,6 +113,29 @@ class MarketHandler(BaseHandler):
             raise ValidationFailed("end_date must not be before start_date")
         if (market.cutoff_day is None) != (market.cutoff_hour is None):
             raise ValidationFailed("cutoff_day and cutoff_hour go together: send both or neither")
+
+    # ----- opening hours per weekday ------------------------------------------------------------------
+
+    @endpoint("/<market_id>/hours", methods=["GET"], ecom=True, role=UserRole.VIEWER, operation="markets.hours")
+    async def hours(self, market_id):
+        """The market's opening hours per weekday and whether it is open right now (tenant time zone)."""
+        return await ok(market_hours.view(self._market(market_id)), "Market hours retrieved")
+
+    @endpoint("/<market_id>/hours", methods=["PUT", "POST"], role=UserRole.MANAGER, operation="markets.set_hours")
+    async def set_hours(self, market_id):
+        """Replace the market's weekly hours (`{weekly_hours: [{day, closed | open, close}]}`, `[]` clears them). Audited."""
+        data = await parse_body(HoursBody)
+        market = self._market(market_id)
+        before = self.audit_snapshot(market)
+        market.weekly_hours = market_hours.parse(data["weekly_hours"])
+        self.save_audited(market, "update", before)
+        return await ok(market_hours.view(market), "Market hours updated")
+
+    def _market(self, market_id):
+        market = self.dao.get({self.id_field: market_id})
+        if not market:
+            raise NotFound("Market not found")
+        return market
 
     # ----- geocoding (async, so ahead of the sync build / apply hooks) --------------------------------
 

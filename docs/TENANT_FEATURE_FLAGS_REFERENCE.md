@@ -20,7 +20,9 @@ Guide with every field: `docs/HOWTO/HOWTO_CREATE_TENANT.md`.
 | `store_credit` | off | | issuing and redeeming client credit | |
 | `inventory` | off | | stock per option, the ledger, stock counts, low-stock alerts, order stock movements | `inventory.*` |
 | `order_self_service_mode` | `pay_only` | | highest scope an order-view link may have (`staff_only` / `pay_only` / `full_self_service`) | `links.*` |
-| `order_board`, `prep_sheet`, `order_calendar` | off | | **console screens only**: this API has no endpoint behind them | `board.*`, `prep_sheet.*` |
+| `order_board` | off | | the prep queue: `GET /api/orders/prep-queue` and `PATCH /api/orders/<id>/prep-status` (also drives the console's board screen) | `board.*` |
+| `waitlist` | off | | the waitlist for sold-out items: `POST` / `GET /api/items/<id>/waitlist`, `POST /api/items/<id>/restock-notify` | |
+| `prep_sheet`, `order_calendar` | off | | **console screens only**: this API has no endpoint behind them | `prep_sheet.*` |
 
 Two rules are checked when settings are written (`FeatureSettings.validate`, so `400` / a refused script, never a silent half state):
 `shared_customization_groups` needs `customization`; `payment_due_dates` needs `partial_payment`.
@@ -71,7 +73,14 @@ Two rules are checked when settings are written (`FeatureSettings.validate`, so 
 ### `order_self_service_mode`
 - Not on/off: `staff_only` (links are `read`), `pay_only` (up to `pay`, the default), `full_self_service` (up to `full`). Applied when a link token is minted (`order_service.mint_link`), so lowering it does not revoke a link already sent.
 
-### `order_board`, `prep_sheet`, `order_calendar`
+### `order_board`
+- Gates the kitchen view: `GET /api/orders/prep-queue` (the day's orders, earliest first, with what to make) and `PATCH /api/orders/<id>/prep-status` (`pending` / `in_prep` / `ready`). Off: both are `403 FEATURE_DISABLED`. The marker is separate from the order's `status`, so a VIEWER (kitchen staff) can use it.
+- The console's board screen reads the same flag.
+
+### `waitlist`
+- A customer joins a sold-out item's waitlist (`POST /api/items/<id>/waitlist`, storefront key or staff); staff read it (`GET`) and send the restock email (`POST /api/items/<id>/restock-notify`, once per person, counted against `limits.emails_per_day`). Off: all three are `403 FEATURE_DISABLED`. Needs no other flag; stock-based "sold out" only applies when `inventory` is on (otherwise only `is_available: false` counts).
+
+### `prep_sheet`, `order_calendar`
 - Stored and returned for the admin console; **no route here changes with them**.
 
 ## Precedence between the switches

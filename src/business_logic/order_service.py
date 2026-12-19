@@ -192,7 +192,7 @@ async def check_delivery_area(address, method):
 # ----- the audit event of an order write ---------------------------------------------------------------------------
 
 AUDIT_FIELDS = ("status", "delivery_method", "delivery_date", "delivery_note", "delivery_address", "discount_ids",
-                "allow_partial_payment", "items")
+                "allow_partial_payment", "items", "prep_status")
 AUDIT_MASKED = ("delivery_address", "delivery_note")           # where the customer lives / what they wrote: said to have changed, not shown
 
 
@@ -202,7 +202,7 @@ def audit_snapshot(order) -> dict:
     return {
         "status": order.status, "delivery_method": order.delivery_method, "delivery_date": order.delivery_date,
         "delivery_note": order.delivery_note, "delivery_address": str(address) if address else None,
-        "discount_ids": ",".join(order.discount_ids or []) or None, "allow_partial_payment": bool(order.allow_partial_payment),
+        "discount_ids": ",".join(order.discount_ids or []) or None, "allow_partial_payment": bool(order.allow_partial_payment), "prep_status": order.prep_status,
         "items": "; ".join(f"{i.item_id}/{i.option_id or '-'} x{i.quantity} @{i.price}" for i in order.orderItems or []) or None,
     }
 
@@ -465,6 +465,27 @@ def change_status(order, new_status, role=None):
     save_audited(order, AuditType.ORDER_CANCELED if new_status == OrderStatus.CANCELED else AuditType.ORDER_STATUS_ADVANCED, before)
     revoke_links_if_canceled(order)
     return order
+
+
+def change_status_many(order_ids, new_status, role=None):
+    """
+    One status for several orders (e.g. everything for Saturday pickup is Ready at the end of prep). Each order goes through
+    change_status(), so the flow rules, the VIEWER limits, the audit event and the cancel clean-up are exactly the single route's.
+    Partial success: an order that cannot take the status (unknown, wrong flow step, balance owed) is reported in `errors`, the
+    rest still change. Returns {"updated": [{order_id, status}], "errors": [{order_id, error, error_code?}]}.
+    """
+    updated, errors = [], []
+    for order_id in order_ids:
+        order = OrderDAO.get({"order_id": order_id})
+        if not order:
+            errors.append({"order_id": order_id, "error": "Order not found", "error_code": None})
+            continue
+        try:
+            changed = change_status(order, new_status, role=role)
+            updated.append({"order_id": changed.order_id, "status": changed.status})
+        except AppError as err:
+            errors.append({"order_id": order_id, "error": str(err), "error_code": getattr(err, "error_code", None)})
+    return {"updated": updated, "errors": errors}
 
 
 def override_status(order, new_status):

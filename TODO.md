@@ -14,43 +14,33 @@ history was dropped (it stays in `sw-db-lambda`).
 
 Phases come from `docs/MULTI_TENANCY_ROADMAP.md`, which holds the scope and exit criteria; only status is tracked here.
 
-- `[missing]` Phase 4 follow-ups (steps 4.1–4.8 and Phase 4B (audit log) built 2026-12-09 (4.8 = reset keyed by workspace + username, password-rules route, username rule, override routes ADMIN), tested offline, **not deployed**): (1) **before deploying to prod**: re-apply the IAM policies (`UpdateItem`, `UpdateTimeToLive`, `DescribeTimeToLive`), run `POST /api/platform/setup-db` (creates `TenantSlugs`, `StaffSessions`, `AuthAttempts`, `UserClaims`, `AuditEvents`, `PlatformAuditEvents`) and set `X_API_KEY_CONSOLE` (no `backfill_user_claims.py` on prod: it has no users before Phase 4, owner 2026-12-18; the script stays for any environment that had users before the claims table existed); give each existing tenant a slug claim (`provision_tenant.py --slug <slug>` claims the default `slug = tenant_id` for tenants created before Phase 4); (2) `nahoana-tenant-admin`'s confirmation of the route -> role table (entries marked "to confirm": `override-status`, `override-items`, `override-address`), the case rules (4.21) and the password rules (4.Q10); (4) live checks of the staff flow against the test function (Phase 3 style: `tests/live_*`); (5) hide SUPER_ADMIN accounts from a tenant ADMIN's `GET /users/list`? (not decided).
+- `[state]` Everything through Phase 7, inventory, the customization library and the V2 contract is **deployed to the test function only** (`test-nahoana-tenant-db`, 2026-12-18: smoke test, staff sign-in with a real emailed code, end-to-end scenarios). **Nothing is deployed to prod.**
 - `[missing]` **Operator tenant `nahoana` in AWS (test, then prod): not done anywhere**; no platform call except `setup-db` works until it exists. Checklist: `docs/HOWTO/HOWTO_PLATFORM_OPERATORS.md` section 8; go-live entry: `docs/PROD_GO_LIVE_CONFIGURATION.md` section 8A.
-- `[future]` Deferred Phase 7 items and adding a GSI to live shared tables: `docs/FUTURE_RELEASES.md`.
-- `[missing]` Phase 5 (localization: built, tested offline, **not deployed**): copy `API_CONTRACT.md` (7.22) to the consumer repos. Record: `docs/multi-tenancy/PHASE_05_LOCALIZATION.md`.
-- `[missing]` Phase 6 (limits, logs, metrics: built, tested offline and live on the test function, **not deployed to prod**): owner to confirm the default numbers (6.Q1), the alarm recipients (6.Q2), log retention (6.Q3) and prod reserved concurrency (6.Q4); apply `deploy/cloudwatch/alarms.yaml` (needs an SNS topic); copy `API_CONTRACT.md` (7.23) to the consumer repos. Dashboard per tenant and Lambda concurrency isolation: `docs/FUTURE_RELEASES.md`.
-- `[missing]` Phase 7 (tenant lifecycle: built, tested offline, **not deployed**): get the front end and admin console to validate key rotation (checklist in the Phase 7 doc); copy `API_CONTRACT.md` 7.24 to 7.30 to the consumer repos. Deferred items (PITR, restore, migration runner, API tenant creation): `docs/FUTURE_RELEASES.md`. Record: `docs/multi-tenancy/PHASE_07_TENANT_LIFECYCLE.md`.
-- `[future]` Phase 8: usage metering moves to its own repo and Lambda, with its own analysis; nothing to build here. `docs/FUTURE_RELEASES.md`, `docs/multi-tenancy/PHASE_08_USAGE_METERING.md`.
+- `[missing]` **Consumers (owner applies these in the other repos, deferred until setup is complete):** copy `API_CONTRACT_V2.md` (`V2-0.0.2`) to the shared admin console (`nahoana-tenant-admin`), the storefront backends and `nahoana-core-front`, and follow `docs/CONSUMER_UPDATE_V2.md`. `API_CONTRACT.md` is frozen at 7.40 (history only); the per-phase copy reminders it carried are superseded.
+- `[missing]` Phase 4 (staff auth) follow-ups: (1) before prod: re-apply the IAM policies (`UpdateItem`, `UpdateTimeToLive`, `DescribeTimeToLive`) and set `X_API_KEY_CONSOLE` (`setup-db` creates the tables; no `backfill_user_claims.py` on prod: it has no users from before Phase 4, owner 2026-12-18; the script stays for any environment that had some); (2) `nahoana-tenant-admin`'s confirmation of the route -> role table (entries marked "to confirm": `override-status`, `override-items`, `override-address`), the case rules (4.21) and the password rules (4.Q10); (3) `[idea]` hide SUPER_ADMIN accounts from a tenant ADMIN's `GET /users/list`? (not decided).
+- `[missing]` Phase 6 (limits, logs, metrics) before prod: owner to confirm the default numbers (6.Q1), the alarm recipients (6.Q2), log retention (6.Q3) and prod reserved concurrency (6.Q4); apply `deploy/cloudwatch/alarms.yaml` (needs an SNS topic). Per-tenant dashboard and Lambda concurrency isolation: `docs/FUTURE_RELEASES.md`.
+- `[missing]` Phase 7 (tenant lifecycle): the admin console and storefront validate key rotation (checklist in `docs/multi-tenancy/PHASE_07_TENANT_LIFECYCLE.md`).
+- `[future]` Deferred Phase 7 items (PITR, restore, migration runner, API tenant creation) and adding a GSI to live shared tables: `docs/FUTURE_RELEASES.md`. Phase 8 (usage metering) moves to its own repo and Lambda: `docs/multi-tenancy/PHASE_08_USAGE_METERING.md`.
 - `[missing]` Port `src/handlers/user_management.py` (484 lines, plain Blueprint, 9 broad `except Exception`, 3 bare `get_json`) to `BaseHandler` / `NhBlueprint` with schemas: the last handler off the standard (`docs/HANDLER_UPDATE_BACKLOG.md`, section A).
-- `[missing]` Phase 9: first production tenant (go-live runbook and gate)
-- `[missing]` Phase 10: Sweet Vanilla migration
-- `[missing]` **Copy `API_CONTRACT.md` to `nahoana-core-front`** per the API Contract Sync rule. __BACKLOG__: deferred by the owner on 2026-12-07 until setup is complete (Phase 1 record, 1.4). The owner applies it in that repo.
-- `[missing]` **Before the first deploy to the prod function** (the complete list, state read 2026-12-14: `docs/PROD_GO_LIVE_CONFIGURATION.md`; the notes below are the 2026-12-08 summary) (same AWS account as Sweet Vanilla; deferred to Phase 9, owner 2026-12-08). Done 2026-12-08 (owner, verified read-only): handler `quart_app.handler`, runtime and sizes (3.5), `TABLE_PREFIX=nh_`, `X_API_KEY_PLATFORM`, `ORDER_LINK_TOKEN_SECRET` / `PAY_LINK_TOKEN_SECRET` (different from test's), `SES_SHARED_SENDER`, role policy (matches `deploy/iam/prod-role-policy.json`). Left:
+- `[missing]` Phase 9: first production tenant (go-live runbook and gate). Phase 10: Sweet Vanilla migration.
+- `[missing]` **Before the first deploy to the prod function** (the complete list, state read 2026-12-14: `docs/PROD_GO_LIVE_CONFIGURATION.md`; the notes below are a summary) (same AWS account as Sweet Vanilla; deferred to Phase 9, owner 2026-12-08). Done 2026-12-08 (owner, verified read-only): handler `quart_app.handler`, runtime and sizes (3.5), `TABLE_PREFIX=nh_`, `X_API_KEY_PLATFORM`, `ORDER_LINK_TOKEN_SECRET` / `PAY_LINK_TOKEN_SECRET` (different from test's), `SES_SHARED_SENDER`, role policy (matches `deploy/iam/prod-role-policy.json`). Left:
   - **set `ENVIRONMENT=production`** on the prod function: without it the app runs as `development` (DynamoDB endpoint `http://localhost:8000`, so every request fails, and the `nh_`-only startup guard is skipped)
   - **reserved concurrency 2** on the prod function (3.5; currently none)
   - deploy: `build_lambda.sh --stage prod --func_name <prod> …` (asks for approval), then `GET /api/health`
-  - create every table once (`POST /api/platform/setup-db`; ~80 s, so give the client a long timeout)
+  - create every table once (`POST /api/platform/setup-db` with the platform key and an `X-Platform-Operator` header; ~80 s, so give the client a long timeout)
   - each tenant and its keys (`scripts/provision_tenant.py --env-file .env`), then its settings (`scripts/tenant_settings.py --env-file .env … set` and `validate`); the operator user needs a prod equivalent of `deploy/iam/operator-test-policy.json` for `nh_*` (minus `nh_test_*`) only when that's needed (Phase 9)
   - a tenant with its own sender: add its SES identity to both roles' SES statement
   - (the test function is fully set up and passed the Phase 3 exit check, 2026-12-08: use it as the reference)
 
+  - `setup-db` creates every table with all its indexes (including `CustomizationGroups`, `StockMovements`, `StockCounts`, `DeliveryDateIndex`): `scripts/add_gsi.py` is only for tables that already exist
 ---
 
 ## Open items carried over from sw-db-lambda
 
 ### [idea] Apply the same `client_id` ownership check to `POST /api/orders/create`
-The admin console's `/orders/create` flow trusts an admin-supplied `client_id` from a
-query param with no independent backend verification — currently mitigated only by the
-console's own MANAGER+ role gate, not by this backend. Low priority since it requires the admin key (already broadly trusted) and staff already
-have to be logged in with an elevated role to reach it. Also structurally different:
-`order_management.py`'s create handler requires an existing `client_id` outright (no
-inline client object to match against), so `client_identity_matches()` doesn't
-transplant directly — would need its own design if ever prioritized.
-
-
-
----
-
+`POST /api/orders/create` now refuses an unknown `client_id` (`404`), but still trusts any existing one: an admin-supplied `client_id`
+is not matched against the caller (the preorder route does, with `client_identity_matches()`). Low priority: it needs the admin key or a
+staff session at MANAGER or above. The create handler has no inline client object to match against, so it would need its own design.
 
 ---
 
@@ -134,33 +124,13 @@ Payment provider webhooks (Square, Helcim) should live in their own Lambda, isol
 
 ## API Ideas — Operations & Staff-Facing
 
-### Inventory & Stock Tracking (BUILT 2026-12-16)
+### Inventory & Stock Tracking (built 2026-12-16)
 Built: ledger, order sync, atomic blocking, stale-draft release, stock counts with discrepancy sign-off (`docs/INVENTORY_MANAGEMENT_REQUEST.md`, `docs/INVENTORY_STOCK_COUNT_REQUEST.md`, contract 7.39 and 7.40).
 Left: `[missing]` a scheduled trigger for `POST /api/orders/release-stale-drafts`; `[missing]` write the opening count in the item's own transaction; `[idea]` per-option availability, a console stock report page, waitlist for sold-out items. Details: `docs/FUTURE_RELEASES.md`.
 
-### [idea] Prep Queue / Kitchen View
-A lightweight endpoint for the production floor, separate from the full order management flow.
-
-- `GET /api/orders/prep-queue?date=<date>&market=<id>` — orders for the day sorted by pickup/delivery time, with prep status.
-- `PATCH /api/orders/<id>/prep-status` — three states: `pending → in_prep → ready`. Intentionally separate from the main `OrderStatus` so kitchen staff don't need full order write access.
-- Feeds the order prep reminder digest without requiring a full order update call.
-
-### [idea] Shift / Business Hours Configuration
-`GET/PUT /api/markets/<id>/hours` — store open/close times per day of week per market. Used to:
-
-- Gate order placement outside business hours.
-- Scope prep reminder digests to actual working hours.
-- Drive the hourly sales report window (10 AM – 8 PM, as in the Square report).
-
-### [idea] Waitlist / Sold-Out Handling
-When an item hits zero stock, allow customers to join a waitlist.
-
-- `POST /api/items/<id>/waitlist` — capture email + quantity requested.
-- `POST /api/items/<id>/restock-notify` — trigger SES to all waitlisted contacts when stock is replenished.
-- Low build cost; high customer retention value for limited/seasonal items.
-
-### [idea] Bulk Order Status Update
-`PUT /api/orders/bulk-status` — update multiple orders to the same status in one call (e.g. mark all Saturday pickup orders as `Ready` at end of prep). Accepts `order_ids[]` + `status`. Follows the existing partial-success pattern with `updated[]` and `errors[]`.
+### Operations features (built 2026-12-18)
+Built: prep queue, business hours, waitlist / restock notify, bulk order status (`docs/OPS_FEATURES_REQUEST.md`, contract V2-0.0.3).
+Left: `[idea]` use business hours to gate order placement and the digest windows; `[missing]` e2e scenario steps for these four (Postman: `postman/nahoana-tenant-db.operations.collection.json`).
 
 ### [idea] Soft-Delete Recovery
 `POST /api/items/<id>/restore` (and equivalent for other domains) to un-delete accidentally soft-deleted records. The data is already present in DynamoDB with `deleted=True` — this just flips the flag. Avoids having to manually patch DynamoDB in production.
@@ -209,5 +179,3 @@ Extend `GET /api/stats/` with customer lifecycle metrics:
 
 ### [idea] Discount Effectiveness Analytics
 `GET /api/discounts/<id>/analytics` — redemption count, total revenue influenced, average order size with vs. without the discount, and net margin impact (revenue gained vs. discount cost). Discounts are currently applied but never measured.
-
-- **Customization library deploy (2026-12-16):** run `POST /api/platform/setup-db` on test then prod before deploying (creates `CustomizationGroups`); run `scripts/add_gsi.py` for `DeliveryDateIndex` on prod `Orders`; copy `API_CONTRACT.md` 7.31–7.40 to the consumer repos; run setup-db for `StockMovements` and `StockCounts` too. Phase 2 (category-level groups) is in `docs/FUTURE_RELEASES.md`.

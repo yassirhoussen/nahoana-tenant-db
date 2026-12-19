@@ -22,12 +22,12 @@ from botocore.exceptions import ClientError
 
 from quart import request
 
-from src.business_logic import order_service
+from src.business_logic import order_service, prep_queue
 from src.dao.item_dao import ItemDAO
 from src.dao.order_dao import OrderDAO
 from src.exceptions import AppError, Forbidden, NotFound, ValidationFailed
 from src.handlers.base_handler import DEFAULT_PATHS, BaseHandler, endpoint
-from src.models.constants import OrderStatus, UserRole
+from src.models.constants import OrderStatus, PrepStatus, UserRole
 from src.models.order import Order
 from src.core.security.access_control import order_access_allowed
 from src.business_logic.features import require_feature
@@ -88,6 +88,15 @@ class ReleaseDrafts(Schema):
 
 class StatusBody(Schema):
     status = Enum(order_service.ORDER_STATUSES, required=True)
+
+
+class BulkStatusBody(Schema):
+    order_ids = StrList(required=True, max_items=100)
+    status = Enum(order_service.ORDER_STATUSES, required=True)
+
+
+class PrepStatusBody(Schema):
+    prep_status = Enum(PrepStatus.ALL, required=True)
 
 
 class OverrideStatusBody(Schema):
@@ -261,6 +270,36 @@ class OrderHandler(BaseHandler):
             raise ValidationFailed("Invalid status")
         order = order_service.change_status(self._order(order_id), data["status"], role=Caller.current().role)
         return await ok({"order_id": order.order_id, "status": order.status}, "Order status updated")
+
+    @endpoint("/bulk-status", methods=["PATCH", "PUT", "POST"], role=UserRole.MANAGER, operation="orders.bulk_status")
+    async def bulk_status(self):
+        """One status for up to 100 orders. Partial success: `updated[]` and `errors[]` (always 200 when the request itself is valid)."""
+        data = await parse_body(BulkStatusBody)
+        if not data["order_ids"]:
+            raise ValidationFailed("order_ids is required")
+        result = order_service.change_status_many(data["order_ids"], data["status"], role=Caller.current().role)
+        return await ok(result, f"{len(result['updated'])} order(s) updated, {len(result['errors'])} not changed")
+
+    # ----- the kitchen view (feature: order_board) ------------------------------------------------------------------------
+
+    @endpoint("/prep-queue", methods=["GET"], role=UserRole.VIEWER, operation="orders.prep_queue")
+    @require_feature("order_board")
+    async def prep_queue(self):
+        """The day's orders (`?date=YYYY-MM-DD`, default today in the tenant's zone) in production order, with what to make; `?delivery_method`, `?prep_status`."""
+        allowed = {"date", "delivery_method", "prep_status"}
+        unknown = sorted(set(request.args) - allowed)
+        if unknown:
+            raise ValidationFailed(f"Unknown query parameter(s): {', '.join(unknown)}")
+        return await ok(prep_queue.queue(iso_date_arg("date"), request.args.get("delivery_method"), request.args.get("prep_status")),
+                        "Prep queue retrieved")
+
+    @endpoint("/<order_id>/prep-status", methods=["PATCH", "PUT", "POST"], role=UserRole.VIEWER, operation="orders.prep_status")
+    @require_feature("order_board")
+    async def set_prep_status(self, order_id):
+        """pending / in_prep / ready: the kitchen's own marker. Never changes the order's `status`."""
+        data = await parse_body(PrepStatusBody)
+        order = prep_queue.set_prep_status(self._order(order_id), data["prep_status"])
+        return await ok({"order_id": order.order_id, "status": order.status, "prep_status": order.prep_status}, "Prep status updated")
 
     @endpoint("/<order_id>/override-status", methods=["PATCH", "PUT", "POST"], role=UserRole.ADMIN, operation="orders.override_status")
     async def override_status(self, order_id):

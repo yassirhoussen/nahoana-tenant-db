@@ -239,6 +239,14 @@ class CountDecision:
                 UNRECORDED_RESTOCK: StockMovementType.RESTOCK}
 
 
+class PrepStatus:
+    """The kitchen's view of an order, separate from OrderStatus so production staff need no wider order access."""
+    PENDING = "pending"
+    IN_PREP = "in_prep"
+    READY = "ready"
+    ALL = (PENDING, IN_PREP, READY)
+
+
 class UserRole:
     SUPER_ADMIN = "SUPER_ADMIN"
     ADMIN = "ADMIN"
