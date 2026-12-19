@@ -156,7 +156,7 @@ A single-record answer carries `ETag: "<updated_at>"`. Send it back as `If-Match
 
 ## 8. Tenant settings and feature flags
 
-Each tenant has settings (`GET /api/tenants/current` returns the subset a client may read: features, branding, locale, store) and feature flags in `settings.features`. A route or field that needs a flag answers `403 FEATURE_DISABLED` when it is off. Flags and their rules: `docs/TENANT_FEATURE_FLAGS_REFERENCE.md`. Defaults in code: `customization` and `sort_order` on, everything else off, `order_self_service_mode` `pay_only`. Flags: `customization`, `shared_customization_groups`, `multi_category`, `sort_order`, `partial_payment`, `payment_due_dates`, `store_credit`, `inventory`, `order_self_service_mode`, `order_board`, `prep_sheet`, `order_calendar`.
+Each tenant has settings (`GET /api/tenants/current` returns the subset a client may read: features, branding, locale, store) and feature flags in `settings.features`. A route or field that needs a flag answers `403 FEATURE_DISABLED` when it is off. Flags and their rules: `docs/TENANT_FEATURE_FLAGS_REFERENCE.md`. Defaults in code: `customization` and `sort_order` on, everything else off, `order_self_service_mode` `pay_only`. Flags: `customization`, `shared_customization_groups`, `multi_category`, `sort_order`, `partial_payment`, `payment_due_dates`, `store_credit`, `inventory`, `order_self_service_mode`, `order_board`, `prep_sheet`, `order_calendar`, `waitlist`, `bulk_order_status`, `market_hours`.
 
 ## 9. Limits
 

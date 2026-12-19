@@ -20526,8 +20526,10 @@
     },
     "config_version": 7,
     "features": {
+     "bulk_order_status": false,
      "customization": true,
      "inventory": true,
+     "market_hours": false,
      "multi_category": true,
      "order_board": false,
      "order_calendar": false,
@@ -20537,7 +20539,8 @@
      "prep_sheet": false,
      "shared_customization_groups": true,
      "sort_order": true,
-     "store_credit": false
+     "store_credit": false,
+     "waitlist": false
     },
     "locale": {
      "country": "CA",
@@ -20770,8 +20773,10 @@
     },
     "config_version": 8,
     "features": {
+     "bulk_order_status": false,
      "customization": true,
      "inventory": true,
+     "market_hours": false,
      "multi_category": true,
      "order_board": false,
      "order_calendar": false,
@@ -20781,7 +20786,8 @@
      "prep_sheet": false,
      "shared_customization_groups": true,
      "sort_order": true,
-     "store_credit": false
+     "store_credit": false,
+     "waitlist": false
     },
     "locale": {
      "country": "CA",
@@ -21200,8 +21206,10 @@
     },
     "config_version": 9,
     "features": {
+     "bulk_order_status": false,
      "customization": true,
      "inventory": true,
+     "market_hours": false,
      "multi_category": true,
      "order_board": false,
      "order_calendar": false,
@@ -21211,7 +21219,8 @@
      "prep_sheet": false,
      "shared_customization_groups": true,
      "sort_order": true,
-     "store_credit": false
+     "store_credit": false,
+     "waitlist": false
     },
     "locale": {
      "country": "CA",
@@ -26479,8 +26488,10 @@
     },
     "config_version": 9,
     "features": {
+     "bulk_order_status": false,
      "customization": true,
      "inventory": true,
+     "market_hours": false,
      "multi_category": true,
      "order_board": false,
      "order_calendar": false,
@@ -26490,7 +26501,8 @@
      "prep_sheet": false,
      "shared_customization_groups": true,
      "sort_order": true,
-     "store_credit": false
+     "store_credit": false,
+     "waitlist": false
     },
     "locale": {
      "country": "CA",
@@ -26540,8 +26552,10 @@
     },
     "config_version": 9,
     "features": {
+     "bulk_order_status": false,
      "customization": true,
      "inventory": true,
+     "market_hours": false,
      "multi_category": true,
      "order_board": false,
      "order_calendar": false,
@@ -26551,7 +26565,8 @@
      "prep_sheet": false,
      "shared_customization_groups": true,
      "sort_order": true,
-     "store_credit": false
+     "store_credit": false,
+     "waitlist": false
     },
     "locale": {
      "country": "CA",
