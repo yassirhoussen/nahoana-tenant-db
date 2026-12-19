@@ -169,7 +169,7 @@ With the prod env file (`--env-file .env`), after sections 1 to 5:
 |---|---|
 | Shared admin console (`nahoana-tenant-admin`) | base URL = the prod function URL; `X_API_KEY_CONSOLE` (same value as the Lambda); route table and role confirmations (Phase 4 follow-up (2)); reads `X-Tenant-Config-Version` and `GET /api/tenants/current` |
 | Storefront (`nahoana-core-front`) | base URL; the tenant's **ecom** key; sends `X-Order-Token` / `X-Pay-Link-Token` as documented; can read `X-Request-Id` and must handle `429` with `Retry-After` |
-| `API_CONTRACT.md` | copy the current file (7.23) to both consumer repos (rule in `CLAUDE.md`); nothing copied yet since 7.19 |
+| `API_CONTRACT_V2.md` | copy the current file (`V2-0.0.2`) to the consumer repos and follow `docs/CONSUMER_UPDATE_V2.md` (rule in `CLAUDE.md`); `API_CONTRACT.md` is frozen at 7.40, history only |
 | Behaviour changes to confirm with both | unknown body fields are `400`; `item_id` rejected on item create; the ~45 placeholder stats routes are gone; cancel response shape; unknown catalogue item in a preorder is `422`; order and invoice summaries now carry `taxes[]` and `currency`; a delivery to an unlisted province is `422`; `429 RATE_LIMITED` per tenant |
 
 ## 8A. TODO before go-live: the operator tenant (`nahoana`) in AWS
