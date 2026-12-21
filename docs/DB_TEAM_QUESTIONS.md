@@ -69,7 +69,7 @@ The console will read `/nh/<env>/tenants/<tenant_id>/helcim` and `.../square` on
 - Who creates and rotates them? Is there an existing script we should use?
 - Do you want the console role limited further than the `tenants/*` prefix?
 
-**DB team answer (2026-12-21, updated with the owner's decision).** **Parameter prefixes (replacing `/nh/<env>/tenants/...`):**
+**DB team answer (2026-12-21, updated with the owner's decision).** **Parameter prefixes (replacing `/nh/<env>/tenants/...`).** The real values are not in this file (it is committed); the owner sends them with the reply, from `deploy/ssm-parameters.local.md`.
 
 | Environment | Parameter ARN prefix | Parameter name |
 |---|---|---|

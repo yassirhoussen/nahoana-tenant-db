@@ -148,3 +148,6 @@ postman/local/
 
 # Output of scripts/e2e/run.py (requests, answers, keys for the .http files): never commit
 e2e-output/
+
+# Real SSM Parameter Store prefixes and ARNs (account id): never commit
+deploy/ssm-parameters.local.md

@@ -15,7 +15,7 @@ deployed to prod. The full suite is `for t in tests/test_*.py` with the scratchp
 ## Session log
 
 ### 2026-12-21: answers to the console team (`docs/DB_TEAM_QUESTIONS.md`)
-- Built, committed (`acd0545`) and deployed to test (not prod): `GET /api/tenants/current/settings` (Q3), `GET /api/stats/period-report` (R2), `GET /api/audit/user-events` (R5), `market_id` on orders (R1), invoice `q` matches the order number (R3). Contract `V2-0.0.8`. SSM prefixes recorded (Q4: `<test SSM prefix>`, `<prod SSM prefix>`); KMS key still the owner's call.
+- Built, committed (`acd0545`) and deployed to test (not prod): `GET /api/tenants/current/settings` (Q3), `GET /api/stats/period-report` (R2), `GET /api/audit/user-events` (R5), `market_id` on orders (R1), invoice `q` matches the order number (R3). Contract `V2-0.0.8`. SSM prefixes recorded outside git, in `deploy/ssm-parameters.local.md` (Q4); KMS key still the owner's call.
 - R4 data written live on `test-nahoana-tenant-db` for alpha and beta: one pick-your-own box item each, an item-level group (`Flavour Selection`) and an option-level group on Box of 12 (`Ribbon Colour` / `Box Finish`). Ids in `DB_TEAM_QUESTIONS.md`.
 - Next: deploy to test, tell the console team the new routes exist, decide the KMS key and the alpha/beta feature flags.
 
