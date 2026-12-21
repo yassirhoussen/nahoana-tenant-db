@@ -64,7 +64,7 @@ All files have the shape `{"tenants": [ {...}, {...} ]}`.
 | `slug` | no (default: `tenant_id`) | Public name in the console URL `/t/<slug>/...`; what staff type at login. Same character rules as `tenant_id`; reserved: `platform api admin t www public`. Unique across tenants. |
 | `issue_keys` | no (default `admin,ecom`) | Comma-separated key scopes to issue. Only `admin` and `ecom` exist. |
 | `label` | no | Text stored with each issued key (default `<scope> key, <date>`). |
-| `branding` | no | The tenant's branding record: an object of the fields below. Written after the keys; checked with the settings before anything is written. |
+| `branding` | no | The tenant's branding record: an object (all fields in the `branding` section below). Written after the keys; checked with the settings before anything is written. |
 | `settings` | no | The business settings: an object (below) or a path to a JSON file. Missing required settings are reported, not refused, so a tenant can be configured in steps. |
 | `keys` | no | `{scope: plaintext}`; normally in `tenants.keys.json`. |
 | `users` | no | List of staff users; normally in `tenants.users.json`. |
@@ -112,14 +112,6 @@ can't be set from a file.
 
 **`urls`**: `shop` (http(s) URL of the storefront; used in email links).
 
-**Branding is not a settings section.** It is its own record, set with the tenant's `branding` entry (next to `settings`
-in `tenants.json`) or later with `scripts/tenant_branding.py`; a tenant cannot change it. Fields: `logo_url`,
-`login_hero_url`, `tagline`, `primary_color`, `light_color`, `background_color` (each `#rrggbb`; these six are what
-emails use) and, for the console only, `accent_color`, `surface_color`, `ink_color`, `sidebar_color`,
-`sidebar_ink_color`, `logo_dark_url`, `favicon_url`, `welcome_image_url`, `font` (`system` or `inter`), `preset`, plus
-`public_mode` (`generic`, the default, or `full`: whether the sign-in page may show the tenant's look before login).
-A tenant with no branding entry reads as the defaults. See `docs/ADMIN_CONSOLE_BRANDING_CUSTOMIZATION_REQUEST.md`.
-
 **`locale`**: `timezone` (IANA, e.g. `America/Moncton`, default `UTC`), `locales` (list like `["en-CA","fr-CA"]`: French and English only, the first is primary), `currency`
 (ISO 4217, `CAD`), `country` (ISO 3166-1 alpha-2, `CA`), `default_region` (e.g. `NB`).
 
@@ -154,6 +146,59 @@ Over the request limit the API answers `429` with `Retry-After`. Leave `limits` 
 platform defaults (600, 300, 500, 100, 2000); put it in to give this tenant its own numbers (the example file lists them).
 
 **`order_number_prefix`**: 2 or 3 uppercase letters, the tenant's prefix on order and invoice numbers (`AL-261213-48213`).
+
+### `branding` (inside `tenants.json`, beside `settings`)
+
+Branding is **not** a settings section: it is the tenant's own record, set here at creation or later with
+`scripts/tenant_branding.py`. A tenant cannot change it. Every field is optional; a tenant with no `branding` entry
+reads as the defaults (and `branding_customized` stays `false`, so the console shows its own theme). Values are
+checked before anything is written (unknown fields and invalid values are refused). A tenant that already exists is
+skipped by provisioning: change its branding with `scripts/tenant_branding.py set`.
+
+| Field | Rule | Default | Used for |
+|---|---|---|---|
+| `logo_url` | http(s) URL | none | logo in emails and the console |
+| `login_hero_url` | http(s) URL | none | image on the console sign-in page |
+| `tagline` | text, no `<` `>` `"` | none | email and console footers |
+| `primary_color` | `#rrggbb` | `#b5581a` | headers, buttons, totals |
+| `light_color` | `#rrggbb` | `#fdf0e4` | table headers, footers, rules |
+| `background_color` | `#rrggbb` | `#fdf6ee` | page background |
+| `accent_color` | `#rrggbb` | none | console: secondary actions, highlights |
+| `surface_color` | `#rrggbb` | none | console: cards, panels, tables |
+| `ink_color` | `#rrggbb` | none | console: main text |
+| `sidebar_color` | `#rrggbb` | none | console: navigation background |
+| `sidebar_ink_color` | `#rrggbb` | none | console: navigation text and icons |
+| `logo_dark_url` | http(s) URL | none | console: logo for dark backgrounds |
+| `favicon_url` | http(s) URL | none | console: browser tab icon |
+| `welcome_image_url` | http(s) URL | none | console: dashboard banner |
+| `font` | `system` or `inter` | none | console: font family (the console owns the CSS) |
+| `preset` | 1 to 40 characters of `a-z`, `0-9`, `-` | none | informational: the palette it started from |
+| `public_mode` | `generic` or `full` | `generic` | whether the sign-in page may show this look before login (`generic`: the console's default theme) |
+
+**Emails use only the first six fields**; the rest are for the admin console. A field set to `null` is cleared (the
+six with defaults cannot be cleared). A complete example:
+
+```json
+{"tenants": [{
+  "tenant_id": "alpha",
+  "name": "Alpha Test Bakery",
+  "branding": {
+    "logo_url": "https://alpha.example.test/logo.png",
+    "login_hero_url": "https://alpha.example.test/hero.jpg",
+    "tagline": "Baked fresh in Saint John",
+    "primary_color": "#b5581a", "light_color": "#fdf0e4", "background_color": "#fdf6ee",
+    "accent_color": "#2d6a4f", "surface_color": "#ffffff", "ink_color": "#3a2e28",
+    "sidebar_color": "#3a2e28", "sidebar_ink_color": "#fdf0e4",
+    "logo_dark_url": "https://alpha.example.test/logo-dark.png",
+    "favicon_url": "https://alpha.example.test/favicon.ico",
+    "welcome_image_url": "https://alpha.example.test/welcome.jpg",
+    "font": "inter", "preset": "warm-orange", "public_mode": "full"
+  }
+}]}
+```
+
+For one tenant on the command line: `provision_tenant.py ... --branding alpha-branding.json` (a file with just the
+object above). See `docs/ADMIN_CONSOLE_BRANDING_CUSTOMIZATION_REQUEST.md`.
 
 ### `tenants.keys.json`: API keys (secret, git-ignored, mode 0600)
 
