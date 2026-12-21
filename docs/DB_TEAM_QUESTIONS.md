@@ -61,7 +61,7 @@ How should a staff session read them? Options we can work with: add them to `ten
 | `email` (sender, `sender_verified`, orders and prep groups, confirmation flags) | no | read |
 | `urls`, `api_access`, `cache`, `limits` | no | read |
 
-`config_version` changes on **every** tenant save, and every response carries it as `X-Tenant-Config-Version`, so refetching on a change works as you describe. Contract V2-0.0.8, tests in `tests/test_staff_auth.py`. **Not deployed yet**: the test function runs the previous build until we deploy; it answers `404` today.
+`config_version` changes on **every** tenant save, and every response carries it as `X-Tenant-Config-Version`, so refetching on a change works as you describe. Contract V2-0.0.8, tests in `tests/test_staff_auth.py`. **Deployed to `test-nahoana-tenant-db` on 2026-12-21** (commit `acd0545`; checked live with alpha's key: 14 sections). Prod is not deployed.
 
 ### 4. Parameter Store access (Phase 8)
 The console will read `/nh/<env>/tenants/<tenant_id>/helcim` and `.../square` only at refund time, with a short in-memory cache keyed by tenant. Its Lambda role will get read-only `ssm:GetParameter` on `/nh/<env>/tenants/*` and `kms:Decrypt`.
@@ -153,6 +153,8 @@ These are gaps we found while mapping the console to V2. Please say which alread
 | R5 | **Audit read for a tenant ADMIN (optional).** Audit events are SUPER_ADMIN only, and tenants have no SUPER_ADMIN. A tenant-scoped read of user-management events at ADMIN would let a tenant see who changed what. | tenants cannot review their own account changes | Phase 5 (nice to have) |
 
 ### DB team answers to R1 to R5
+
+All five are deployed to `test-nahoana-tenant-db` (2026-12-21, commit `acd0545`), contract `V2-0.0.8`. Prod is not deployed.
 
 | # | Exists today? | Answer |
 |---|---|---|
