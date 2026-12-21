@@ -805,7 +805,8 @@ class PaymentSettings:
     """
     Non-secret payment gateway settings. The gateway tokens themselves are
     never stored here: they live in SSM Parameter Store as a SecureString per
-    tenant and gateway, /nh/<env>/tenants/<tenant_id>/<gateway> (answer 2.15).
+    tenant and gateway (answer 2.15): <test SSM prefix>/<tenant_id>/<gateway> on test and
+    <prod SSM prefix>/<tenant_id>/<gateway> on prod (owner, 2026-12-21; was /nh/<env>/tenants/...).
     """
 
     RULES = {

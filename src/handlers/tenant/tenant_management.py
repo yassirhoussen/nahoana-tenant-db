@@ -6,6 +6,9 @@ Tenant information for the shared admin console (Phase 4 record 4.18).
   so the route doesn't reveal which workspaces exist.
 - GET /api/tenants/current: the signed-in tenant's public settings subset
   (features, branding, locale, store), for a staff session or a tenant admin key.
+- GET /api/tenants/current/settings: the operating settings the console needs (tax, delivery, email, payments, ...),
+  sections filtered by the caller's role: VIEWER reads the business rules, ADMIN (or the tenant admin key) also the
+  email, urls, api_access, cache and limits sections. Never a secret: gateway tokens live in Parameter Store.
 
 Branding is its own record (src/models/tenant/tenant_branding.py), read through BrandingLogic; only Nahoana
 operators write it (scripts/tenant_branding.py), never the tenant.
@@ -18,8 +21,13 @@ from src.utils.tenant_context import get_current_tenant
 from src.business_logic.tenant.auth_logic import AuthLogic
 from src.business_logic.tenant.branding_logic import BrandingLogic
 from src.business_logic.tenant.platform_access import PlatformAccess
+from src.core.security.caller import Caller
 
 tenant_management = NhBlueprint("tenant_management", __name__)
+
+# Readable by every signed-in role, and the sections only an ADMIN (or the tenant's own admin key) reads.
+SETTINGS_VIEWER = ("tax", "delivery", "partial_payment", "inventory", "links", "board", "prep_sheet", "markets", "payments")
+SETTINGS_ADMIN = ("email", "urls", "api_access", "cache", "limits")
 
 NOT_FOUND = "Workspace not found"
 
@@ -62,3 +70,14 @@ async def current():
         },
     })
     return await ok(data, "Workspace settings")
+
+
+@tenant_management.route("/current/settings", methods=["GET"], role=UserRole.VIEWER, operation="tenants.current_settings")
+async def current_settings():
+    tenant = get_current_tenant()
+    caller = Caller.current()
+    is_admin = caller.at_least(UserRole.ADMIN) or (not caller.is_staff and caller.acts_as_admin)
+    full = tenant.settings.to_dict()
+    names = SETTINGS_VIEWER + (SETTINGS_ADMIN if is_admin else ())
+    data = {"config_version": tenant.config_version, "settings": {name: full.get(name, {}) for name in names}}
+    return await ok(data, "Workspace operating settings")

@@ -76,7 +76,7 @@ def _add(role, *routes):
 _add(V,
      "GET /api/categories/list", "GET /api/categories/id/<value>", "GET /api/categories/<field>/<value>",
      "GET /api/categories/list/category/<category_id>", "GET /api/categories/list/status/<value>",
-     "GET /api/tenants/current",
+     "GET /api/tenants/current", "GET /api/tenants/current/settings",
      "POST /api/users/update-password", "POST /api/users/token/refresh", "POST /api/users/logout",
      "GET /api/users/id/<value>", "PUT /api/users/update/<user_id>",  # own account only below ADMIN (user_logic)
      )
@@ -99,6 +99,7 @@ _add(A,
      )
 
 _add(S, "GET /api/audit/events", "GET /api/audit/events/export")
+_add(A, "GET /api/audit/user-events")
 
 
 def min_role(method, rule):

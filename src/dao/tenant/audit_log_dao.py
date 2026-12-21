@@ -21,7 +21,7 @@ def _filter(filters):
         value = (filters or {}).get(name)
         if value is None:
             continue
-        part = Attr(name).eq(value)
+        part = Attr(name).is_in(list(value)) if isinstance(value, (list, tuple, set)) else Attr(name).eq(value)
         expr = part if expr is None else expr & part
     return expr
 

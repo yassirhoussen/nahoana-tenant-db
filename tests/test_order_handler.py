@@ -126,6 +126,8 @@ from src.dao.catalog.item_dao import ItemDAO  # noqa: E402
 from src.dao.sales.order_dao import OrderDAO  # noqa: E402
 from src.models.customer.client import Client  # noqa: E402
 from src.models.catalog.item import Item  # noqa: E402
+from src.dao.catalog.market_dao import MarketDAO  # noqa: E402
+from src.models.catalog.market import Market  # noqa: E402
 
 ADDR = {"civic_number": "1", "street_name": "A St", "town": "B", "province": "NB", "postal_code": "E1E 1E1", "country": "Canada"}
 
@@ -398,6 +400,25 @@ def check_feature_gates_on_payload():
     print("PASS feature gates on the order payload (partial payment, customization selections)")
 
 
+def check_market_id():
+    A = KEYS["a"]
+    cid, item = seed_client("a"), seed_item("a", name="MarketCake")
+    with tenant_scope(TenantDAO.get("a")):
+        market = Market(name="Saturday market")
+        MarketDAO.save(market)
+    body = {"client_id": cid, "orderItems": [{"item_id": item, "quantity": 1}]}
+    status, res = call("POST", "/api/orders/create", A, {**body, "market_id": market.market_id})
+    assert status == 201 and res["data"]["market_id"] == market.market_id, res
+    oid = res["data"]["order_id"]
+    assert call("GET", f"/api/orders/id/{oid}", A)[1]["data"]["market_id"] == market.market_id
+    assert call("POST", "/api/orders/create", A, {**body, "market_id": "markets_nope"})[0] == 404, "unknown market"
+    plain, _ = new_order(A, cid, item)
+    ids = [r["order_id"] for r in call("GET", f"/api/orders/list?market_id={market.market_id}", A)[1]["data"]]
+    assert ids == [oid], ids
+    assert call("GET", f"/api/orders/id/{plain}", A)[1]["data"]["market_id"] is None
+    print("PASS market_id: stored, validated, returned, list filter")
+
+
 def check_delivery_date_index():
     """DeliveryDateIndex: a range Query over one tenant's orders, same set as the list filter, scan fallback."""
     from unittest import mock as umock
@@ -479,4 +500,5 @@ if __name__ == "__main__":
     check_feature_gates_on_payload()
     check_lists_and_isolation()
     check_delivery_date_index()
+    check_market_id()
     print("\nAll order handler checks passed.")

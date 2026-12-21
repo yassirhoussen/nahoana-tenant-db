@@ -114,6 +114,13 @@ class InvoiceHandler(BaseHandler):
         found = ClientDAO.batch_get([{"client_id": c} for c in ids]) if ids else []
         return {c.client_id: f"{c.first_name or ''} {c.last_name or ''}".strip() for c in found}
 
+    @staticmethod
+    def _order_numbers(invoices) -> dict:
+        """order_id -> the order's human number, for the orders these invoices belong to."""
+        ids = {i.order_id for i in invoices if i.order_id}
+        found = OrderDAO.batch_get([{"order_id": o} for o in ids]) if ids else []
+        return {o.order_id: (o.order_number or "") for o in found}
+
     async def _page(self, records, query):
         page, next_cursor = query.apply(records)
         names = self._names(page)
@@ -125,10 +132,12 @@ class InvoiceHandler(BaseHandler):
         records = [i for i in self.records()
                    if (not start or (i.created_at and i.created_at.date().isoformat() >= start))
                    and (not end or (i.created_at and i.created_at.date().isoformat() <= end))]
-        if query.q:                                          # the invoice number (the standard search) or the client's name
+        if query.q:                                          # the invoice number (the standard search), the client's name or the order's number
             names = self._names(records)
+            order_numbers = self._order_numbers(records)
             wanted, query.q = query.q, ""
-            records = [i for i in records if wanted in (i.invoice_number or "").lower() or wanted in names.get(i.client_id, "").lower()]
+            records = [i for i in records if wanted in (i.invoice_number or "").lower() or wanted in names.get(i.client_id, "").lower()
+                       or wanted in order_numbers.get(i.order_id, "").lower() or wanted in (i.order_id or "").lower()]
         return await self._page(records, query)
 
     # ----- reads that are not the standard find -----------------------------------------------------------

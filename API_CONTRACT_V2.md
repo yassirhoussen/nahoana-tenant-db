@@ -1,6 +1,6 @@
 # API_CONTRACT_V2: nahoana-tenant-db
 
-**Document version: `V2-0.0.7`** (2026-12-21). Source of truth for the HTTP API of `nahoana-tenant-db`, for its two consumers: the shared admin console (`nahoana-tenant-admin`) and the storefront back end (`nahoana-core-front`).
+**Document version: `V2-0.0.8`** (2026-12-21). Source of truth for the HTTP API of `nahoana-tenant-db`, for its two consumers: the shared admin console (`nahoana-tenant-admin`) and the storefront back end (`nahoana-core-front`).
 
 How this document is made: everything under "Resource reference" (every route, who may call it, request bodies field by field, query parameters, the shape of a record, a recorded request and answer) is **generated from the code** by `scripts/build_contract.py`, and `tests/test_api_contract_v2.py` fails when the file is out of date. Only this overview, the per-resource notes (`docs/contract_v2/notes/`) and the appendix are hand-written. If you find a difference between this file and the running API, it is a bug in the code or in this file: report it with the `X-Request-Id` of the call.
 
@@ -18,6 +18,7 @@ Every change to the API or to this file adds one row below, in the same commit.
 
 | Version | Date | Author | Summary |
 |---|---|---|---|
+| V2-0.0.8 | 2026-12-21 | Romy Lai (yha) | **Answers to the console team's questions.** New `GET /api/tenants/current/settings` (operating sections, filtered by role). New `GET /api/stats/period-report` (fees by payment source, tax paid, payments by type, delivery orders, outstanding balances with age buckets, committed revenue). New `GET /api/audit/user-events` (ADMIN: account and sign-in events only). Orders carry `market_id` (create, delivery update, reads, list filter). `GET /api/invoices/list?q=` also matches the order number. Text fix: the page size maximum is the platform value (default 100), not a per-tenant setting. |
 | V2-0.0.7 | 2026-12-21 | Romy Lai (yha) | **Tenant branding is its own record, delivered with the tenant's information.** `GET /api/tenants/current` now answers `branding` (the six existing fields plus ten new console fields: `accent_color`, `surface_color`, `ink_color`, `sidebar_color`, `sidebar_ink_color`, `logo_dark_url`, `favicon_url`, `welcome_image_url`, `font`, `preset`), `public_mode` and `branding_customized`. `GET /api/tenants/public/<slug>` answers `public_mode` and the `branding` block only for a `full` tenant (`null` for `generic`, the default for new tenants). No route writes branding: only operators, with `scripts/tenant_branding.py`. Text fixes: pay-link tokens are minted by a staff session (MANAGER and above) or the tenant admin key, not the admin key alone; the `discount` order line is accepted from any staff session or the tenant admin key. |
 | V2-0.0.6 | 2026-12-18 | Romy Lai (yha) | **Every handler is now declared; no plain Quart blueprint is left.** `/api/users`, `/api/tenants`, `/api/audit` and `/api/platform/...` (tenants and audit) now declare their routes and request bodies, so the reference lists each body field with its type and limits and an operation id per route. **Changed:** a bad body on a users, sign-in or platform route is `400 VALIDATION_FAILED` with `data.errors[]` (it was a hand-written message such as "Field(s) not accepted by this route"); an empty body on an optional-body platform route (`suspend`, `offboard`, `enter`, key `revoke`) is still accepted. `/api/users` answers the same URLs, roles and success shapes; `GET /api/users/<field>/<value>` (field `user_id`) is new, the same view as `/id/<user_id>`; the bulk answers carry `errors[]` (and `etags`) always. Routes, roles and the platform and console key rules are unchanged. |
 | V2-0.0.5 | 2026-12-18 | Romy Lai (yha) | **Review fixes, text only.** Section 8 now carries the whole feature-flag reference inline (no outside file needed); the two consumers are named (`nahoana-tenant-admin`, `nahoana-core-front`); section 4 explains the `{{variable}}` placeholders in examples; new section 10.6 summarises the four operations features. No behaviour change. Also: the changelog now says `PATCH /api/orders/bulk-status` (V2-0.0.3 and V2-0.0.4 said `PUT`); a list of the routes that accept several verbs and which one to use (section 4); section 4 states that a route the key may not call is `403`, not `404`; the V2-0.0.1 route count is frozen at 297; versioning rule for the `0.0.x` series (document control). |
@@ -293,6 +294,8 @@ Generated from the code by `scripts/build_contract.py`. Resources, in order: [St
 `mfa` is one of `none`, `email`, `sms`, `push`, `otp`; in practice `none` and `email` are what the sign-in flow completes. Roles and what each may do: see section 3 of the overview. Below `ADMIN` a user reaches only their own account; an `ADMIN` cannot act on a user of higher rank. The last active `ADMIN` of a tenant cannot be demoted, disabled or deleted (`LAST_ADMIN`). Revoking sessions, changing the role, disabling or deleting a user ends their live sessions at once.
 
 **Sign-in throttling.** Failed sign-ins lock the account for a period (`locked`, `locked_until` on the user); `POST /api/users/<user_id>/unlock` (ADMIN) clears it. Forward the end user's address in `X-Client-IP` so the throttle is per person, not per console server.
+
+**Account audit for an ADMIN.** `GET /api/audit/user-events?from=&to=` (a signed-in ADMIN or SUPER_ADMIN session, never a key; same window rules, filters and pagination as `GET /api/audit/events`) lists only account and sign-in events of the session's tenant: `login_success`, `login_failure`, `account_locked`, `account_unlocked`, `logout`, `session_revoked`, `password_reset`, `password_changed`, `user_created`, `user_updated`, `user_role_changed`, `user_status_changed`, `user_mfa_changed`, `user_sessions_revoked`, `user_deleted`. An `event_type` outside that set is `400`. Reading is itself audited (`audit_read`). The full log and the CSV export stay SUPER_ADMIN only.
 
 Mounted at `/api/users` (`/api/v1/users` is the same route).
 
@@ -1186,6 +1189,8 @@ Answer:
 
 **Emails use `logo_url`, `login_hero_url`, `tagline` and the three original colours only**; the other fields are for the console and change nothing in an email. `public_mode` is a separate field, reported beside the `branding` block, not inside it.
 
+**Operating settings.** `GET /api/tenants/current/settings` (VIEWER and above, or the tenant admin key) answers `{config_version, settings: {...}}` with the operating sections the console reads instead of environment variables. A **VIEWER** (and MANAGER) reads `tax`, `delivery`, `partial_payment`, `inventory`, `links`, `board`, `prep_sheet`, `markets` and `payments` (gateways, Square environment and location id). An **ADMIN** session, and the tenant admin key, also read `email` (sender, `sender_verified`, groups, confirmation switches), `urls`, `api_access`, `cache` and `limits`. Never a secret: gateway tokens are in Parameter Store (test: `<test SSM prefix>/<tenant_id>/<gateway>`, prod: `<prod SSM prefix>/<tenant_id>/<gateway>`). `config_version` changes on every tenant save, so refetch when `X-Tenant-Config-Version` moves. Read only; settings are still written by operators.
+
 Mounted at `/api/tenants` (`/api/v1/tenants` is the same route).
 
 ### GET `/api/tenants/current`
@@ -1265,6 +1270,11 @@ Answer:
   "message": "A session is required"
 }
 ```
+
+### GET `/api/tenants/current/settings`
+
+- **Who can call it:** tenant admin key, or console key + staff bearer token (role >= VIEWER).
+- **Operation id:** `tenants.current_settings`
 
 ### GET `/api/tenants/public/<slug>`
 
@@ -6513,6 +6523,8 @@ Answer:
 
 **Prep queue (feature `order_board`).** `GET /api/orders/prep-queue?date=YYYY-MM-DD` (default today in the tenant's time zone; `delivery_method=pickup|delivery`, `prep_status=pending|in_prep|ready`; any other query parameter is `400`) lists the orders due that day that are Confirmed, Deposit Received, Payment Received, In Preparation, Ready for pick-up or Ready for delivery, earliest `delivery_date` first, each with `items[]` (name, option, quantity, flavour selections), `delivery_note`, `status` and `prep_status`. `counts` is the day's `pending` / `in_prep` / `ready` tally and ignores the `prep_status` filter. `PATCH /api/orders/<id>/prep-status` (`PUT` and `POST` too; VIEWER and above) sets `{prep_status}` to any of the three values (a mis-tap can be undone); it never changes the order's `status`, is audited (`order_prep_status_changed`), and is `409` for an order that is not in the queue (a Draft, a Canceled order, one already out the door). Every order record now carries `prep_status` (`pending` for orders made before this existed). Orders carry no market, so the queue has no market filter. Both routes are `403 FEATURE_DISABLED` while `order_board` is off.
 
+**Market.** `market_id` (optional, a market of the tenant) can be sent on create and on the delivery-details update; an unknown id is `404`, `null` or an empty value clears it. Every order read returns `market_id` (`null` when none) and `GET /api/orders/list` filters `?market_id=`.
+
 Mounted at `/api/orders` (`/api/v1/orders` is the same route).
 
 ### GET `/api/orders/<field>/<value>`
@@ -6534,6 +6546,7 @@ alias with neither: every record, through the same filters, order and paging.
 | `status` | exact-match filter on `status` |
 | `client_id` | exact-match filter on `client_id` |
 | `source` | exact-match filter on `source` |
+| `market_id` | exact-match filter on `market_id` |
 | `sort` | one of `created_at`, `delivery_date`, `order_number`, `status` |
 | `order` | `asc` (default) or `desc` |
 | `from` | ISO date `YYYY-MM-DD`, inclusive: only records created on or after it (400 when not a date) |
@@ -6563,6 +6576,7 @@ alias with neither: every record, through the same filters, order and paging.
 | `source` | any JSON |
 | `allow_partial_payment` | any JSON |
 | `prep_status` | any JSON |
+| `market_id` | any JSON |
 
 **Example** (`200`): `GET /api/orders/id/{{order_id}}`
 
@@ -6911,6 +6925,7 @@ Answer:
 | `source` | any JSON |
 | `allow_partial_payment` | any JSON |
 | `prep_status` | any JSON |
+| `market_id` | any JSON |
 
 **Example** (`200`): `DELETE /api/orders/cancel/{{second_order_id}}`
 
@@ -6990,6 +7005,7 @@ Answer:
 | `delivery_note` | string | no |  | max 2000 chars; null allowed |
 | `delivery_address` | any JSON | no |  | null allowed |
 | `discount_ids` | string[] | no |  | max 10 entries; duplicates dropped |
+| `market_id` | string | no |  | max 64 chars; null allowed |
 | `order_id` | string | no |  | null allowed |
 | `client_id` | string | yes |  | max 64 chars; not blank |
 | `orderItems` | any JSON[] | yes |  | max 200 entries |
@@ -7224,6 +7240,7 @@ The catalogue items the order's lines are for.
 | `status` | exact-match filter on `status` |
 | `client_id` | exact-match filter on `client_id` |
 | `source` | exact-match filter on `source` |
+| `market_id` | exact-match filter on `market_id` |
 | `sort` | one of `created_at`, `delivery_date`, `order_number`, `status` |
 | `order` | `asc` (default) or `desc` |
 | `from` | ISO date `YYYY-MM-DD`, inclusive: only records created on or after it (400 when not a date) |
@@ -7433,6 +7450,7 @@ Answer:
 | `delivery_note` | string | no |  | max 2000 chars; null allowed |
 | `delivery_address` | any JSON | no |  | null allowed |
 | `discount_ids` | string[] | no |  | max 10 entries; duplicates dropped |
+| `market_id` | string | no |  | max 64 chars; null allowed |
 | `order_id` | string | no |  | null allowed |
 | `orderItems` | any JSON[] | yes |  | max 200 entries |
 
@@ -7450,6 +7468,7 @@ Answer:
 | `delivery_note` | string | no |  | max 2000 chars; null allowed |
 | `delivery_address` | any JSON | no |  | null allowed |
 | `discount_ids` | string[] | no |  | max 10 entries; duplicates dropped |
+| `market_id` | string | no |  | max 64 chars; null allowed |
 | `order_id` | string | no |  | null allowed |
 | `orderItems` | any JSON[] | yes |  | max 200 entries |
 
@@ -7642,6 +7661,7 @@ Answer:
 | `delivery_note` | string | no |  | max 2000 chars; null allowed |
 | `delivery_address` | any JSON | no |  | null allowed |
 | `discount_ids` | string[] | no |  | max 10 entries; duplicates dropped |
+| `market_id` | string | no |  | max 64 chars; null allowed |
 | `order_id` | string | no |  | null allowed |
 | `orderItems` | any JSON[] | no |  | max 200 entries |
 
@@ -7659,6 +7679,7 @@ Answer:
 | `delivery_note` | string | no |  | max 2000 chars; null allowed |
 | `delivery_address` | any JSON | no |  | null allowed |
 | `discount_ids` | string[] | no |  | max 10 entries; duplicates dropped |
+| `market_id` | string | no |  | max 64 chars; null allowed |
 | `order_id` | string | no |  | null allowed |
 | `orderItems` | any JSON[] | no |  | max 200 entries |
 
@@ -7824,6 +7845,7 @@ Mounted at `/api/preorders` (`/api/v1/preorders` is the same route).
 | `delivery_note` | string | no |  | max 2000 chars; null allowed |
 | `delivery_address` | any JSON | no |  | null allowed |
 | `discount_ids` | string[] | no |  | max 10 entries; duplicates dropped |
+| `market_id` | string | no |  | max 64 chars; null allowed |
 | `order_id` | string | no |  | null allowed |
 | `client_id` | string | yes |  | max 64 chars; not blank |
 | `orderItems` | any JSON[] | yes |  | max 200 entries |
@@ -8015,6 +8037,8 @@ Invoices are created from an order (`POST /api/invoices/create`) and carry a sna
 - `POST /api/invoices/<id>/reconcile-status` repairs an invoice whose `status` and `payment_stage` drifted from its own payments (for example after a partial failure): it recomputes each payment's stage oldest to newest, sets the invoice `Paid` only when the recomputed balance is `<= 0` and the status is not already terminal, and advances the order only forward to `Payment Received` when that just made the invoice `Paid`. It never moves an order backwards. Returns `changed: false` with no writes when nothing was out of step; safe to call repeatedly.
 - With the `partial_payment` feature on, an invoice read carries a `payment_schedule` (instalments, the next amount due, the minimum deposit, and, with `payment_due_dates`, due dates and overdue amounts); `null` when off or when the order does not allow partial payment.
 - Storefront reads need the order credential of the invoice's order.
+
+**Search.** `GET /api/invoices/list?q=` matches the invoice number, the client's name, the order's number and the order id (case-insensitive, partial).
 
 Mounted at `/api/invoices` (`/api/v1/invoices` is the same route).
 
@@ -10768,6 +10792,8 @@ Send the order's confirmation email (admin key, or the storefront key with the o
 
 Read-only reports over the tenant's orders. Dates are `YYYY-MM-DD`. Report routes under `/api/stats/stats/...` accept the same window parameters (`filter_type`, `filter_value`, `year`, `start`, `end`, `status`; `period` for the `by/<period>` routes, one of `daily`, `weekly`, `monthly`, `yearly`) and answer `400` for a bad value rather than failing. A `VIEWER` sees activity but not money: `total_revenue`, `revenue_recognition`, `top_items`, `revenue_by_period` and `total_clients` are hidden for that role. Results are cached per tenant for a short time (default 60 seconds), so a report can lag a write by up to that long.
 
+**Period report.** `GET /api/stats/period-report?from=YYYY-MM-DD&to=YYYY-MM-DD` (MANAGER and above; both dates required, at most 366 days, tenant-local days, inclusive). For payments dated in the window (Completed, refunds excluded) and orders created in it: `payments.count`, `payments.total`, `payments.tax_paid`, `payments.fees_by_payment_source[]` (`payment_source`, `fees`: the sum of `charge_amount`), `payments.by_payment_type[]` (`payment_type`, `total`) and `delivery_orders` (delivery orders not canceled). Two **snapshots as of now**, not limited by the window: `outstanding` (invoices Pending, Sent or Overdue with a balance left: `count`, `balance_due`, `age_buckets[]` of `0-30`, `31-60`, `61-90`, `90+` days since the invoice was created) and `committed_revenue` (`count`, `total`, `statuses`: orders in Payment Received or In Preparation, at the invoice's `total_before_charge`, or the order's line total when it has no invoice). Cached per tenant like the other reports.
+
 Mounted at `/api/stats` (`/api/v1/stats` is the same route).
 
 ### GET `/api/stats/by-market`
@@ -10868,6 +10894,18 @@ Answer:
   "message": "Forbidden"
 }
 ```
+
+### GET `/api/stats/period-report`
+
+- **Who can call it:** tenant admin key, or console key + staff bearer token (role >= MANAGER).
+- **Operation id:** `stats.period_report`
+
+**Query parameters**
+
+| Parameter | Meaning |
+|---|---|
+| `from` | ISO date `YYYY-MM-DD`, inclusive: only records created on or after it (400 when not a date) |
+| `to` | ISO date `YYYY-MM-DD`, inclusive: only records created on or before it (400 when not a date) |
 
 ### GET `/api/stats/revenue`
 
@@ -11242,6 +11280,11 @@ Answer:
 - **Operation id:** `audit.export`
 
 **Example** (`200`): `GET /api/audit/events/export`
+
+### GET `/api/audit/user-events`
+
+- **Who can call it:** tenant admin key, or console key + staff bearer token (role >= ADMIN).
+- **Operation id:** `audit.user_events`
 
 
 ## Platform: tenants (operators)

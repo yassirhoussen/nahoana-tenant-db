@@ -198,6 +198,91 @@ class AnalyticsLogic(BaseLogic):
                            "avg_order_value": float(round(b["revenue"] / b["order_count"], 2)), "top_item": names.get(top, top) if top else None})
         return sorted(result, key=lambda m: m["revenue"], reverse=True)
 
+    # ----- the period report (R2): one window, the numbers the console used to total by scanning ---------------------------
+
+    AGE_BUCKETS = (("0-30", 0, 30), ("31-60", 31, 60), ("61-90", 61, 90), ("90+", 91, None))
+    COMMITTED_STATUSES = (OrderStatus.PAYMENT_RECEIVED, OrderStatus.IN_PREPARATION)
+    OUTSTANDING_STATUSES = (InvoiceStatus.PENDING, InvoiceStatus.SENT, InvoiceStatus.OVERDUE)
+
+    @classmethod
+    def parse_window(cls, start, end):
+        """(start, end) as dates from ISO date strings; both required, end not before start, at most 366 days."""
+        from datetime import date
+        if not start or not end:
+            raise ValidationFailed("from and to are required (YYYY-MM-DD)")
+        low, high = date.fromisoformat(start), date.fromisoformat(end)
+        if high < low:
+            raise ValidationFailed("to must not be before from")
+        if (high - low).days > 366:
+            raise ValidationFailed("The window may not exceed 366 days")
+        return low, high
+
+    @classmethod
+    def period_report(cls, start, end) -> dict:
+        """Per tenant, for payments and orders dated `start`..`end` (tenant-local days, inclusive): fees by payment_source,
+        tax paid, payments by payment_type, delivery order count. Plus two snapshots as of now, independent of the window:
+        outstanding balances (Pending, Sent, Overdue invoices, with age buckets) and committed revenue."""
+        low, high = cls.parse_window(start, end)
+
+        def inside(moment):
+            return bool(moment) and low <= to_tenant_local(moment).date() <= high
+
+        money = lambda d: float(round(d, 2))  # noqa: E731
+        fees, types, tax_paid, paid_total, payment_count = defaultdict(Decimal), defaultdict(Decimal), Decimal(0), Decimal(0), 0
+        payments_by_invoice = defaultdict(Decimal)
+        for payment in PaymentDAO.scan():
+            if str(payment.status).strip() != "Completed" or str(payment.payment_stage).strip() == "Refund":
+                continue
+            if payment.invoice_id:
+                payments_by_invoice[payment.invoice_id] += cls._money(payment.total)
+            if not inside(payment.payment_datetime):
+                continue
+            payment_count += 1
+            paid_total += cls._money(payment.total)
+            tax_paid += cls._money(payment.tax)
+            fees[str(payment.payment_source or "Unknown").strip()] += cls._money(payment.charge_amount)
+            types[str(payment.payment_type or "Unknown").strip()] += cls._money(payment.total)
+
+        orders = OrderDAO.scan()
+        delivery_orders = sum(1 for o in orders if inside(o.created_at) and o.delivery_method == "Delivery" and o.status != OrderStatus.CANCELED)
+
+        today = tenant_now().date()
+        buckets = {name: {"count": 0, "balance_due": Decimal(0)} for name, _, _ in cls.AGE_BUCKETS}
+        invoices = InvoiceDAO.scan()
+        outstanding_total, outstanding_count = Decimal(0), 0
+        for invoice in invoices:
+            if str(invoice.status).strip() not in cls.OUTSTANDING_STATUSES:
+                continue
+            balance = max(cls._money(invoice.total) - payments_by_invoice.get(invoice.invoice_id, Decimal(0)), Decimal(0))
+            if balance <= 0:
+                continue
+            age = (today - to_tenant_local(invoice.created_at).date()).days if invoice.created_at else 0
+            name = next(n for n, lo, hi in cls.AGE_BUCKETS if age >= lo and (hi is None or age <= hi))
+            buckets[name]["count"] += 1
+            buckets[name]["balance_due"] += balance
+            outstanding_total += balance
+            outstanding_count += 1
+
+        by_order = {i.order_id: i for i in invoices if i.order_id and str(i.status).strip() not in (InvoiceStatus.CANCELLED, InvoiceStatus.REFUNDED, InvoiceStatus.CREDITED)}
+        committed, committed_count = Decimal(0), 0
+        for order in orders:
+            if order.status not in cls.COMMITTED_STATUSES:
+                continue
+            invoice = by_order.get(order.order_id)
+            committed += cls._money(invoice.total_before_charge) if invoice is not None and invoice.total_before_charge is not None else cls.order_total(order)
+            committed_count += 1
+
+        return {
+            "from": low.isoformat(), "to": high.isoformat(),
+            "payments": {"count": payment_count, "total": money(paid_total), "tax_paid": money(tax_paid),
+                         "fees_by_payment_source": [{"payment_source": k, "fees": money(v)} for k, v in sorted(fees.items())],
+                         "by_payment_type": [{"payment_type": k, "total": money(v)} for k, v in sorted(types.items())]},
+            "delivery_orders": delivery_orders,
+            "outstanding": {"count": outstanding_count, "balance_due": money(outstanding_total),
+                            "age_buckets": [{"bucket": n, "count": b["count"], "balance_due": money(b["balance_due"])} for n, b in buckets.items()]},
+            "committed_revenue": {"count": committed_count, "total": money(committed), "statuses": list(cls.COMMITTED_STATUSES)},
+        }
+
     # ----- order statistics (the /stats/... family) -------------------------------------------------------------------------
 
     @classmethod

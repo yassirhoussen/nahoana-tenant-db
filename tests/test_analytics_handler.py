@@ -228,6 +228,23 @@ def check_reports():
     markets = call("GET", "/api/stats/by-market?period=monthly", A)[1]["data"]
     assert {m["market_name"] for m in markets} == {"Pickup", "Pickup - Market"} and markets[0]["revenue"] >= markets[1]["revenue"] and markets[0]["top_item"] == "Scone", markets
     assert call("GET", "/api/stats/by-market", A)[0] == 400
+    # period report (R2)
+    with tenant_scope(TenantDAO.get("a")):
+        PaymentDAO.save(Payment(order_id=o2, payment_type="Credit Card", transaction_number="h1", total=20, charge_amount=1.5, tax=2, invoice_id=inv2.invoice_id,
+                                payment_source="Helcim", status="Completed", payment_stage="Full"))
+    today = date.today().isoformat()
+    status, body = call("GET", f"/api/stats/period-report?from={today}&to={today}", A)
+    rep = body["data"]
+    assert status == 200 and rep["payments"]["count"] == 2 and rep["payments"]["total"] == 60 and rep["payments"]["tax_paid"] == 2, body
+    assert {f["payment_source"]: f["fees"] for f in rep["payments"]["fees_by_payment_source"]} == {"Cash": 0, "Helcim": 1.5}, rep
+    assert {t["payment_type"]: t["total"] for t in rep["payments"]["by_payment_type"]} == {"Cash": 40, "Credit Card": 20}, rep
+    assert rep["delivery_orders"] == 0 and [b["bucket"] for b in rep["outstanding"]["age_buckets"]] == ["0-30", "31-60", "61-90", "90+"]
+    assert rep["outstanding"]["count"] == 1 and rep["outstanding"]["age_buckets"][0]["count"] == 1 and rep["outstanding"]["balance_due"] > 0, rep["outstanding"]
+    assert rep["committed_revenue"]["count"] == 0
+    assert call("GET", "/api/stats/period-report?from=2001-01-01&to=2001-01-02", A)[1]["data"]["payments"]["count"] == 0
+    assert call("GET", "/api/stats/period-report", A)[0] == 400 and call("GET", "/api/stats/period-report?from=2026-02-01&to=2026-01-01", A)[0] == 400
+    assert call("GET", "/api/stats/period-report?from=2020-01-01&to=2026-01-01", A)[0] == 400
+    assert staff("GET", f"/api/stats/period-report?from={today}&to={today}", viewer)[0] == 403
     # order statistics
     adv = call("GET", "/api/stats/stats/orders/advanced", A)
     assert adv[0] == 200 and adv[1]["data"]["total_count"] == 3, adv

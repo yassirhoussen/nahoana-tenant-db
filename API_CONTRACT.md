@@ -3695,6 +3695,7 @@ Access: the tenant admin key, or the storefront key with the order's `X-Order-To
 |---|---|---|---|---|---|
 | GET | `/api/stats/by-market` | MANAGER | no |  |  |
 | GET | `/api/stats/dashboard` | VIEWER | no |  |  |
+| GET | `/api/stats/period-report` | MANAGER | no |  |  |
 | GET | `/api/stats/revenue` | MANAGER | no |  |  |
 | GET | `/api/stats/revenue-by-source` | MANAGER | no |  |  |
 | GET | `/api/stats/stats/average-order-value` | MANAGER | no |  |  |

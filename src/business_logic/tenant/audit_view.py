@@ -53,6 +53,31 @@ class AuditView(BaseLogic):
                                    error_code=ErrorCode.WINDOW_TOO_LARGE)
         return start, end, filters
 
+    # What a tenant ADMIN may read of the log: account and sign-in events only (R5), never money, orders or settings.
+    USER_EVENT_TYPES = (
+        AuditType.LOGIN_SUCCESS, AuditType.LOGIN_FAILURE, AuditType.ACCOUNT_LOCKED, AuditType.ACCOUNT_UNLOCKED,
+        AuditType.LOGOUT, AuditType.SESSION_REVOKED, AuditType.PASSWORD_RESET, AuditType.PASSWORD_CHANGED,
+        AuditType.USER_CREATED, AuditType.USER_UPDATED, AuditType.USER_ROLE_CHANGED, AuditType.USER_STATUS_CHANGED,
+        AuditType.USER_MFA_CHANGED, AuditType.USER_SESSIONS_REVOKED, AuditType.USER_DELETED,
+    )
+
+    @classmethod
+    def user_window(cls, args):
+        """(start, end, filters) as `window`, limited to the user-management event types. A named event_type outside
+        that set is refused; none named means all of the set."""
+        start, end, filters = cls.window(args)
+        if "event_type" in filters:
+            if filters["event_type"] not in cls.USER_EVENT_TYPES:
+                raise ValidationFailed("event_type is not a user-management event")
+        else:
+            filters["event_type"] = list(cls.USER_EVENT_TYPES)
+        return start, end, filters
+
+    @classmethod
+    def is_admin(cls, user):
+        """A signed-in ADMIN or above: a tenant API key has no user and never reads the log."""
+        return user is not None and UserLogic.rank(user.role) >= UserLogic.rank(UserRole.ADMIN)
+
     @classmethod
     def is_super_admin(cls, user):
         """Only a signed-in SUPER_ADMIN: a tenant admin key has no user and never reads the log."""
@@ -62,7 +87,7 @@ class AuditView(BaseLogic):
     def read_event(cls, kind, start, end, filters, rows=None):
         """The audit event that records a read or an export of the log (written before any data is returned)."""
         changes = [audit.change("from", None, start.isoformat()), audit.change("to", None, end.isoformat())]
-        changes += [audit.change(k, None, v) for k, v in filters.items()]
+        changes += [audit.change(k, None, ",".join(v) if isinstance(v, list) else v) for k, v in filters.items()]
         if rows is not None:
             changes.append(audit.change("rows", None, rows))
         return audit.build(kind, target_type="audit", changes=changes)

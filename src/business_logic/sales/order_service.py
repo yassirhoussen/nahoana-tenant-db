@@ -14,6 +14,7 @@ from src.config.config import config
 from src.config.tenant_settings import current_settings
 from src.dao.customer.client_dao import ClientDAO
 from src.dao.catalog.discount_dao import DiscountDAO
+from src.dao.catalog.market_dao import MarketDAO
 from src.dao.sales.invoice_dao import InvoiceDAO
 from src.dao.catalog.item_dao import ItemDAO
 from src.dao.sales.order_dao import OrderDAO
@@ -229,11 +230,21 @@ class OrderService(BaseLogic):
     # ----- create and edit -------------------------------------------------------------------------------------------
 
     @classmethod
+    def check_market(cls, market_id):
+        """`market_id` when the tenant has such a market, None for none; `NotFound` (404) for an unknown one."""
+        if not market_id:
+            return None
+        if MarketDAO.get({"market_id": market_id}) is None:
+            raise NotFound(f"Market not found: {market_id}")
+        return market_id
+
+    @classmethod
     async def create(cls, data, *, is_admin):
         """A new order for a client; returns (order, the order's access token: shown once, only its hash is stored)."""
         if ClientDAO.get({"client_id": data["client_id"]}) is None:
             raise NotFound(f"Client not found: {data['client_id']}")
         method = data.get("delivery_method") or "pickup"
+        market_id = cls.check_market(data.get("market_id"))
         address = await cls.delivery_address(data.get("delivery_address"), method)
         discount_ids = data.get("discount_ids") or []
         cls.check_discounts(discount_ids)
@@ -247,7 +258,7 @@ class OrderService(BaseLogic):
             delivery_address=address,
             orderItems=items, delivery_date=data.get("delivery_date"), delivery_note=data.get("delivery_note"),
             delivery_method=method, discount_ids=discount_ids, allow_partial_payment=bool(data.get("allow_partial_payment")),
-            source=data.get("source") or "in-store", access_token_hash=hash_access_token(token))
+            source=data.get("source") or "in-store", access_token_hash=hash_access_token(token), market_id=market_id)
         if order.allow_partial_payment:
             await cls.check_partial_allowed(order)
         InventoryLogic.reserve(order)             # only for a tenant that blocks on insufficient stock: atomic, before the save
@@ -274,6 +285,8 @@ class OrderService(BaseLogic):
             method = data.get("delivery_method") or order.delivery_method
             order.delivery_address = await cls.check_delivery_area(
                 await resolve_delivery_address(data["delivery_address"], method, order.delivery_address), method)
+        if "market_id" in data:                          # present + id sets it, present + null clears it, absent leaves it
+            order.market_id = cls.check_market(data["market_id"])
         if "discount_ids" in data:                       # present + non-empty replaces, present + empty clears, absent leaves
             cls.check_discounts(data["discount_ids"])
             order.discount_ids = data["discount_ids"]

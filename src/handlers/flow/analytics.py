@@ -6,6 +6,7 @@ src/business_logic/reporting/analytics_logic.py. Mounted at /api/stats.
   GET /revenue?period=              paid-invoice revenue trend
   GET /revenue-by-source            completed payments by gateway / channel
   GET /by-market?period=            paid-invoice revenue per market
+  GET /period-report?from=&to=      fees by source, tax paid, payments by type, delivery orders (window) + outstanding and committed (now)
   GET /stats/...                    order statistics over a date filter (the console's advanced reports)
 
 What changes for a caller: the `/stats/...` reports read the order's lines (`orderItems`: they read a field that doesn't
@@ -22,6 +23,7 @@ from src.config.config import config
 from src.exceptions import ValidationFailed
 from src.models.constants import UserRole
 from src.core.api.nh_blueprint import NhBlueprint
+from src.core.api.request_args import iso_date_arg
 from src.core.api.response import ok
 from src.services.cache import TTLCache
 from src.core.security.caller import Caller
@@ -68,6 +70,12 @@ async def revenue_by_source():
 async def revenue_by_market():
     period = AnalyticsLogic.check_period((request.args.get("period") or "").lower(), logic.TREND_PERIODS)
     return await ok(_report(lambda: AnalyticsLogic.revenue_by_market(period)), "Revenue by market")
+
+
+@analytics.route("/period-report", methods=["GET"], role=UserRole.MANAGER, operation="stats.period_report")
+async def period_report():
+    start, end = iso_date_arg("from"), iso_date_arg("to")
+    return await ok(_report(lambda: AnalyticsLogic.period_report(start, end)), "Period report")
 
 
 # ----- order statistics over a date filter: ?filter_type & filter_value & year & start & end (& status) ----------------

@@ -532,6 +532,13 @@ def check_tenants_endpoints():
     assert data["public_mode"] == "generic" and data["branding_customized"] is False, data
     assert "email" not in str(data.get("payments", "")) and "sender" not in data
     assert call("GET", "/api/tenants/current", KEYS["a"])[1]["data"]["tenant_id"] == "a", "a tenant admin key can read it too"
+    status, body = staff("GET", "/api/tenants/current/settings", token)
+    assert status == 200 and body["data"]["config_version"] and "email" not in body["data"]["settings"] and "tax" in body["data"]["settings"], body
+    assert "payments" in body["data"]["settings"] and "api_key" not in str(body)
+    body = call("GET", "/api/tenants/current/settings", KEYS["a"])[1]
+    assert {"email", "urls", "limits", "tax"} <= set(body["data"]["settings"]), "the tenant admin key reads every section"
+    adm = staff("GET", "/api/tenants/current/settings", session_for("a", "tenant-info-adm", "ADMIN")[1])[1]
+    assert {"email", "urls"} <= set(adm["data"]["settings"]), "an ADMIN session reads the admin sections"
     status, body = call("GET", "/api/tenants/public/a")
     assert status == 200 and set(body["data"]) == {"tenant_id", "slug", "name", "config_version", "branding", "public_mode", "locale"}, body
     assert body["data"]["branding"] is None and body["data"]["public_mode"] == "generic", "a generic tenant shows no branding before sign-in"
@@ -779,6 +786,19 @@ def check_audit_log():
         assert staff("GET", f"/api/audit/events?{window()}", t)[0] == 403
         assert staff("GET", f"/api/audit/events/export?{window()}", t)[0] == 403
     assert call("GET", f"/api/audit/events?{window()}", KEYS["a"])[0] == 403, "a tenant admin key has no user, so no log"
+    # R5: a tenant ADMIN reads account and sign-in events only; MANAGER and the tenant key are refused.
+    adm_t = session_for("a", "audit-adm2", "ADMIN")[1]
+    mgr_t = session_for("a", "audit-mgr2", "MANAGER")[1]
+    status, body = staff("GET", f"/api/audit/user-events?{window()}", adm_t)
+    assert status == 200 and body["data"], body
+    allowed = {"login_success", "login_failure", "account_locked", "account_unlocked", "logout", "session_revoked", "password_reset",
+               "password_changed", "user_created", "user_updated", "user_role_changed", "user_status_changed", "user_mfa_changed",
+               "user_sessions_revoked", "user_deleted"}
+    assert {e["event_type"] for e in body["data"]} <= allowed and all(e["tenant_id"] == "a" for e in body["data"]), "no money, order or audit events"
+    assert staff("GET", f"/api/audit/user-events?{window(event_type='audit_read')}", adm_t)[0] == 400, "outside the user-management set"
+    assert staff("GET", f"/api/audit/user-events?{window(event_type='user_created')}", adm_t)[0] == 200
+    assert staff("GET", f"/api/audit/user-events?{window()}", mgr_t)[0] == 403
+    assert call("GET", f"/api/audit/user-events?{window()}", KEYS["a"])[0] == 403
     now = datetime.now(timezone.utc)
     status, body = staff("GET", f"/api/audit/events?from={iso(now - timedelta(days=31))}&to={iso(now)}", super_t)
     assert (status, code_of(body)) == (400, "WINDOW_TOO_LARGE"), body

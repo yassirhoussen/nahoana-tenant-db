@@ -14,6 +14,11 @@ deployed to prod. The full suite is `for t in tests/test_*.py` with the scratchp
 
 ## Session log
 
+### 2026-12-21: answers to the console team (`docs/DB_TEAM_QUESTIONS.md`)
+- Built (not deployed, not committed): `GET /api/tenants/current/settings` (Q3), `GET /api/stats/period-report` (R2), `GET /api/audit/user-events` (R5), `market_id` on orders (R1), invoice `q` matches the order number (R3). Contract `V2-0.0.8`. SSM prefixes recorded (Q4: `<test SSM prefix>`, `<prod SSM prefix>`); KMS key still the owner's call.
+- R4 data written live on `test-nahoana-tenant-db` for alpha and beta: one pick-your-own box item each, an item-level group (`Flavour Selection`) and an option-level group on Box of 12 (`Ribbon Colour` / `Box Finish`). Ids in `DB_TEAM_QUESTIONS.md`.
+- Next: deploy to test, tell the console team the new routes exist, decide the KMS key and the alpha/beta feature flags.
+
 ### 2026-12-21: tenant branding as its own record (`docs/ADMIN_CONSOLE_BRANDING_CUSTOMIZATION_REQUEST.md`)
 - `BrandingSettings` left `TenantSettings`; `TenantBranding` is a tenant table (one row per tenant), written only by operators (`scripts/tenant_branding.py`, `BrandingLogic.apply()`: record + `config_version` bump + platform audit event, one transaction). Delivered in `GET /api/tenants/current` (`branding`, `public_mode`, `branding_customized`); `GET /api/tenants/public/<slug>` shows it only for `public_mode: "full"` (default `generic`). No migration (no tenants yet); no tenant write route (owner decision). Ten new console fields; emails still use the six original ones.
 - Provisioning: tenant files take a `branding` object; `deploy/tenants/*.json` and `scripts/e2e/tenants.py` moved their `settings.branding` there (e2e tenants are `full`). New `tests/test_tenant_branding.py`; `test_tenant_settings.py` / `test_staff_auth.py` updated. Contract `V2-0.0.7`; also fixed two stale contract sentences (pay-link mint is MANAGER+ or the tenant admin key; the `discount` line is accepted from any staff session or the tenant admin key).

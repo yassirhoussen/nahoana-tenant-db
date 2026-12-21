@@ -54,6 +54,7 @@ class OrderBody(Schema):
     delivery_note = Str(max_length=2000, nullable=True)
     delivery_address = Raw(nullable=True)
     discount_ids = StrList(max_items=10)
+    market_id = Str(max_length=64, nullable=True)             # the order's market (must exist); null clears it
     order_id = Str(nullable=True)                             # echoed by callers that merge URL params into the body; the URL wins
 
 
@@ -119,7 +120,7 @@ class OrderHandler(BaseHandler):
     dao = OrderDAO
     hidden = ("active_order_link_exp",)
     searchable = ("order_id", "order_number")
-    filters = ("status", "client_id", "source")
+    filters = ("status", "client_id", "source", "market_id")
     sortable = ("created_at", "delivery_date", "order_number", "status")
     default_sort = ()
     list_params = ("from", "to", "delivery_date_from", "delivery_date_to", "delivery_method")

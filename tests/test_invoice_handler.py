@@ -207,6 +207,9 @@ def check_list():
     rows = call("GET", "/api/invoices/list?q=quill", A)[1]["data"]
     assert [r["invoice_id"] for r in rows] == [i1] and rows[0]["client_name"] == "Zoe Quill", rows
     assert [r["invoice_id"] for r in call("GET", f"/api/invoices/list?q={call('GET', f'/api/invoices/id/{i2}', A)[1]['data']['invoice_number'][-8:].lower()}", A)[1]["data"]] == [i2]
+    with tenant_scope(TenantDAO.get("a")):
+        onum = OrderDAO.get({"order_id": o2}).order_number
+    assert [r["invoice_id"] for r in call("GET", f"/api/invoices/list?q={onum[-8:].lower()}", A)[1]["data"]] == [i2], "q matches the order number"
     assert [r["invoice_id"] for r in call("GET", "/api/invoices/list?status=Paid", A)[1]["data"]] == [i2]
     assert [r["invoice_id"] for r in call("GET", f"/api/invoices/list?client_id={c1}", A)[1]["data"]] == [i1]
     assert [r["invoice_id"] for r in call("GET", f"/api/invoices/list?order_id={o2}", A)[1]["data"]] == [i2]

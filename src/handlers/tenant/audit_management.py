@@ -3,6 +3,7 @@ Audit log API (Phase 4B), the tenant's own log. Read-only: no route edits or del
 
     GET /api/audit/events          SUPER_ADMIN staff session only, the session's tenant
     GET /api/audit/events/export   same filters, whole window as CSV
+    GET /api/audit/user-events     ADMIN staff session: only account and sign-in events (R5), same window and filters
 
 The platform's log (events with no tenant) is `src/handlers/platform/platform_audit.py`. Window, filters and the
 CSV rules live in `src/business_logic/tenant/audit_view.py`. Reading or exporting is itself an audit event, written before
@@ -39,6 +40,18 @@ async def list_events():
     audit.record(AuditView.read_event(AuditType.AUDIT_READ, start, end, filters))
     events, next_cursor = AuditLog.window(start, end, filters, limit=limit, cursor=cursor)
     return await ok([AuditView.public(e) for e in events], "Audit events",
+                    pagination=build_pagination(limit, cursor, next_cursor))
+
+
+@audit_management.route("/user-events", methods=["GET"], role=UserRole.ADMIN, operation="audit.user_events")
+async def list_user_events():
+    if not AuditView.is_admin(g.get("user")):
+        raise Forbidden("Forbidden", error_code=ErrorCode.ROLE_FORBIDDEN)
+    start, end, filters = AuditView.user_window(request.args)
+    limit, cursor = parse_pagination_params(request.args)
+    audit.record(AuditView.read_event(AuditType.AUDIT_READ, start, end, filters))
+    events, next_cursor = AuditLog.window(start, end, filters, limit=limit, cursor=cursor)
+    return await ok([AuditView.public(e) for e in events], "User-management audit events",
                     pagination=build_pagination(limit, cursor, next_cursor))
 
 
