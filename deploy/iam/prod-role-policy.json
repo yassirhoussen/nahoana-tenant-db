@@ -39,6 +39,23 @@
       "Resource": "arn:aws:ses:${REGION}:${ACCOUNT_ID}:identity/${SES_SHARED_SENDER}"
     },
     {
+      "Sid": "ReadGatewayTokensForThisEnvironmentOnly",
+      "Effect": "Allow",
+      "Action": "ssm:GetParameter",
+      "Resource": "arn:aws:ssm:${REGION}:${ACCOUNT_ID}:parameter${SSM_PREFIX}/*"
+    },
+    {
+      "Sid": "DecryptGatewayTokens",
+      "Effect": "Allow",
+      "Action": "kms:Decrypt",
+      "Resource": "${KMS_KEY_ARN}",
+      "Condition": {
+        "StringEquals": {
+          "kms:ViaService": "ssm.${REGION}.amazonaws.com"
+        }
+      }
+    },
+    {
       "Sid": "WriteAndVerifyTenantExports",
       "Effect": "Allow",
       "Action": [

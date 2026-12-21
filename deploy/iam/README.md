@@ -16,8 +16,8 @@ ID, region and sender are filled in at apply time from the git-ignored
 
 | File | Role | DynamoDB | SES |
 |---|---|---|---|
-| `test-role-policy.json` | test function | `nh_test_*` tables and indexes only | `SendEmail` as `SES_SHARED_SENDER` only |
-| `prod-role-policy.json` | prod function | `nh_*` tables and indexes, explicit **deny** on `nh_test_*` | same |
+| `test-role-policy.json` | test function | `nh_test_*` tables and indexes only | `SendEmail` as `SES_SHARED_SENDER` only; read-only `ssm:GetParameter` on the test gateway-token prefix, `kms:Decrypt` via SSM |
+| `prod-role-policy.json` | prod function | `nh_*` tables and indexes, explicit **deny** on `nh_test_*` | same; read-only `ssm:GetParameter` on the prod gateway-token prefix only |
 | `operator-test-policy.json` | the IAM user running the scripts locally (`provision_tenant.py`, `tenant_keys.py`, `tenant_settings.py`) | read/write `nh_test_*` only; no `CreateTable` (tables come from `POST /api/platform/setup-db`) | none |
 
 Neither grants any table outside `nh_` (Sweet Vanilla's tables are
@@ -44,6 +44,13 @@ the role → Add permissions → Create inline policy → JSON) or with:
 ```bash
 set -a; . ./.deploy.env; set +a
 export ACCOUNT_ID="$AWS_ACCOUNT_ID" REGION="$AWS_REGION" SES_SHARED_SENDER=<sender>
+export SSM_PREFIX=<name prefix of this environment, from deploy/ssm-parameters.local.md>   # e.g. /<prefix>, starts with a slash
+export KMS_KEY_ARN=<key that encrypts the gateway tokens>   # the aws/ssm key's ARN, or the customer-managed key (owner decision pending)
 envsubst < deploy/iam/test-role-policy.json > /tmp/p.json
 aws iam put-role-policy --role-name <test role name> --policy-name nh-tenant-db-access --policy-document file:///tmp/p.json
 ```
+
+**Gateway tokens (SSM Parameter Store).** Both function roles may read (`ssm:GetParameter`) the SecureStrings under their **own** environment's prefix only
+(`parameter${SSM_PREFIX}/*`: the test role never sees prod's, the prod role never sees test's) and `kms:Decrypt` through SSM on `KMS_KEY_ARN`.
+The prefixes are not in git: see the git-ignored `deploy/ssm-parameters.local.md`. No code reads the parameters yet (the console and the storefront do,
+with their own roles); the grant is in place so the backend can, without a policy change. Re-apply both policies after pulling this change.
