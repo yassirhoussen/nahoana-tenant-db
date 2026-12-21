@@ -98,6 +98,7 @@ class DbSetup(BaseLogic):
         from src.models.inventory.stock_movement import StockMovement
         from src.models.inventory.stock_count import StockCount
         from src.models.customer.waitlist_entry import WaitlistEntry
+        from src.models.tenant.tenant_branding import TenantBranding
 
         return [
             Category,
@@ -119,6 +120,7 @@ class DbSetup(BaseLogic):
             StockMovement,
             StockCount,
             WaitlistEntry,
+            TenantBranding,
         ]
 
     @classmethod

@@ -252,3 +252,8 @@ _EVENT_FOR_FIELD = {
 # ----- waitlist_logic --------------------------------------------------------------------------------------
 
 MAX_WAITING_PER_ITEM = 1000
+
+
+# ----- branding_logic --------------------------------------------------------------------------------------
+
+BRANDING_FIELDS_NOT_IN_BLOCK = ("public_mode",)   # reported beside the branding block, not inside it

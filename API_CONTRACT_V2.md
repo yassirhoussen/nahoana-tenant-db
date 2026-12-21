@@ -1,6 +1,6 @@
 # API_CONTRACT_V2: nahoana-tenant-db
 
-**Document version: `V2-0.0.6`** (2026-12-18). Source of truth for the HTTP API of `nahoana-tenant-db`, for its two consumers: the shared admin console (`nahoana-tenant-admin`) and the storefront back end (`nahoana-core-front`).
+**Document version: `V2-0.0.7`** (2026-12-21). Source of truth for the HTTP API of `nahoana-tenant-db`, for its two consumers: the shared admin console (`nahoana-tenant-admin`) and the storefront back end (`nahoana-core-front`).
 
 How this document is made: everything under "Resource reference" (every route, who may call it, request bodies field by field, query parameters, the shape of a record, a recorded request and answer) is **generated from the code** by `scripts/build_contract.py`, and `tests/test_api_contract_v2.py` fails when the file is out of date. Only this overview, the per-resource notes (`docs/contract_v2/notes/`) and the appendix are hand-written. If you find a difference between this file and the running API, it is a bug in the code or in this file: report it with the `X-Request-Id` of the call.
 
@@ -18,6 +18,7 @@ Every change to the API or to this file adds one row below, in the same commit.
 
 | Version | Date | Author | Summary |
 |---|---|---|---|
+| V2-0.0.7 | 2026-12-21 | Romy Lai (yha) | **Tenant branding is its own record, delivered with the tenant's information.** `GET /api/tenants/current` now answers `branding` (the six existing fields plus ten new console fields: `accent_color`, `surface_color`, `ink_color`, `sidebar_color`, `sidebar_ink_color`, `logo_dark_url`, `favicon_url`, `welcome_image_url`, `font`, `preset`), `public_mode` and `branding_customized`. `GET /api/tenants/public/<slug>` answers `public_mode` and the `branding` block only for a `full` tenant (`null` for `generic`, the default for new tenants). No route writes branding: only operators, with `scripts/tenant_branding.py`. Text fixes: pay-link tokens are minted by a staff session (MANAGER and above) or the tenant admin key, not the admin key alone; the `discount` order line is accepted from any staff session or the tenant admin key. |
 | V2-0.0.6 | 2026-12-18 | Romy Lai (yha) | **Every handler is now declared; no plain Quart blueprint is left.** `/api/users`, `/api/tenants`, `/api/audit` and `/api/platform/...` (tenants and audit) now declare their routes and request bodies, so the reference lists each body field with its type and limits and an operation id per route. **Changed:** a bad body on a users, sign-in or platform route is `400 VALIDATION_FAILED` with `data.errors[]` (it was a hand-written message such as "Field(s) not accepted by this route"); an empty body on an optional-body platform route (`suspend`, `offboard`, `enter`, key `revoke`) is still accepted. `/api/users` answers the same URLs, roles and success shapes; `GET /api/users/<field>/<value>` (field `user_id`) is new, the same view as `/id/<user_id>`; the bulk answers carry `errors[]` (and `etags`) always. Routes, roles and the platform and console key rules are unchanged. |
 | V2-0.0.5 | 2026-12-18 | Romy Lai (yha) | **Review fixes, text only.** Section 8 now carries the whole feature-flag reference inline (no outside file needed); the two consumers are named (`nahoana-tenant-admin`, `nahoana-core-front`); section 4 explains the `{{variable}}` placeholders in examples; new section 10.6 summarises the four operations features. No behaviour change. Also: the changelog now says `PATCH /api/orders/bulk-status` (V2-0.0.3 and V2-0.0.4 said `PUT`); a list of the routes that accept several verbs and which one to use (section 4); section 4 states that a route the key may not call is `403`, not `404`; the V2-0.0.1 route count is frozen at 297; versioning rule for the `0.0.x` series (document control). |
 | V2-0.0.4 | 2026-12-18 | Romy Lai (yha) | **Feature flags for the operations features.** Two new tenant features, both off by default: `bulk_order_status` gates `PATCH /api/orders/bulk-status`; `market_hours` gates both `/api/markets/<id>/hours` routes (the storefront read too). Off: `403 FEATURE_DISABLED`. `order_board` (prep queue) and `waitlist` were already gated. `GET /api/tenants/current` and the settings `features` object list the two new flags. |
@@ -242,7 +243,7 @@ Statuses and the moves the API allows (`Canceled` is reachable from any status b
 
 ### 10.4 Pay link and payment intent (customer pays a balance)
 
-1. Staff mint a link token: `GET /api/pay-link/<invoice_id>/token?exp=<unix>` (admin key only; refuses a dead order or invoice). Only the newest token per invoice is valid.
+1. Staff mint a link token: `GET /api/pay-link/<invoice_id>/token?exp=<unix>` (a staff session with role MANAGER or above, or the tenant admin key; never the storefront key; refuses a dead order or invoice). Only the newest token per invoice is valid.
 2. The storefront reads `GET /api/pay-link/<invoice_id>` (storefront key + `X-Pay-Link-Token`) for the amount due.
 3. Before charging, `POST /api/pay-link/<invoice_id>/intent` returns a short-lived `intent_token` for the chosen amount (checked against the tenant's minimum-deposit rule: `BELOW_MINIMUM_DEPOSIT`, `AMOUNT_NOT_ALLOWED`, `OVER_BALANCE`).
 4. After the gateway charge, `POST /api/pay-link/<invoice_id>/payments` records it with the `transaction_number` and the `intent_token`. The link token is consumed by a successful payment (single use); a failed payment frees it for a retry. A payment whose amount does not match its intent is recorded and flagged `needs_review` for staff, not refused after the money moved.
@@ -1166,6 +1167,25 @@ Answer:
 
 ## Tenant information (console login page)
 
+**Branding.** A tenant's branding is its own record (one per tenant), delivered with the tenant's information. Only Nahoana operators change it (`scripts/tenant_branding.py`); **no route lets a tenant, or any API key, write it.** A tenant with no record reads as the defaults.
+
+- `GET /api/tenants/current` answers `branding` (every set field, unset ones omitted), `public_mode` (`generic` or `full`) and **`branding_customized`** (`false` until an operator has written a branding value; the console shows its own default theme while it is `false`).
+- `GET /api/tenants/public/<slug>` (before sign-in) answers `public_mode` and, **only when it is `full`**, the `branding` block; for a `generic` tenant (the default for every new tenant) `branding` is `null` and the console uses its own default theme and logo. An unknown or suspended slug is the same `404`.
+- Every branding change moves the tenant's `config_version`, so `X-Tenant-Config-Version` changes and the console refetches.
+
+| Field | Type | Used for |
+|---|---|---|
+| `logo_url` | https URL | logo in emails and the console |
+| `login_hero_url` | https URL | image on the console sign-in page |
+| `tagline` | text, no `<`, `>` or `"` | email and console footers |
+| `primary_color`, `light_color`, `background_color` | `#rrggbb` | headers, buttons and totals; table headers, footers and rules; page background. Defaults `#b5581a`, `#fdf0e4`, `#fdf6ee` |
+| `accent_color`, `surface_color`, `ink_color`, `sidebar_color`, `sidebar_ink_color` | `#rrggbb` | console only: secondary actions, cards and panels, main text, navigation background, navigation text and icons |
+| `logo_dark_url`, `favicon_url`, `welcome_image_url` | https URL | console only: logo for dark backgrounds, browser tab icon, dashboard banner |
+| `font` | `system` or `inter` | console only; the console owns the CSS for each, a tenant never supplies a font name or URL |
+| `preset` | 1 to 40 characters of `a-z`, `0-9`, `-` | informational: the palette the tenant started from |
+
+**Emails use `logo_url`, `login_hero_url`, `tagline` and the three original colours only**; the other fields are for the console and change nothing in an email. `public_mode` is a separate field, reported beside the `branding` block, not inside it.
+
 Mounted at `/api/tenants` (`/api/v1/tenants` is the same route).
 
 ### GET `/api/tenants/current`
@@ -1185,6 +1205,7 @@ Answer:
       "light_color": "#fdf0e4",
       "primary_color": "#b5581a"
     },
+    "branding_customized": false,
     "config_version": 7,
     "features": {
       "bulk_order_status": false,
@@ -1212,6 +1233,7 @@ Answer:
       "timezone": "UTC"
     },
     "name": "Tenant A",
+    "public_mode": "generic",
     "slug": "a",
     "status": "active",
     "store": {
@@ -1256,11 +1278,7 @@ Answer:
 ```json
 {
   "data": {
-    "branding": {
-      "background_color": "#fdf6ee",
-      "light_color": "#fdf0e4",
-      "primary_color": "#b5581a"
-    },
+    "branding": null,
     "config_version": 9,
     "locale": {
       "country": "CA",
@@ -1271,6 +1289,7 @@ Answer:
       "timezone": "UTC"
     },
     "name": "Tenant A",
+    "public_mode": "generic",
     "slug": "a",
     "tenant_id": "a"
   },
@@ -6474,7 +6493,7 @@ Answer:
 
 **Order creation (`POST /api/orders/create`).** The server prices every line itself: catalogue prices are read from the item master and a price in the payload is never trusted (a catalogue `item_id` or `option_id` that does not exist is `422`). A storefront-created order is always `Draft`; only a staff or admin-key caller may set another status on create. Fields the body does not declare are rejected on routes with a schema. The answer is the stored order plus **`access_token`, shown once**: the storefront must keep it, because it is the only credential (`X-Order-Token`) for that order and is never recoverable. Orders created by staff carry no usable token; use an order-view link token instead.
 
-**Lines.** `orderItems[]` entries carry `item_id`, `option_id`, `quantity`, and optional `customizations` (see Items). Special lines: `item_id: "tip"` (`option_id` is the label, `price` the amount; one entry point, `PUT /api/orders/update/<id>/tip`; not discounted; taxable only if the tenant says so) and `item_id: "discount"` (an ad-hoc reduction, price usually negative; staff with the admin key only, never accepted from an order-view token). Items marked `is_available: false` cannot be added (`422 ITEM_UNAVAILABLE`); a line the order already holds is kept.
+**Lines.** `orderItems[]` entries carry `item_id`, `option_id`, `quantity`, and optional `customizations` (see Items). Special lines: `item_id: "tip"` (`option_id` is the label, `price` the amount; one entry point, `PUT /api/orders/update/<id>/tip`; not discounted; taxable only if the tenant says so) and `item_id: "discount"` (an ad-hoc reduction, price usually negative; accepted from a signed-in staff session or the tenant admin key (whatever role the route needs), never from the storefront key or an order-view token). Items marked `is_available: false` cannot be added (`422 ITEM_UNAVAILABLE`); a line the order already holds is kept.
 
 **Promo code.** `discount_ids` takes at most one id (`422` otherwise). Resolve a code to an id first with `GET /api/discounts/lookup?code=<code>`. On update the key is optional: present with an id replaces, present and empty clears, absent leaves it.
 
@@ -9743,7 +9762,7 @@ Answer:
 
 **The customer's pay-balance flow**, in the order the storefront calls it:
 
-1. Staff (admin key, never the storefront key): `GET /api/pay-link/<invoice_id>/token?exp=<unix seconds>` returns a token to put in the email link. `exp` must be in the future and within the platform maximum lifetime; a dead order or invoice is refused (`409`). Minting again retires the previous token.
+1. Staff (a signed-in staff session with role MANAGER or above, or the tenant admin key; never the storefront key): `GET /api/pay-link/<invoice_id>/token?exp=<unix seconds>` returns a token to put in the email link. `exp` must be in the future and within the platform maximum lifetime; a dead order or invoice is refused (`409`). Minting again retires the previous token.
 2. `GET /api/pay-link/<invoice_id>` (storefront key, `X-Pay-Link-Token`): `{invoice: {invoice_number, balance_due, status}, order: {order_id, allow_partial_payment, status}, client: {first_name, last_name, email}, payment_schedule}`. `payment_schedule` is `null` when the tenant has `partial_payment` off or the order does not allow it, else `{paid_percent, instalments, next, minimum_deposit, overdue, overdue_amount}`.
 3. `POST /api/pay-link/<invoice_id>/intent` `{amount}` (same credentials): checks the amount against the tenant's rule and returns `{intent_token, amount, expires_in}`. Refusals carry `error_code` `BELOW_MINIMUM_DEPOSIT` (`data.minimum`), `AMOUNT_NOT_ALLOWED` (`data.allowed`) or `OVER_BALANCE`. With the `partial_payment` feature off only the whole balance is allowed.
 4. The customer pays at the gateway. `POST /api/pay-link/<invoice_id>/payments` `{amount, payment_source: Helcim|Square, transaction_number, intent_token, ...}` records it (`payment_method` is always `Online`; `order_id` and `invoice_id` come from the URL and token, never the body). It charges `min(amount, balance_due)`. A payment that does not match its intent is recorded and flagged `needs_review` for staff instead of being refused after the money moved.

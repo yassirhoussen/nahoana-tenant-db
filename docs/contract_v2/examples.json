@@ -20524,6 +20524,7 @@
      "light_color": "#fdf0e4",
      "primary_color": "#b5581a"
     },
+    "branding_customized": false,
     "config_version": 7,
     "features": {
      "bulk_order_status": false,
@@ -20551,6 +20552,7 @@
      "timezone": "UTC"
     },
     "name": "Tenant A",
+    "public_mode": "generic",
     "slug": "a",
     "status": "active",
     "store": {
@@ -20771,6 +20773,7 @@
      "light_color": "#fdf0e4",
      "primary_color": "#b5581a"
     },
+    "branding_customized": false,
     "config_version": 8,
     "features": {
      "bulk_order_status": false,
@@ -20798,6 +20801,7 @@
      "timezone": "UTC"
     },
     "name": "Tenant A",
+    "public_mode": "generic",
     "slug": "a",
     "status": "suspended",
     "store": {
@@ -21204,6 +21208,7 @@
      "light_color": "#fdf0e4",
      "primary_color": "#b5581a"
     },
+    "branding_customized": false,
     "config_version": 9,
     "features": {
      "bulk_order_status": false,
@@ -21231,6 +21236,7 @@
      "timezone": "UTC"
     },
     "name": "Tenant A",
+    "public_mode": "generic",
     "slug": "a",
     "status": "active",
     "store": {
@@ -26380,11 +26386,7 @@
   "request": null,
   "response": {
    "data": {
-    "branding": {
-     "background_color": "#fdf6ee",
-     "light_color": "#fdf0e4",
-     "primary_color": "#b5581a"
-    },
+    "branding": null,
     "config_version": 9,
     "locale": {
      "country": "CA",
@@ -26395,6 +26397,7 @@
      "timezone": "UTC"
     },
     "name": "Tenant A",
+    "public_mode": "generic",
     "slug": "a",
     "tenant_id": "a"
    },
@@ -26486,6 +26489,7 @@
      "light_color": "#fdf0e4",
      "primary_color": "#b5581a"
     },
+    "branding_customized": false,
     "config_version": 9,
     "features": {
      "bulk_order_status": false,
@@ -26513,6 +26517,7 @@
      "timezone": "UTC"
     },
     "name": "Tenant A",
+    "public_mode": "generic",
     "slug": "a",
     "status": "active",
     "store": {
@@ -26550,6 +26555,7 @@
      "light_color": "#fdf0e4",
      "primary_color": "#b5581a"
     },
+    "branding_customized": false,
     "config_version": 9,
     "features": {
      "bulk_order_status": false,
@@ -26577,6 +26583,7 @@
      "timezone": "UTC"
     },
     "name": "Tenant A",
+    "public_mode": "generic",
     "slug": "a",
     "status": "active",
     "store": {

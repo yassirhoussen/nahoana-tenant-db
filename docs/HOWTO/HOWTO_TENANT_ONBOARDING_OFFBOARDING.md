@@ -55,7 +55,7 @@ Collect all of it **before** step 2; most is typed into the files in step 3.
 | Online payments: gateway (Helcim or Square), account details | C | `settings.payments` + secret in SSM (step 8) | Credentials never go in settings or files. |
 | Deposits / partial payment rules | O | `settings.partial_payment`, `features.partial_payment` | |
 | Feature switches, self-service mode, board labels, prep sheet | O | `settings.features`, `board`, `prep_sheet`, `markets` | |
-| Logo, colours, tagline, login image | O | `settings.branding` | Defaults exist. |
+| Logo, colours, tagline, login image, console theme | O | the tenant's own branding record (`branding` in the tenant file, or `scripts/tenant_branding.py`) | Defaults exist. Only Nahoana sets it; `public_mode` decides whether the sign-in page shows it before login. |
 | Link lifetimes (pay link, order view link) | O | `settings.links` | Default 7 days each. |
 | Request and email limits | O | `settings.limits` | Platform defaults are stored for you (600 / 300 per minute, 500 / 100 emails and 2000 address lookups a day). |
 | Which storefront routes its key may call | O | `settings.api_access` | |

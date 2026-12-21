@@ -63,14 +63,6 @@
         "urls": {
           "shop": "https://shop.bakery.example.test"
         },
-        "branding": {
-          "logo_url": "https://bakery.example.test/logo.png",
-          "login_hero_url": "https://bakery.example.test/hero.jpg",
-          "tagline": "Baked fresh every morning",
-          "primary_color": "#b5581a",
-          "light_color": "#fdf0e4",
-          "background_color": "#ffffff"
-        },
         "locale": {
           "timezone": "America/Moncton",
           "locales": [
@@ -124,6 +116,15 @@
         "inventory": {
           "block_on_insufficient_stock": true
         }
+      },
+      "branding": {
+        "logo_url": "https://bakery.example.test/logo.png",
+        "login_hero_url": "https://bakery.example.test/hero.jpg",
+        "tagline": "Baked fresh every morning",
+        "primary_color": "#b5581a",
+        "light_color": "#fdf0e4",
+        "background_color": "#ffffff",
+        "public_mode": "full"
       },
       "users": [
         {
@@ -215,14 +216,6 @@
         "urls": {
           "shop": "https://shop.clothing.example.test"
         },
-        "branding": {
-          "logo_url": "https://clothing.example.test/logo.png",
-          "login_hero_url": "https://clothing.example.test/hero.jpg",
-          "tagline": "Made to be worn in the Maritimes",
-          "primary_color": "#1f4e79",
-          "light_color": "#e8f0f8",
-          "background_color": "#ffffff"
-        },
         "locale": {
           "timezone": "America/Moncton",
           "locales": [
@@ -266,6 +259,15 @@
         "inventory": {
           "block_on_insufficient_stock": true
         }
+      },
+      "branding": {
+        "logo_url": "https://clothing.example.test/logo.png",
+        "login_hero_url": "https://clothing.example.test/hero.jpg",
+        "tagline": "Made to be worn in the Maritimes",
+        "primary_color": "#1f4e79",
+        "light_color": "#e8f0f8",
+        "background_color": "#ffffff",
+        "public_mode": "full"
       },
       "users": [
         {
@@ -357,14 +359,6 @@
         "urls": {
           "shop": "https://shop.brewery.example.test"
         },
-        "branding": {
-          "logo_url": "https://brewery.example.test/logo.png",
-          "login_hero_url": "https://brewery.example.test/hero.jpg",
-          "tagline": "Small batches from the Bay of Fundy",
-          "primary_color": "#6b4a12",
-          "light_color": "#f6efde",
-          "background_color": "#ffffff"
-        },
         "locale": {
           "timezone": "America/Moncton",
           "locales": [
@@ -417,6 +411,15 @@
         "inventory": {
           "block_on_insufficient_stock": true
         }
+      },
+      "branding": {
+        "logo_url": "https://brewery.example.test/logo.png",
+        "login_hero_url": "https://brewery.example.test/hero.jpg",
+        "tagline": "Small batches from the Bay of Fundy",
+        "primary_color": "#6b4a12",
+        "light_color": "#f6efde",
+        "background_color": "#ffffff",
+        "public_mode": "full"
       },
       "users": [
         {

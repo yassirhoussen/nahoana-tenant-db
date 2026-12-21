@@ -40,6 +40,16 @@ The version table is at the top of the file. This is independent of the URL vers
 | Tenant limits, time zone, tax | `429 RATE_LIMITED` with `Retry-After`; "today" is the tenant's time zone; tax can be a list of named components | overview sections 4, 9; `docs/multi-tenancy/` |
 | Tracing | every answer carries `X-Request-Id`; every tenant answer carries `X-Tenant-Config-Version` | overview section 3 |
 
+### 3.1b Branding (contract `V2-0.0.7`, 2026-12-21; asked for by `nahoana-tenant-admin`)
+
+Request: [ADMIN_CONSOLE_BRANDING_CUSTOMIZATION_REQUEST.md](ADMIN_CONSOLE_BRANDING_CUSTOMIZATION_REQUEST.md).
+
+- **Branding is its own record per tenant**, set only by Nahoana operators (`scripts/tenant_branding.py`); a tenant cannot change it and no API key can write it. A later platform route is planned for the tenant management console.
+- `GET /api/tenants/current` now answers **`branding`** (the six original fields plus `accent_color`, `surface_color`, `ink_color`, `sidebar_color`, `sidebar_ink_color`, `logo_dark_url`, `favicon_url`, `welcome_image_url`, `font`, `preset`; unset ones omitted), **`public_mode`** and **`branding_customized`** (false until an operator has written a value: show the console's own default theme then).
+- `GET /api/tenants/public/<slug>` (before sign-in) answers `public_mode` and the `branding` block only when it is `full`; for `generic` (the default for new tenants) `branding` is `null`: use the console's own default theme and logo. Unknown or suspended slugs are the same `404`.
+- Emails still use the six original fields only. Validate every value before using it in CSS and never put a tenant string into a stylesheet unchecked. The `font` values are `system` and `inter` for now; the console names more.
+- Operator step for each environment: run `setup-db` once (it creates the `TenantBranding` table).
+
 ### 3.2 New tenant feature flags (all in `GET /api/tenants/current` under `features`)
 
 `inventory`, `partial_payment`, `payment_due_dates`, `multi_category`, `shared_customization_groups`, `store_credit` (off by default); `customization` and `sort_order` (on by default); `order_self_service_mode` (`pay_only` by default). A route that needs a flag answers `403` with `error_code: FEATURE_DISABLED` when it is off. **Always branch on `error_code`, never on the message text.** The full table, with what each flag gates, is `docs/TENANT_FEATURE_FLAGS_REFERENCE.md`.

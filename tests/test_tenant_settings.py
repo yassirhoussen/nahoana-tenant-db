@@ -52,6 +52,7 @@ from src.models.tenant.tenant_settings import TaxSettings, TenantSettings  # noq
 from src.dao.customer.inquiry_dao import InquiryDAO  # noqa: E402
 from src.dao.catalog.item_dao import ItemDAO  # noqa: E402
 from src.dao.tenant.tenant_api_key_dao import TenantApiKeyDAO  # noqa: E402
+from src.business_logic.tenant.branding_logic import BrandingLogic  # noqa: E402
 from src.dao.tenant.tenant_dao import TenantDAO  # noqa: E402
 from src.email_template.order_confirmation import generate_order_confirmation_email  # noqa: E402
 from src.models.constants import ItemStatus  # noqa: E402
@@ -74,7 +75,6 @@ def settings(name, email, city, lat, lon, rate, prefix, color, sender=None, veri
         "tax": {"rate": rate},
         "delivery": {"base_price": "6.00", "per_km_price": "1.00", "max_distance_km": "500"},
         "order_number_prefix": prefix,
-        "branding": {"primary_color": color},
     }
     if sender:
         s["email"] = {"sender": sender, "sender_verified": verified}
@@ -91,6 +91,7 @@ TENANTS = {
 }
 T = {}
 KEYS = {}
+BRAND_COLORS = {"a": "#aa0000", "b": "#0000bb", "c": "#00cc00"}
 
 
 def run(coro):
@@ -102,6 +103,9 @@ def setup():
     for tid, s in TENANTS.items():
         tenant = Tenant(tenant_id=tid, name=tid.upper(), settings=s)
         TenantDAO.create(tenant)
+        if tid in BRAND_COLORS:   # branding is its own record, written by an operator
+            with tenant_scope(TenantDAO.get_fresh(tid)) as scoped:
+                BrandingLogic.apply(scoped, {"primary_color": BRAND_COLORS[tid]})
         T[tid] = TenantDAO.get(tid)
         KEYS[tid], _ = TenantApiKeyDAO.issue(tid, "admin", label="test")
         KEYS[(tid, "ecom")], _ = TenantApiKeyDAO.issue(tid, "ecom", label="test")
@@ -135,9 +139,7 @@ def check_typed_model():
     # Console request defaults (owner decisions 2.8, 2.11)
     assert (a.settings.locale.timezone, a.settings.locale.currency, a.settings.locale.country) == ("UTC", "CAD", "CA")
     assert a.settings.locale.locales == ["en-CA"]
-    b = TenantDAO.get("b")  # sets only primary_color: the others keep Sweet Vanilla's palette
-    assert (b.settings.branding.light_color, b.settings.branding.background_color) == ("#fdf0e4", "#fdf6ee")
-    assert TenantSettings().branding.primary_color == "#b5581a"
+    assert not hasattr(a.settings, "branding")  # branding is its own record (tests/test_tenant_branding.py)
     f = a.settings.features
     assert (f.customization, f.partial_payment, f.store_credit, f.sort_order, f.order_self_service_mode) == (
         True, False, False, True, "pay_only")
@@ -159,9 +161,9 @@ def check_typed_model():
 
 def check_validation():
     assert TenantSettings.validate(TENANTS["a"]) == []
-    errors = TenantSettings.validate({"store": {"nme": "x"}, "branding": {"primary_color": "red"}})
+    errors = TenantSettings.validate({"store": {"nme": "x"}, "locale": {"currency": "cad"}})
     assert "store.nme: unknown setting" in errors
-    assert any(e.startswith("branding.primary_color:") for e in errors)
+    assert any(e.startswith("locale.currency:") for e in errors)
     assert "tax.rate: required" in errors and "store.address.latitude: required" in errors
     assert TenantSettings.validate({"store": {"name": "<b>x</b>"}}, require_complete=False)
     assert TenantSettings.validate({"tax": {"rate": "1.5"}}, require_complete=False)
@@ -173,7 +175,6 @@ def check_validation():
         "board": {"swimlane_mode": "pickup_delivery", "default_window_days": 30},
         "payments": {"gateways": ["square"], "square_environment": "sandbox"},
         "email": {"orders_group": "orders@acme.test", "prep_group": "kitchen@acme.test"},
-        "branding": {"tagline": "Fresh daily", "login_hero_url": "https://acme.test/hero.jpg"},
     }
     assert TenantSettings.validate(good, require_complete=False) == []
     bad = {
@@ -465,7 +466,7 @@ def check_cache_ttl_per_tenant():
     assert cache_b.long_ttl_accepted_by == "Bea Owner, bea@bluenose.test" and cache_b.long_ttl_accepted_at
     assert cache_b.ttl_for("Items") == "container" and cache_b.ttl_for("Categories") == 0
     # Unrelated edits keep the acceptance; raising a TTL again needs a new one.
-    set_from({"branding": {"primary_color": "#0000cc"}})
+    set_from({"delivery": {"base_price": "7.00"}})
     assert TenantDAO.get("b").settings.cache.long_ttl_accepted()
     try:
         set_from({"cache": {"markets_ttl": 3600}})

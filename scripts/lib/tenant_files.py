@@ -8,13 +8,14 @@ scripts/tenant_users.py. A deployment can be one file with one tenant, one file 
         "name": "Alpha Test Bakery", "slug": "alpha-bakery", "label": "test setup",
         "issue_keys": "admin,ecom",                # scopes to generate when no key is given for them
         "settings": {...} | "path/to/settings.json",
+        "branding": {...},                         # the tenant's branding record (scripts/tenant_branding.py fields)
         "keys":  {"admin": "nk_admin_<32+ chars>", "ecom": "nk_ecom_<32+ chars>"},   # known plaintext keys
         "users": [{"username", "email", "role", "first_name"?, "last_name"?, "mfa"?}]
     }]}
 
 `load(paths)` reads every file and **merges entries with the same tenant_id** (in the order the tenants first
 appear), so one tenant's definition can be spread over several files. Conflicts are refused, not resolved: the
-same field with two different values, two different `settings`, the same key scope with two plaintexts, or a
+same field with two different values, two different `settings` or `branding`, the same key scope with two plaintexts, or a
 username or email twice. Everything is checked before any script writes anything.
 """
 import json
@@ -22,7 +23,7 @@ import os
 import re
 
 KEY_FORMAT = re.compile(r"^nk_(?P<scope>[a-z]+)_[A-Za-z0-9_-]{32,}$")
-ENTRY_KEYS = {"tenant_id", "name", "slug", "issue_keys", "label", "settings", "keys", "users"}
+ENTRY_KEYS = {"tenant_id", "name", "slug", "issue_keys", "label", "settings", "branding", "keys", "users"}
 SCALARS = ("name", "slug", "issue_keys", "label")
 USER_KEYS = {"username", "email", "role", "first_name", "last_name", "mfa"}
 
@@ -72,7 +73,7 @@ def load(paths) -> list:
                 problems.append(f"{where}: {e}")
                 continue
             slot = merged.setdefault(tid, {"tenant_id": tid, "keys": {}, "users": []})
-            for field in SCALARS + ("settings",):
+            for field in SCALARS + ("settings", "branding"):
                 if entry.get(field) is None:
                     continue
                 if slot.get(field) not in (None, entry[field]):

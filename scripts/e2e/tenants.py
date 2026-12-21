@@ -28,6 +28,13 @@ def address(street, city, lat, lon, postal):
             "latitude": lat, "longitude": lon}
 
 
+def branding(*, tid, tagline, color, light):
+    """The tenant's branding record (TenantBranding), shown before sign-in so the e2e scenarios can read it."""
+    domain = f"{tid}.example.test"
+    return {"logo_url": f"https://{domain}/logo.png", "login_hero_url": f"https://{domain}/hero.jpg", "tagline": tagline,
+            "primary_color": color, "light_color": light, "background_color": "#ffffff", "public_mode": "full"}
+
+
 def settings(*, tid, name, tagline, color, light, street, city, lat, lon, postal, prefix, features, partial=None,
              inventory=None, delivery=True):
     domain = f"{tid}.example.test"
@@ -43,8 +50,6 @@ def settings(*, tid, name, tagline, color, light, street, city, lat, lon, postal
         "email": {"orders_group": f"orders@{domain}", "prep_group": f"prep@{domain}", "send_order_confirmation": False,
                   "send_order_update": False, "custom_product_subject": "Custom Order Inquiry"},
         "urls": {"shop": f"https://shop.{domain}"},
-        "branding": {"logo_url": f"https://{domain}/logo.png", "login_hero_url": f"https://{domain}/hero.jpg", "tagline": tagline,
-                     "primary_color": color, "light_color": light, "background_color": "#ffffff"},
         "locale": {"timezone": "America/Moncton", "locales": ["en-CA", "fr-CA"], "currency": "CAD", "country": "CA", "default_region": "NB"},
         "features": features,
         "links": {"pay_link_expiry_seconds": 604800, "order_view_expiry_seconds": 604800},
@@ -81,6 +86,7 @@ TENANTS = [
                           features=dict(FEATURES_ON),
                           partial={"min_deposit_percent": "30", "min_order_value": "0", "prep_gate_percent": "0", "schedule": ["30", "30", "40"]},
                           inventory={"block_on_insufficient_stock": True}),
+     "branding": branding(tid="bakery", tagline="Baked fresh every morning", color="#b5581a", light="#fdf0e4"),
      "users": users("bakery")},
     {"tenant_id": "clothing", "name": "Northern Thread Apparel", "slug": "e2e-clothing", "issue_keys": "admin,ecom", "label": "e2e scenarios",
      "settings": settings(tid="clothing", name="Northern Thread Apparel", tagline="Made to be worn in the Maritimes", color="#1f4e79", light="#e8f0f8",
@@ -88,6 +94,7 @@ TENANTS = [
                           features={**FEATURES_ON, "customization": False, "partial_payment": False, "store_credit": True,
                                     "shared_customization_groups": False, "payment_due_dates": False},
                           inventory={"block_on_insufficient_stock": True}),
+     "branding": branding(tid="clothing", tagline="Made to be worn in the Maritimes", color="#1f4e79", light="#e8f0f8"),
      "users": users("clothing")},
     {"tenant_id": "brewery", "name": "Tidewater Brewing Co.", "slug": "e2e-brewery", "issue_keys": "admin,ecom", "label": "e2e scenarios",
      "settings": settings(tid="brewery", name="Tidewater Brewing Co.", tagline="Small batches from the Bay of Fundy", color="#6b4a12", light="#f6efde",
@@ -95,6 +102,7 @@ TENANTS = [
                           features={**FEATURES_ON, "payment_due_dates": False},
                           partial={"min_deposit_percent": "50", "min_order_value": "100", "prep_gate_percent": "0", "schedule": ["50", "50"]},
                           inventory={"block_on_insufficient_stock": True}, delivery=False),
+     "branding": branding(tid="brewery", tagline="Small batches from the Bay of Fundy", color="#6b4a12", light="#f6efde"),
      "users": users("brewery")},
 ]
 

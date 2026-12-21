@@ -81,6 +81,8 @@ Sweet Vanilla install, minus Sweet Vanilla branding. None of these is
 required.
 
 ### 3.1 Branding and email
+
+> **Update 2026-12-21:** `branding.*` is no longer a settings section. Branding is its own record (`TenantBranding`), written only by operators, with ten more console fields, and delivered in `GET /api/tenants/current` as `branding`, `public_mode` and `branding_customized`. See [ADMIN_CONSOLE_BRANDING_CUSTOMIZATION_REQUEST.md](ADMIN_CONSOLE_BRANDING_CUSTOMIZATION_REQUEST.md). The `email.*` rows below are unchanged.
 | Path | Type | Default | Today |
 |---|---|---|---|
 | `branding.tagline` | display str | `""` | `TENANT_TAGLINE`, email footers and console footer |

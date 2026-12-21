@@ -76,14 +76,6 @@
         "urls": {
           "shop": "https://shop.alpha.example.test"
         },
-        "branding": {
-          "logo_url": "https://alpha.example.test/logo.png",
-          "login_hero_url": "https://alpha.example.test/hero.jpg",
-          "tagline": "Baked fresh in Saint John",
-          "primary_color": "#b5581a",
-          "light_color": "#fdf0e4",
-          "background_color": "#fdf6ee"
-        },
         "locale": {
           "timezone": "America/Moncton",
           "locales": [
@@ -161,6 +153,25 @@
           "geocodes_per_day": 2000
         },
         "order_number_prefix": "AL"
+      },
+      "branding": {
+        "logo_url": "https://alpha.example.test/logo.png",
+        "login_hero_url": "https://alpha.example.test/hero.jpg",
+        "tagline": "Baked fresh in Saint John",
+        "primary_color": "#b5581a",
+        "light_color": "#fdf0e4",
+        "background_color": "#fdf6ee",
+        "accent_color": "#2d6a4f",
+        "surface_color": "#ffffff",
+        "ink_color": "#3a2e28",
+        "sidebar_color": "#3a2e28",
+        "sidebar_ink_color": "#fdf0e4",
+        "logo_dark_url": "https://alpha.example.test/logo-dark.png",
+        "favicon_url": "https://alpha.example.test/favicon.ico",
+        "welcome_image_url": "https://alpha.example.test/welcome.jpg",
+        "font": "inter",
+        "preset": "warm-orange",
+        "public_mode": "full"
       }
     },
     {
@@ -211,14 +222,6 @@
         },
         "urls": {
           "shop": "https://shop.beta.example.test"
-        },
-        "branding": {
-          "logo_url": "https://beta.example.test/logo.png",
-          "login_hero_url": "https://beta.example.test/hero.jpg",
-          "tagline": "Beta tagline",
-          "primary_color": "#2f6f8f",
-          "light_color": "#e8f2f7",
-          "background_color": "#f5fafc"
         },
         "locale": {
           "timezone": "America/Halifax",
@@ -297,6 +300,24 @@
           "geocodes_per_day": 2000
         },
         "order_number_prefix": "BT"
+      },
+      "branding": {
+        "logo_url": "https://beta.example.test/logo.png",
+        "login_hero_url": "https://beta.example.test/hero.jpg",
+        "tagline": "Beta tagline",
+        "primary_color": "#1f4e79",
+        "light_color": "#e8f0f8",
+        "background_color": "#f7fafc",
+        "accent_color": "#c77d0a",
+        "surface_color": "#ffffff",
+        "ink_color": "#1b2a38",
+        "sidebar_color": "#12324f",
+        "sidebar_ink_color": "#e8f0f8",
+        "logo_dark_url": "https://beta.example.test/logo-dark.png",
+        "favicon_url": "https://beta.example.test/favicon.ico",
+        "font": "system",
+        "preset": "harbour-blue",
+        "public_mode": "generic"
       }
     },
     {
@@ -347,14 +368,6 @@
         },
         "urls": {
           "shop": "https://shop.nahoana.example.test"
-        },
-        "branding": {
-          "logo_url": "https://nahoana.example.test/logo.png",
-          "login_hero_url": "https://nahoana.example.test/hero.jpg",
-          "tagline": "Nahoana platform operators",
-          "primary_color": "#b5581a",
-          "light_color": "#fdf0e4",
-          "background_color": "#fdf6ee"
         },
         "locale": {
           "timezone": "America/Moncton",
@@ -433,6 +446,14 @@
           "geocodes_per_day": 2000
         },
         "order_number_prefix": "NH"
+      },
+      "branding": {
+        "logo_url": "https://nahoana.example.test/logo.png",
+        "login_hero_url": "https://nahoana.example.test/hero.jpg",
+        "tagline": "Nahoana platform operators",
+        "primary_color": "#b5581a",
+        "light_color": "#fdf0e4",
+        "background_color": "#fdf6ee"
       }
     }
   ]

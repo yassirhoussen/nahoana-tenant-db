@@ -64,6 +64,7 @@ All files have the shape `{"tenants": [ {...}, {...} ]}`.
 | `slug` | no (default: `tenant_id`) | Public name in the console URL `/t/<slug>/...`; what staff type at login. Same character rules as `tenant_id`; reserved: `platform api admin t www public`. Unique across tenants. |
 | `issue_keys` | no (default `admin,ecom`) | Comma-separated key scopes to issue. Only `admin` and `ecom` exist. |
 | `label` | no | Text stored with each issued key (default `<scope> key, <date>`). |
+| `branding` | no | The tenant's branding record: an object of the fields below. Written after the keys; checked with the settings before anything is written. |
 | `settings` | no | The business settings: an object (below) or a path to a JSON file. Missing required settings are reported, not refused, so a tenant can be configured in steps. |
 | `keys` | no | `{scope: plaintext}`; normally in `tenants.keys.json`. |
 | `users` | no | List of staff users; normally in `tenants.users.json`. |
@@ -111,8 +112,13 @@ can't be set from a file.
 
 **`urls`**: `shop` (http(s) URL of the storefront; used in email links).
 
-**`branding`**: `logo_url`, `login_hero_url`, `tagline`, and `primary_color`, `light_color`, `background_color`
-(each `#rrggbb`).
+**Branding is not a settings section.** It is its own record, set with the tenant's `branding` entry (next to `settings`
+in `tenants.json`) or later with `scripts/tenant_branding.py`; a tenant cannot change it. Fields: `logo_url`,
+`login_hero_url`, `tagline`, `primary_color`, `light_color`, `background_color` (each `#rrggbb`; these six are what
+emails use) and, for the console only, `accent_color`, `surface_color`, `ink_color`, `sidebar_color`,
+`sidebar_ink_color`, `logo_dark_url`, `favicon_url`, `welcome_image_url`, `font` (`system` or `inter`), `preset`, plus
+`public_mode` (`generic`, the default, or `full`: whether the sign-in page may show the tenant's look before login).
+A tenant with no branding entry reads as the defaults. See `docs/ADMIN_CONSOLE_BRANDING_CUSTOMIZATION_REQUEST.md`.
 
 **`locale`**: `timezone` (IANA, e.g. `America/Moncton`, default `UTC`), `locales` (list like `["en-CA","fr-CA"]`: French and English only, the first is primary), `currency`
 (ISO 4217, `CAD`), `country` (ISO 3166-1 alpha-2, `CA`), `default_region` (e.g. `NB`).
@@ -217,6 +223,7 @@ new link.
 | `scripts/provision_tenant.py` | Tenants and keys only (`--tenant-id ...` for one, or `--tenants-file`). Records keys in `.tenant-keys/<env>/<tenant>.txt`. |
 | `scripts/tenant_users.py` | `create` one user, `list`, or `from-files`. |
 | `scripts/tenant_settings.py` | `show`, `set`, `validate`, `verify-sender` on an existing tenant. |
+| `scripts/tenant_branding.py` | `show`, `set --file / --public-mode`, `clear` the tenant's branding record. |
 | `scripts/tenant_keys.py` | `list`, `issue`, `revoke` keys (rotation). |
 
 ## Troubleshooting

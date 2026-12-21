@@ -14,6 +14,11 @@ deployed to prod. The full suite is `for t in tests/test_*.py` with the scratchp
 
 ## Session log
 
+### 2026-12-21: tenant branding as its own record (`docs/ADMIN_CONSOLE_BRANDING_CUSTOMIZATION_REQUEST.md`)
+- `BrandingSettings` left `TenantSettings`; `TenantBranding` is a tenant table (one row per tenant), written only by operators (`scripts/tenant_branding.py`, `BrandingLogic.apply()`: record + `config_version` bump + platform audit event, one transaction). Delivered in `GET /api/tenants/current` (`branding`, `public_mode`, `branding_customized`); `GET /api/tenants/public/<slug>` shows it only for `public_mode: "full"` (default `generic`). No migration (no tenants yet); no tenant write route (owner decision). Ten new console fields; emails still use the six original ones.
+- Provisioning: tenant files take a `branding` object; `deploy/tenants/*.json` and `scripts/e2e/tenants.py` moved their `settings.branding` there (e2e tenants are `full`). New `tests/test_tenant_branding.py`; `test_tenant_settings.py` / `test_staff_auth.py` updated. Contract `V2-0.0.7`; also fixed two stale contract sentences (pay-link mint is MANAGER+ or the tenant admin key; the `discount` line is accepted from any staff session or the tenant admin key).
+- Not deployed. Next: the platform-key write route with the image URL allow-list (`BRANDING_ASSET_ORIGINS`), the `console` block, and the console team's font list.
+
 ### 2026-12-19: source regroup, logic classes, constants, start-up (`docs/SRC_REGROUP_AND_STARTUP_REQUEST.md`)
 - Handlers split `crud/ flow/ tenant/ platform/`; `user_management` rewritten as a `BaseHandler` (+ `AuthEndpoints` mixin); models, dao and business logic grouped `catalog/ customer/ sales/ inventory/ tenant/` (+ `reporting/`); every logic module is a `BaseLogic` class; exceptions grouped and `AppError` is now `NhBaseException` in `src/core/`; constants in `src/business_logic/constants.py`, regexes in `patterns.py`.
 - Start-up: fixed dummy password hash, DynamoDB resource built at Lambda init, lazy `boto3` for S3/SES. Deployed to `test-nahoana-tenant-db` (reserved concurrency 2 to 10, memory 512 to 1024 by the owner) and benchmarked: first request after a cold start ~0.2 s faster, init ~0.25 s longer; login 0.39 s to 0.22 s at 1024 MB (staff-only, so not a reason to raise memory).

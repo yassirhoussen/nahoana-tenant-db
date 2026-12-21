@@ -12,7 +12,7 @@ def build():
         folder(
             "1. Public",
             req("Public info by slug (console key)", "GET", "/api/tenants/public/{{tenant_slug}}", key="console_key", expect=200,
-                desc="Branding and locale only: no keys, no settings."),
+                desc="Name, locale and (only for a `full` public_mode tenant) branding: no keys, no settings."),
             req("Unknown slug (404)", "GET", "/api/tenants/public/no-such-workspace", key="console_key", expect=404),
         ),
         folder(

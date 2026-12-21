@@ -94,6 +94,7 @@ def parse_args(argv=None):
     parser.add_argument("--name", help="display name (new tenant only)")
     parser.add_argument("--slug", help="the tenant's slug (default: the tenant ID). For an existing tenant: claim or change it")
     parser.add_argument("--settings", metavar="FILE", help="JSON settings file (new tenant only)")
+    parser.add_argument("--branding", metavar="FILE", help="JSON branding file (new tenant only; fields as scripts/tenant_branding.py)")
     parser.add_argument("--issue-keys", metavar="SCOPES",
                         help="comma-separated key scopes to issue (admin, ecom). "
                              "Default for a new tenant: admin,ecom. Required for an existing one.")
@@ -103,8 +104,8 @@ def parse_args(argv=None):
     args = parser.parse_args(argv)
     if bool(args.tenant_id) == bool(args.tenants_file):
         parser.error("give --tenant-id (one tenant) or --tenants-file (several), not both and not neither")
-    if args.tenants_file and (args.name or args.slug or args.settings or args.issue_keys or args.label):
-        parser.error("--tenants-file carries each tenant's name, slug, settings and keys: don't combine it with --name/--slug/--settings/--issue-keys/--label")
+    if args.tenants_file and (args.name or args.slug or args.settings or args.branding or args.issue_keys or args.label):
+        parser.error("--tenants-file carries each tenant's name, slug, settings and keys: don't combine it with --name/--slug/--settings/--branding/--issue-keys/--label")
     return args
 
 
@@ -125,6 +126,37 @@ def _scopes(value):
         raise ProvisionError(f"--issue-keys: unknown or empty scope(s) {unknown or value!r}; "
                              f"allowed: {', '.join(ApiKeyScope.ALL)}")
     return scopes
+
+
+def load_branding(path):
+    """The branding file as a dict of fields, after the same checks as tenant_branding.py set."""
+    from src.models.tenant.tenant_branding import TenantBranding
+
+    with open(path) as fh:
+        data = json.load(fh)
+    return _check_branding_object(data, TenantBranding)
+
+
+def _check_branding_object(data, model=None):
+    from src.models.tenant.tenant_branding import TenantBranding
+
+    model = model or TenantBranding
+    errors = model.validate(data)
+    if errors:
+        raise ProvisionError("Invalid branding:\n" + "\n".join(f"  - {e}" for e in errors))
+    return data
+
+
+def write_branding(tenant, branding):
+    """Write the new tenant's branding record (a new tenant needs none: it reads as the defaults)."""
+    from src.business_logic.tenant.branding_logic import BrandingLogic
+    from src.dao.tenant.tenant_dao import TenantDAO
+    from src.utils.tenant_context import tenant_scope
+
+    fresh = TenantDAO.get_fresh(tenant.tenant_id)
+    with tenant_scope(fresh):
+        _, changed = BrandingLogic.apply(fresh, branding)
+    print(f"Branding written ({', '.join(changed) or 'defaults'}).")
 
 
 def load_settings(path):
@@ -289,7 +321,7 @@ def run(args):
             print(f"Tenant {args.tenant_id!r} now uses slug {args.slug!r} (/t/{args.slug}).")
             if not args.issue_keys:
                 return
-        if args.name or args.settings:
+        if args.name or args.settings or args.branding:
             raise ProvisionError(f"Tenant {args.tenant_id!r} already exists. Change its settings with "
                                  "scripts/tenant_settings.py; this script only issues more keys for it (--issue-keys).")
         if not args.issue_keys and not args.slug:
@@ -304,6 +336,7 @@ def run(args):
         raise ProvisionError("--name is required for a new tenant.")
     settings = load_settings(args.settings) if args.settings else TenantSettings.from_dict({})
     settings.limits.fill_defaults()  # the tenant's request and email limits are stored on it from day one (a value in its settings file wins)
+    branding = load_branding(args.branding) if args.branding else None
     scopes = _scopes(args.issue_keys) if args.issue_keys else list(DEFAULT_NEW_TENANT_SCOPES)
     supplied = getattr(args, "supplied_keys", None) or {}
     scopes = list(dict.fromkeys([*scopes, *supplied]))
@@ -328,6 +361,8 @@ def run(args):
     except ProvisionError as e:
         raise ProvisionError(f"{e}\nThe tenant row exists; rerun with --issue-keys to issue its keys.") from e
     print(f"Issued {', '.join(scopes)} key(s). Plaintext written to {path} (never printed, not stored).")
+    if branding:
+        write_branding(tenant, branding)
 
     ts = f"python3 scripts/tenant_settings.py --env-file {args.env_file} --tenant {args.tenant_id}"
     required = [e for e in TenantSettings.validate(settings.to_dict()) if e.endswith(": required")]
@@ -369,6 +404,11 @@ def load_tenants_file(paths):
             problems.append(f"{where}: settings file not found: {settings}")
         elif settings is not None and not isinstance(settings, (dict, str)):
             problems.append(f"{where}: settings must be an object or a file path")
+        if entry.get("branding") is not None:
+            try:
+                _check_branding_object(entry["branding"])
+            except ProvisionError as e:
+                problems.append(f"{where}: {e}")
     if problems:
         raise ProvisionError("The tenant files have problems, nothing was written:\n" + "\n".join(f"  - {p}" for p in problems))
     return entries
@@ -419,8 +459,8 @@ def run_many(args):
         one.tenants_file, one.tenant_id, one.yes = None, tid, True
         one.name, one.slug, one.label = entry.get("name"), entry.get("slug"), entry.get("label")
         one.supplied_keys = entry.get("keys") or {}
-        one.issue_keys, one.settings = entry.get("issue_keys"), None
-        temp = None
+        one.issue_keys, one.settings, one.branding = entry.get("issue_keys"), None, None
+        temp = branding_temp = None
         try:
             settings = entry.get("settings")
             if isinstance(settings, dict):
@@ -430,6 +470,11 @@ def run_many(args):
                 one.settings = temp.name
             elif isinstance(settings, str):
                 one.settings = settings
+            if isinstance(entry.get("branding"), dict):
+                branding_temp = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
+                json.dump(entry["branding"], branding_temp)
+                branding_temp.close()
+                one.branding = branding_temp.name
             print(f"- {tid}:")
             run(one)
         except ProvisionError as e:
@@ -438,6 +483,8 @@ def run_many(args):
         finally:
             if temp is not None:
                 os.unlink(temp.name)
+            if branding_temp is not None:
+                os.unlink(branding_temp.name)
     print(f"\nDone: {len(entries) - failed} of {len(entries)} tenant(s) ok" + (f", {failed} failed" if failed else ""))
     return failed
 

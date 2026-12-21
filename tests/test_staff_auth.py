@@ -529,10 +529,12 @@ def check_tenants_endpoints():
     data = body["data"]
     assert status == 200 and data["tenant_id"] == "a" and data["slug"] == "a" and data["config_version"] >= 1
     assert "features" in data and "branding" in data and "locale" in data
+    assert data["public_mode"] == "generic" and data["branding_customized"] is False, data
     assert "email" not in str(data.get("payments", "")) and "sender" not in data
     assert call("GET", "/api/tenants/current", KEYS["a"])[1]["data"]["tenant_id"] == "a", "a tenant admin key can read it too"
     status, body = call("GET", "/api/tenants/public/a")
-    assert status == 200 and set(body["data"]) == {"tenant_id", "slug", "name", "config_version", "branding", "locale"}, body
+    assert status == 200 and set(body["data"]) == {"tenant_id", "slug", "name", "config_version", "branding", "public_mode", "locale"}, body
+    assert body["data"]["branding"] is None and body["data"]["public_mode"] == "generic", "a generic tenant shows no branding before sign-in"
     # Every tenant response carries the tenant's config_version; it moves when settings change.
     _, _, headers = asyncio.run(_open("GET", "/api/orders/list", CONSOLE, token=token))
     version = int(headers["X-Tenant-Config-Version"])

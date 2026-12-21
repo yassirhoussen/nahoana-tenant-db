@@ -312,3 +312,18 @@ class ErrorCode:
 # A fixed constant, not a setting: protecting "the master tenant" must not move because an env var changed.
 # Read it as `constants.OPERATOR_TENANT_ID` (tests patch it).
 OPERATOR_TENANT_ID = "nahoana"
+
+
+class BrandingFont:
+    """Fonts a tenant's console may use. The console owns the CSS for each; nobody supplies a font name or URL.
+    The list beyond `system` and `inter` is the console team's to name (docs/ADMIN_CONSOLE_BRANDING_CUSTOMIZATION_REQUEST.md)."""
+    SYSTEM = "system"
+    INTER = "inter"
+    ALL = (SYSTEM, INTER)
+
+
+class PublicBrandingMode:
+    """What `GET /api/tenants/public/<slug>` (before sign-in) may show of a tenant's branding."""
+    GENERIC = "generic"   # nothing: the console shows its own default theme
+    FULL = "full"         # the tenant's whole branding
+    ALL = (GENERIC, FULL)

@@ -12,7 +12,6 @@ table, and modelled as explicit classes, one per section, the same way
     ├── delivery: DeliverySettings
     ├── email: EmailSettings
     ├── urls: UrlSettings
-    ├── branding: BrandingSettings
     ├── locale: LocaleSettings
     ├── features: FeatureSettings              (enforced by the backend, 2.9)
     ├── partial_payment: PartialPaymentSettings
@@ -426,52 +425,6 @@ class UrlSettings:
 
     @classmethod
     def validate(cls, data, prefix="urls.", require_complete=True):
-        return check.validate_fields(cls, data, prefix, require_complete)
-
-
-class BrandingSettings:
-    """
-    Look of every email and of the admin console (owner decision 2.3: one
-    branding set on shared templates). Colour defaults are Sweet Vanilla's
-    palette (owner decision 2.8); the templates themselves hold no brand value.
-    """
-
-    RULES = {
-        "logo_url": (check.optional(check.url), False),
-        "login_hero_url": (check.optional(check.url), False),  # console login page image
-        "tagline": (check.optional(check.text), False),        # email and console footers
-        "primary_color": (check.color, False),            # headers, buttons, totals
-        "light_color": (check.color, False),              # table headers, footers, rules
-        "background_color": (check.color, False),         # page background
-    }
-
-    def __init__(self, logo_url=None, login_hero_url=None, tagline=None,
-                 primary_color="#b5581a", light_color="#fdf0e4", background_color="#fdf6ee"):
-        self.logo_url = logo_url
-        self.login_hero_url = login_hero_url
-        self.tagline = tagline
-        self.primary_color = primary_color
-        self.light_color = light_color
-        self.background_color = background_color
-
-    def to_dict(self):
-        return check.drop_none({
-            "logo_url": self.logo_url,
-            "login_hero_url": self.login_hero_url,
-            "tagline": self.tagline,
-            "primary_color": self.primary_color,
-            "light_color": self.light_color,
-            "background_color": self.background_color,
-        })
-
-    @classmethod
-    def from_dict(cls, data):
-        data = data or {}
-        values = {field: check.convert_field(cls.RULES, data, field) for field in cls.RULES}
-        return cls(**{k: v for k, v in values.items() if v is not None})
-
-    @classmethod
-    def validate(cls, data, prefix="branding.", require_complete=True):
         return check.validate_fields(cls, data, prefix, require_complete)
 
 
@@ -1137,7 +1090,6 @@ class TenantSettings:
         "delivery": DeliverySettings,
         "email": EmailSettings,
         "urls": UrlSettings,
-        "branding": BrandingSettings,
         "locale": LocaleSettings,
         "features": FeatureSettings,
         "partial_payment": PartialPaymentSettings,
@@ -1153,7 +1105,7 @@ class TenantSettings:
     }
 
     def __init__(self, store=None, tax=None, delivery=None, email=None, urls=None,
-                 branding=None, locale=None, features=None, partial_payment=None, inventory=None, links=None,
+                 locale=None, features=None, partial_payment=None, inventory=None, links=None,
                  board=None, prep_sheet=None, markets=None, payments=None,
                  api_access=None, cache=None, limits=None, order_number_prefix="NH"):
         self.store = store or StoreSettings()
@@ -1161,7 +1113,6 @@ class TenantSettings:
         self.delivery = delivery or DeliverySettings()
         self.email = email or EmailSettings()
         self.urls = urls or UrlSettings()
-        self.branding = branding or BrandingSettings()
         self.locale = locale or LocaleSettings()
         self.features = features or FeatureSettings()
         self.partial_payment = partial_payment or PartialPaymentSettings()
@@ -1213,7 +1164,6 @@ class TenantSettings:
             "delivery": self.delivery.to_dict(),
             "email": self.email.to_dict(),
             "urls": self.urls.to_dict(),
-            "branding": self.branding.to_dict(),
             "locale": self.locale.to_dict(),
             "features": self.features.to_dict(),
             "partial_payment": self.partial_payment.to_dict(),
@@ -1238,7 +1188,6 @@ class TenantSettings:
             delivery=DeliverySettings.from_dict(data.get("delivery")),
             email=EmailSettings.from_dict(data.get("email")),
             urls=UrlSettings.from_dict(data.get("urls")),
-            branding=BrandingSettings.from_dict(data.get("branding")),
             locale=LocaleSettings.from_dict(data.get("locale")),
             features=FeatureSettings.from_dict(data.get("features")),
             partial_payment=PartialPaymentSettings.from_dict(data.get("partial_payment")),

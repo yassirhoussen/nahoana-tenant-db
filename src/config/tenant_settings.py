@@ -3,7 +3,7 @@ Read the current tenant's business settings (docs/MULTI_TENANCY_ROADMAP.md, Phas
 
 The settings themselves are modelled in src/models/tenant/tenant_settings.py
 (`TenantSettings` and one class per section) and stored on the tenant's row
-in the platform `Tenants` table. Business code reads them as attributes:
+in the platform `Tenants` table (branding is its own record, see BrandingLogic). Business code reads them as attributes:
 
     settings = current_settings()
     settings.tax.rate                   # Decimal; raises if the tenant has none
@@ -30,17 +30,19 @@ def get_branding() -> dict:
     current tenant. Templates read only this dict (or one passed in as
     data["branding"]), never config or settings directly.
     """
+    from src.business_logic.tenant.branding_logic import BrandingLogic
     s = current_settings()
+    b = BrandingLogic.current()
     return {
         "name": s.store.name,
         "contact_email": s.store.email,
         "phone": s.store.phone or "",
         "website": s.store.website or "",
         "footer_address": s.store.address.one_line(),
-        "logo_url": s.branding.logo_url or "",
-        "primary_color": s.branding.primary_color,
-        "light_color": s.branding.light_color,
-        "background_color": s.branding.background_color,
+        "logo_url": b.logo_url or "",
+        "primary_color": b.primary_color,
+        "light_color": b.light_color,
+        "background_color": b.background_color,
     }
 
 
