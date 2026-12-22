@@ -360,7 +360,7 @@
           "shop": "https://shop.brewery.example.test"
         },
         "locale": {
-          "timezone": "America/Moncton",
+          "timezone": "America/Vancouver",
           "locales": [
             "en-CA",
             "fr-CA"

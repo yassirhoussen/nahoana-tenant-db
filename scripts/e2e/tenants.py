@@ -36,7 +36,7 @@ def branding(*, tid, tagline, color, light):
 
 
 def settings(*, tid, name, tagline, color, light, street, city, lat, lon, postal, prefix, features, partial=None,
-             inventory=None, delivery=True):
+             inventory=None, delivery=True, timezone="America/Moncton"):
     domain = f"{tid}.example.test"
     out = {
         "store": {"name": name, "email": f"hello@{domain}", "phone": "+1-506-555-0100", "website": f"https://{domain}",
@@ -50,7 +50,7 @@ def settings(*, tid, name, tagline, color, light, street, city, lat, lon, postal
         "email": {"sender": f"ya.nahoana+e2e-{tid}@gmail.com", "orders_group": f"orders@{domain}", "prep_group": f"prep@{domain}", "send_order_confirmation": False,
                   "send_order_update": False, "custom_product_subject": "Custom Order Inquiry"},
         "urls": {"shop": f"https://shop.{domain}"},
-        "locale": {"timezone": "America/Moncton", "locales": ["en-CA", "fr-CA"], "currency": "CAD", "country": "CA", "default_region": "NB"},
+        "locale": {"timezone": timezone, "locales": ["en-CA", "fr-CA"], "currency": "CAD", "country": "CA", "default_region": "NB"},
         "features": features,
         "links": {"pay_link_expiry_seconds": 604800, "order_view_expiry_seconds": 604800},
         "markets": {"default_type": "seasonal", "default_country": "Canada"},
@@ -101,7 +101,8 @@ TENANTS = [
                           street="8 Water St", city="Saint John", lat=45.2733, lon=-66.0633, postal="E2L 1G3", prefix="BRW",
                           features={**FEATURES_ON, "payment_due_dates": False},
                           partial={"min_deposit_percent": "50", "min_order_value": "100", "prep_gate_percent": "0", "schedule": ["50", "50"]},
-                          inventory={"block_on_insufficient_stock": True}, delivery=False),
+                          inventory={"block_on_insufficient_stock": True}, delivery=False,
+                          timezone="America/Vancouver"),   # the one e2e tenant outside the Moncton offset (date handling tests)
      "branding": branding(tid="brewery", tagline="Small batches from the Bay of Fundy", color="#6b4a12", light="#f6efde"),
      "users": users("brewery")},
 ]
