@@ -32,7 +32,7 @@ GET /api/orders/full/orders_0a4cb1  ->  SV-261115-40936
   check on every write.
 - Net effect in production: any order that received at least one update
   since the human-readable order-number feature shipped
-  (`ea0d1f5`, `docs/ORDER_NUMBER_HUMAN_READABLE_REQUEST.md`) may have had
+  (`ea0d1f5`, `docs/archive/ORDER_NUMBER_HUMAN_READABLE_REQUEST.md`) may have had
   its `order_number` silently replaced one or more times. The number a
   customer/staff member saw/printed/communicated earlier (e.g. on an
   emailed confirmation) can differ from what's stored now. This is **not

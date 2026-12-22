@@ -14,6 +14,9 @@ deployed to prod. The full suite is `for t in tests/test_*.py` with the scratchp
 
 ## Session log
 
+### 2026-12-22: docs archive
+- 24 finished documents (`FIX_*`, shipped plans and guides, live-feature requests) moved from `docs/` to `docs/archive/` (see its README); every link and code comment updated; contract unchanged; full suite clean.
+
 ### 2026-12-22: test-tenant setup for the console (DB_TEAM_QUESTIONS question 10)
 - Done on `test-nahoana-tenant-db`: alpha `partial_payment`/`inventory`/`store_credit` on, beta all three off (D11; `deploy/tenants/tenants.json` agrees); `e2e-brewery` in `America/Vancouver` (`deploy/tenants/e2e.json`, `scripts/e2e/tenants.py` `timezone=`); operator tenant `nahoana` created with SUPER_ADMIN `nahoana-ops` (`ya.nahoana+ops@gmail.com`; its login code needs a deliverable address in SES sandbox).
 - Not done: Helcim gateway on alpha (needs a sandbox token in SSM from the account holder; the DB never reads gateway tokens).

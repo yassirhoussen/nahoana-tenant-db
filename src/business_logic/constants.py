@@ -112,7 +112,7 @@ ORDER_STATUSES = tuple(v for k, v in vars(OrderStatus).items() if isinstance(v, 
 
 # ----- pay_link_logic --------------------------------------------------------------------------------------
 
-# What the optional fee-breakdown / gateway-audit fields of a payment are forwarded as (docs/PAY_LINK_PAYMENT_DETAIL_REQUEST.md).
+# What the optional fee-breakdown / gateway-audit fields of a payment are forwarded as (docs/archive/PAY_LINK_PAYMENT_DETAIL_REQUEST.md).
 FORWARDED = ("sub_total", "tax", "discount", "charge_amount", "charge_type", "transaction_ip", "payment_datetime",
              "status", "notes", "transaction_gateway_detail")
 

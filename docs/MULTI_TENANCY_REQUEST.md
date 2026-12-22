@@ -52,7 +52,7 @@ Each model declares a class attribute such as `table_name = "Orders"`.
 
 So one running Lambda can only ever see one set of tables. `TABLE_PREFIX`
 already separates *environments* (test and prod, see
-`docs/TEST_LAMBDA_TABLE_PREFIX_REQUEST.md`), but it can't separate tenants
+`docs/archive/TEST_LAMBDA_TABLE_PREFIX_REQUEST.md`), but it can't separate tenants
 inside one deployment.
 
 ### 2. Business settings are global

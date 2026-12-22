@@ -177,12 +177,12 @@ Complete implementation of partial payment support, installment scheduling, and 
 ### Documentation Folder
 **Created:** /docs/ directory  
 **Moved files:**
-- docs/DELIVERY_PLAN_PARTIAL_PAYMENT.md
+- docs/archive/DELIVERY_PLAN_PARTIAL_PAYMENT.md
 - docs/PARTIAL_PAYMENT_REQUEST.md
 - docs/PARTIAL_PAYMENT_SCHEDULE_REQUEST.md
 - docs/STORE_CREDIT_REQUEST.md
-- docs/PARTIAL_PAYMENT_MERGE_SUMMARY.md
-- docs/IMPLEMENTATION_COMPLETE.md (this file)
+- docs/archive/PARTIAL_PAYMENT_MERGE_SUMMARY.md
+- docs/archive/IMPLEMENTATION_COMPLETE.md (this file)
 
 ---
 
@@ -257,7 +257,7 @@ b1c9337 feat: partial payment core + early refund support (Steps 1 & 3a)
 ### Documentation
 - `API_CONTRACT.md` (modified) — Version 4.1 with new endpoints and fields
 - `docs/` (new folder) — Planning documents organized
-- `docs/IMPLEMENTATION_COMPLETE.md` (new) — This file
+- `docs/archive/IMPLEMENTATION_COMPLETE.md` (new) — This file
 
 ---
 
@@ -278,8 +278,8 @@ b1c9337 feat: partial payment core + early refund support (Steps 1 & 3a)
 ## Contact & References
 
 **Implementation lead:** Romy Lai (yha@sweetvanilla.ca)  
-**Reference:** Delivery plan at docs/DELIVERY_PLAN_PARTIAL_PAYMENT.md  
-**PR summary:** docs/PARTIAL_PAYMENT_MERGE_SUMMARY.md  
+**Reference:** Delivery plan at docs/archive/DELIVERY_PLAN_PARTIAL_PAYMENT.md  
+**PR summary:** docs/archive/PARTIAL_PAYMENT_MERGE_SUMMARY.md  
 **API changes:** API_CONTRACT.md (version 4.1)
 
 ---

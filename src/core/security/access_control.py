@@ -21,7 +21,7 @@ def hash_access_token(token: str) -> str:
 # Ascending order matters: index comparison is how a higher scope is made to
 # satisfy a lower requirement (pay implies read, full implies pay implies
 # read). "full" is the item/delivery/promo-edit capability — see
-# docs/ORDER_SELF_SERVICE_EDIT_DB_LAMBDA_IMPLEMENTATION_PLAN.md. Note the one
+# docs/archive/ORDER_SELF_SERVICE_EDIT_DB_LAMBDA_IMPLEMENTATION_PLAN.md. Note the one
 # exception to "higher always works": PUT .../tip requires only "pay", not
 # "full" — a pay-scope token satisfies it directly (not via escalation), and
 # a full-scope token satisfies it too via the hierarchy, but a full-scope

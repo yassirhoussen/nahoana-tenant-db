@@ -305,7 +305,7 @@ The store address (tenant setting `store.address`, required, with coordinates) i
 
 Orders go through status transitions defined in `src/models/constants.py` (`OrderStatus` enum). Pricing is assembled in `order_logic.py`: item subtotal → delivery cost (distance-based via geocoding) → tax (by destination, see Order Summary) → final total. Invoice generation is triggered separately via `invoice_logic.py`.
 
-**Terminal statuses**: `Delivered` and `Completed` are both terminal, flow-specific, and never both applicable to the same order. `Delivered` is reached only from `In Transit` (delivery flow). `Completed` is reached only from `Ready for pick-up` (pickup flow) — it does not alias `Delivered`. Both block further item updates and order cancellation, and both are included in the refund-eligible order-status set on `DELETE /payments/refund/<id>` and `POST /payments/refund/manual/<id>` (alongside `Deposit Received`, `Payment Received`). See [spec](docs/FIX_COMPLETED_STATUS_DOCS_GAP.md) for why this note was added after the fact.
+**Terminal statuses**: `Delivered` and `Completed` are both terminal, flow-specific, and never both applicable to the same order. `Delivered` is reached only from `In Transit` (delivery flow). `Completed` is reached only from `Ready for pick-up` (pickup flow) — it does not alias `Delivered`. Both block further item updates and order cancellation, and both are included in the refund-eligible order-status set on `DELETE /payments/refund/<id>` and `POST /payments/refund/manual/<id>` (alongside `Deposit Received`, `Payment Received`). See [spec](docs/archive/FIX_COMPLETED_STATUS_DOCS_GAP.md) for why this note was added after the fact.
 
 ### Order Access Control (ecom key scoping + order capability token)
 
@@ -329,9 +329,9 @@ to the storefront's order-view page for orders that never had a real
 `access_token` minted (admin-created Draft orders, or any order whose
 plaintext token was never captured by the caller). Design/implementation
 plan: `docs/ORDER_VIEW_LINK_TOKEN_REQUEST.md`,
-`docs/ORDER_VIEW_LINK_TOKEN_DB_LAMBDA_IMPLEMENTATION_PLAN.md`,
+`docs/archive/ORDER_VIEW_LINK_TOKEN_DB_LAMBDA_IMPLEMENTATION_PLAN.md`,
 `docs/ORDER_SELF_SERVICE_TIERS_REQUEST.md` (adds the `scope` claim below),
-`docs/ORDER_SELF_SERVICE_EDIT_DB_LAMBDA_IMPLEMENTATION_PLAN.md` (adds `full`
+`docs/archive/ORDER_SELF_SERVICE_EDIT_DB_LAMBDA_IMPLEMENTATION_PLAN.md` (adds `full`
 scope and the two endpoints it unlocks).
 
 - `GET /api/orders/<order_id>/link-token?exp=<unix_ts>&scope=<read|pay|full>`
@@ -458,7 +458,7 @@ scope and the two endpoints it unlocks).
 `Order.order_number` and `Invoice.invoice_number` (distinct from `order_id`/`invoice_id`, the
 DynamoDB primary keys) use a shared human-readable, collision-checked format:
 `{TENANT_PREFIX}-{YYMMDD}-{RANDOM}`, e.g. `SV-260827-48213`. Design rationale:
-`docs/ORDER_NUMBER_HUMAN_READABLE_REQUEST.md` / `docs/INVOICE_NUMBER_HUMAN_READABLE_REQUEST.md`.
+`docs/archive/ORDER_NUMBER_HUMAN_READABLE_REQUEST.md` / `docs/archive/INVOICE_NUMBER_HUMAN_READABLE_REQUEST.md`.
 
 - `TENANT_PREFIX` — tenant setting `order_number_prefix` (default `NH`), shared by both
   order and invoice numbers.
@@ -484,7 +484,7 @@ DynamoDB primary keys) use a shared human-readable, collision-checked format:
   `order_number`/`invoice_number` are exact-match against the GSI regardless of format, so no
   dual-read logic is needed.
 - **`Order.from_dict()` must pass `order_number=data.get("order_number")` into the constructor** —
-  omitting it (as it did until `docs/FIX_ORDER_NUMBER_REGENERATED_ON_LOAD.md`) makes `__init__`'s
+  omitting it (as it did until `docs/archive/FIX_ORDER_NUMBER_REGENERATED_ON_LOAD.md`) makes `__init__`'s
   `order_number or self.generate_unique_number(...)` fallback regenerate a brand-new random number
   on every single rehydrate from DynamoDB, including inside update handlers that `.save()` the
   object afterward — silently overwriting the real stored value on every write. `Invoice.from_dict()`
@@ -595,7 +595,7 @@ else:
 | Endpoint | `?q` searches | Extra filters |
 |---|---|---|
 | `GET /api/items/list` | `name`, `sku` | `?status` |
-| `GET /api/orders/list` | `order_id`, `order_number`, client full name ([spec](docs/FIX_ORDERS_LIST_ORDER_NUMBER_SEARCH.md)) | `?status`, `?from`, `?to`, `?source`, `?delivery_date_from`, `?delivery_date_to`, `?sort`, `?order` (delivery-date range filter + sort — [spec](docs/FIX_ORDERS_LIST_DELIVERY_DATE_FILTER_SORT.md), (docs/FIX_ORDERS_LIST_DELIVERY_METHOD_FILTER.md) |
+| `GET /api/orders/list` | `order_id`, `order_number`, client full name ([spec](docs/archive/FIX_ORDERS_LIST_ORDER_NUMBER_SEARCH.md)) | `?status`, `?from`, `?to`, `?source`, `?delivery_date_from`, `?delivery_date_to`, `?sort`, `?order` (delivery-date range filter + sort — [spec](docs/archive/FIX_ORDERS_LIST_DELIVERY_DATE_FILTER_SORT.md), (docs/archive/FIX_ORDERS_LIST_DELIVERY_METHOD_FILTER.md) |
 | `GET /api/categories/list` | `name`, `description` | `?status` |
 | `GET /api/discounts/list` | `code`, `name` | `?status`, `?type` |
 | `GET /api/users/list` | `username`, `email`, `firstname`, `lastname` | `?status`, `?role` |
@@ -969,8 +969,8 @@ customer-facing "pay balance" page — deliberately isolated from the
 since that flow can never obtain one (it's reached from a standalone
 balance-reminder email, not a checkout session that captured an
 `access_token`). Design rationale: `docs/PAY_LINK_ORDER_TOKEN_REQUEST.md`.
-Implementation plan and review: `docs/PAY_LINK_DB_LAMBDA_IMPLEMENTATION_PLAN.md`
-/ `docs/PAY_LINK_DB_LAMBDA_IMPLEMENTATION_PLAN_REVIEW.md`.
+Implementation plan and review: `docs/archive/PAY_LINK_DB_LAMBDA_IMPLEMENTATION_PLAN.md`
+/ `docs/archive/PAY_LINK_DB_LAMBDA_IMPLEMENTATION_PLAN_REVIEW.md`.
 
 **Credential — `X-Pay-Link-Token`:** a self-describing `<exp>.<hmac>` token,
 HMAC-SHA256-signed over `f"{invoice_id}:{order_id}:{exp}"` with
@@ -987,7 +987,7 @@ the HMAC rather than a stored-hash lookup.
 |---|---|---|
 | `GET /api/pay-link/<invoice_id>/token?exp=<unix_ts>` | Admin key only — absent from `ECOM_ALLOWED_ROUTES` on purpose | Mints a new token, overwrites `invoice.active_pay_link_exp` (supersedes any prior token). `exp` must be in the future and within `MAX_PAY_LINK_TTL_SECONDS`. Rejects (`409`) if the invoice isn't payable (see below). |
 | `GET /api/pay-link/<invoice_id>` | Ecom key + `X-Pay-Link-Token` | Read-only, narrow response: `{invoice: {invoice_number, balance_due, status}, order: {order_id, allow_partial_payment, status}, client: {first_name, last_name, email}}`. |
-| `POST /api/pay-link/<invoice_id>/payments` | Ecom key + `X-Pay-Link-Token` | Body: `{amount, payment_source, transaction_number}` required — `payment_source` must be `Helcim` or `Square`; `payment_method` is always hardcoded `Online`; `order_id`/`invoice_id` come from the URL/token, never the body. Charges `min(amount, balance_due)`. Also accepts the same optional fee-breakdown + gateway-audit fields as `POST /api/payments/create` (`sub_total`, `tax`, `discount`, `charge_amount`, `charge_type`, `payment_type`, `transaction_ip`, `payment_datetime`, `status`, `notes`, `transaction_gateway_detail`) — forwarded into `payment_data` when present, so they're stored on the `Payment` record instead of only the aggregate `total`. See `docs/PAY_LINK_PAYMENT_DETAIL_REQUEST.md`. |
+| `POST /api/pay-link/<invoice_id>/payments` | Ecom key + `X-Pay-Link-Token` | Body: `{amount, payment_source, transaction_number}` required — `payment_source` must be `Helcim` or `Square`; `payment_method` is always hardcoded `Online`; `order_id`/`invoice_id` come from the URL/token, never the body. Charges `min(amount, balance_due)`. Also accepts the same optional fee-breakdown + gateway-audit fields as `POST /api/payments/create` (`sub_total`, `tax`, `discount`, `charge_amount`, `charge_type`, `payment_type`, `transaction_ip`, `payment_datetime`, `status`, `notes`, `transaction_gateway_detail`) — forwarded into `payment_data` when present, so they're stored on the `Payment` record instead of only the aggregate `total`. See `docs/archive/PAY_LINK_PAYMENT_DETAIL_REQUEST.md`. |
 
 **Token validation** (`validate_pay_link_token()`, shared by the read and
 payments endpoints): rejects the admin scope outright (these two routes
@@ -1135,7 +1135,7 @@ Whenever `API_CONTRACT.md` — or any other doc in this repo (this file, `TODO.m
 - `boto3` is pre-installed in the Lambda Python runtime — do not add it back to `requirements.txt`. The build script also explicitly strips `boto3/`, `botocore/`, `s3transfer/`, and `quart_cors/` from `lambda_package/` as a safety net in case a transitive dependency pulls them in.
 - `quart-cors` was removed — CORS is a browser mechanism and this API is never called directly from a browser. Postman/EchoAPI do not enforce CORS.
 
-**Two-step deploy — test then prod (gated).** A deployment has a prod function (`--func_name`) and a test function (`--test_func_name`, default `test-<func_name>`), both in `--region` (see `docs/TEST_LAMBDA_TABLE_PREFIX_REQUEST.md` for the original design). No function exists yet for this repo; see `WORK_STATE.md`. One build produces one zip; the script deploys it to the test function automatically, then only deploys to prod behind an approval gate:
+**Two-step deploy — test then prod (gated).** A deployment has a prod function (`--func_name`) and a test function (`--test_func_name`, default `test-<func_name>`), both in `--region` (see `docs/archive/TEST_LAMBDA_TABLE_PREFIX_REQUEST.md` for the original design). No function exists yet for this repo; see `WORK_STATE.md`. One build produces one zip; the script deploys it to the test function automatically, then only deploys to prod behind an approval gate:
 
 ```bash
 ./build_lambda.sh [deploy] [func_name] [region]                     # legacy positional — pinned to --stage prod
@@ -1177,4 +1177,4 @@ Whenever `API_CONTRACT.md` — or any other doc in this repo (this file, `TODO.m
 
 Uses `aws lambda get-function-configuration` / `update-function-configuration` with a JSON `file://` payload (not the CLI's comma-delimited `Variables={...}` string, which breaks on values containing commas or quotes).
 
-`.env.test` (gitignored, same as `.env`) is the test function's env file — `ENVIRONMENT=production` (real AWS DynamoDB, not a local endpoint) with `TABLE_PREFIX=test_` so it reads/writes an isolated set of tables. See the `TABLE_PREFIX` row in Configuration and `docs/TEST_LAMBDA_TABLE_PREFIX_REQUEST.md`.
+`.env.test` (gitignored, same as `.env`) is the test function's env file — `ENVIRONMENT=production` (real AWS DynamoDB, not a local endpoint) with `TABLE_PREFIX=test_` so it reads/writes an isolated set of tables. See the `TABLE_PREFIX` row in Configuration and `docs/archive/TEST_LAMBDA_TABLE_PREFIX_REQUEST.md`.

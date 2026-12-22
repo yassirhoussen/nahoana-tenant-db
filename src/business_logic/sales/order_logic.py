@@ -454,7 +454,7 @@ class OrderLogic(BaseLogic):
     # amount reduces the order total, since itemized_lines sums line
     # subtotals directly with no sign-flip logic needed). Unlike tip, this
     # is never accepted from any derived X-Order-Token at any scope — see
-    # docs/ORDER_SELF_SERVICE_EDIT_DB_LAMBDA_IMPLEMENTATION_PLAN.md §5b.
+    # docs/archive/ORDER_SELF_SERVICE_EDIT_DB_LAMBDA_IMPLEMENTATION_PLAN.md §5b.
     # Always non-taxable — a price adjustment isn't itself a taxable good.
     DISCOUNT_SENTINEL = "discount"
 

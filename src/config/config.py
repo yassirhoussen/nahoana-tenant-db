@@ -33,7 +33,7 @@ _DEFAULT_ECOM_ALLOWED_ROUTES = [
     ["POST", "/api/preorders/create"],
     ["PUT", "/api/orders/update/<order_id>"],
     # order-view link token self-service edits (full/pay scope) — see
-    # docs/ORDER_SELF_SERVICE_EDIT_DB_LAMBDA_IMPLEMENTATION_PLAN.md. Both
+    # docs/archive/ORDER_SELF_SERVICE_EDIT_DB_LAMBDA_IMPLEMENTATION_PLAN.md. Both
     # routes still gate on X-Order-Token scope inside the handler; this
     # allowlist entry only lets the ecom key reach the handler at all.
     ["PUT", "/api/orders/update/<order_id>/items"],

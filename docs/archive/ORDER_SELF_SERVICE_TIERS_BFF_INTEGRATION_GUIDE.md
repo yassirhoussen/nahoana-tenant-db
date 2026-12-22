@@ -13,7 +13,7 @@ build or confirm against it.
 **Design docs this implements** (for rationale/alternatives-considered —
 this guide is the "what shipped and what to do about it" summary, not a
 replacement for them): `docs/ORDER_VIEW_LINK_TOKEN_REQUEST.md`,
-`docs/ORDER_VIEW_LINK_TOKEN_DB_LAMBDA_IMPLEMENTATION_PLAN.md`,
+`docs/archive/ORDER_VIEW_LINK_TOKEN_DB_LAMBDA_IMPLEMENTATION_PLAN.md`,
 `docs/ORDER_SELF_SERVICE_TIERS_REQUEST.md`.
 
 ---

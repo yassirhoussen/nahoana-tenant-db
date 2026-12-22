@@ -6,7 +6,7 @@
 rationale for the item-edit slice — read that first, then read the "Scope
 expanded" note below, since this doc now covers more than that one did),
 `docs/ORDER_SELF_SERVICE_TIERS_REQUEST.md` (scope hierarchy, token format —
-`read`/`pay` already shipped), `docs/ORDER_SELF_SERVICE_TIERS_BFF_INTEGRATION_GUIDE.md`
+`read`/`pay` already shipped), `docs/archive/ORDER_SELF_SERVICE_TIERS_BFF_INTEGRATION_GUIDE.md`
 (what actually shipped in PR #19 — the 2-value validator this plan extends
 to 3).
 

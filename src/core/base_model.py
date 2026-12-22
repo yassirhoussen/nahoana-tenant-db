@@ -245,7 +245,7 @@ class BaseModel:
     def generate_unique_number(cls, index_name, key_name, random_digits=5, max_attempts=5):
         """
         Collision-checked "{PREFIX}-{YYMMDD}-{RANDOM}" number (see
-        docs/ORDER_NUMBER_HUMAN_READABLE_REQUEST.md), verified unique against
+        docs/archive/ORDER_NUMBER_HUMAN_READABLE_REQUEST.md), verified unique against
         the given GSI before being returned. Random, not a counter — the GSI
         check is what actually guarantees uniqueness, not the format itself.
         Raises RuntimeError if max_attempts is exhausted, which should be

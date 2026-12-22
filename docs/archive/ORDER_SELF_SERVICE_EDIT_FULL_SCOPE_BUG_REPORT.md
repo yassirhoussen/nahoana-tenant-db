@@ -6,7 +6,7 @@
 
 **Status:** Both findings below reproduced live, in sequence, on the same
 order and the same token. Shop-front's request shapes for every call in this
-sequence match `docs/ORDER_SELF_SERVICE_EDIT_SHOPFRONT_IMPLEMENTATION_GUIDE.md`
+sequence match `docs/archive/ORDER_SELF_SERVICE_EDIT_SHOPFRONT_IMPLEMENTATION_GUIDE.md`
 exactly (§3's trimmed `/items` allowlist, §4's `/tip` payload) — this is not
 a client-side payload issue; both symptoms point at server-side behavior in
 the `PUT .../items` write path.

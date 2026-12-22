@@ -6,7 +6,7 @@ extending `sw-admin-console`'s order-view link token feature further.
 
 **Drafted:** 2026-08-14. Extends `docs/ORDER_VIEW_LINK_TOKEN_REQUEST.md` and
 its two implementation plans
-(`docs/ORDER_VIEW_LINK_TOKEN_DB_LAMBDA_IMPLEMENTATION_PLAN.md`,
+(`docs/archive/ORDER_VIEW_LINK_TOKEN_DB_LAMBDA_IMPLEMENTATION_PLAN.md`,
 `docs/ORDER_VIEW_LINK_TOKEN_SHOPFRONT_CONSUMPTION_PLAN.md`) — read those
 first. This doc assumes the read-only, single-live, cancellation-revoked
 order-view link token described there is implemented.

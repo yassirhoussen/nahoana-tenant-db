@@ -38,4 +38,4 @@ returns the matching order.
 The current `order_number` format (long generated numeric string) is not
 changed by this fix — only search support over whatever it already
 contains. A move to a short, human-readable sequential number is a
-separate, bigger ask (see `docs/ORDER_NUMBER_HUMAN_READABLE_REQUEST.md`).
+separate, bigger ask (see `docs/archive/ORDER_NUMBER_HUMAN_READABLE_REQUEST.md`).

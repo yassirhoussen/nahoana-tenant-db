@@ -1,6 +1,6 @@
 # Review: `PAY_LINK_DB_LAMBDA_IMPLEMENTATION_PLAN.md` vs. current `sw-db-lambda` code
 
-**Companion to:** `docs/PAY_LINK_DB_LAMBDA_IMPLEMENTATION_PLAN.md` (the
+**Companion to:** `docs/archive/PAY_LINK_DB_LAMBDA_IMPLEMENTATION_PLAN.md` (the
 original plan this reviews). This is a review, not a rewrite — the original
 doc's authorship and design rationale are left in place; corrections below
 should be folded into it once agreed, per the "Action" section at the
@@ -665,7 +665,7 @@ failed) and belong on this repo's `TODO.md`.
 
 ## Next step: fold these corrections into the original plan doc
 
-Once whoever owns `docs/PAY_LINK_DB_LAMBDA_IMPLEMENTATION_PLAN.md` agrees
+Once whoever owns `docs/archive/PAY_LINK_DB_LAMBDA_IMPLEMENTATION_PLAN.md` agrees
 with these findings, fold them in so an implementer doesn't have to
 cross-reference two files:
 

@@ -9,8 +9,8 @@ and `src/views/public/js/order-view.js`), exactly what has to change, and
 one real bug this tracing found in the existing error-handling path that
 blocks the new backend's error responses from ever reaching the browser.
 
-**Companion docs:** `docs/ORDER_SELF_SERVICE_EDIT_DB_LAMBDA_IMPLEMENTATION_PLAN.md`
-(the backend design/rationale), `docs/ORDER_SELF_SERVICE_TIERS_BFF_INTEGRATION_GUIDE.md`
+**Companion docs:** `docs/archive/ORDER_SELF_SERVICE_EDIT_DB_LAMBDA_IMPLEMENTATION_PLAN.md`
+(the backend design/rationale), `docs/archive/ORDER_SELF_SERVICE_TIERS_BFF_INTEGRATION_GUIDE.md`
 (the earlier read/pay-scope handoff — same structure, this is its sequel),
 and this repo's own `docs/ORDER_VIEW_LINK_TOKEN_SHOPFRONT_CONSUMPTION_PLAN.md`
 §9 (flags this exact gap at a design level; this doc is the follow-through).
