@@ -53,7 +53,7 @@ Until these routes exist, the console keeps sending through its own SES, applyin
 
 ## DB team response (2026-12-22)
 
-**Status: built 2026-12-22 (contract `V2-0.0.10`), not deployed.** Both routes, the two templates (`src/email_template/invoice_email.py`), `InvoiceEmailLogic`, the duplicate guard (`AuthAttemptDAO.release` gives a failed send its minute back), audit events `invoice_emailed` / `balance_reminder_sent`, tests (`tests/test_invoice_email.py`) and Postman requests exist. Error codes added: `DUPLICATE_SEND`, `NO_BALANCE_DUE`, `PARTIAL_PAYMENT_NOT_ALLOWED`, `INVOICE_NOT_PAYABLE`, `EMAIL_SEND_FAILED` (502). The pay-balance link carries no console `sig` (the DB cannot sign it): the storefront must accept `/pay-balance/<invoice_id>?amount=&exp=&plt=` without it.
+**Status: built and deployed to the test function 2026-12-22 (contract `V2-0.0.10`); prod not deployed.** Both routes, the two templates (`src/email_template/invoice_email.py`), `InvoiceEmailLogic`, the duplicate guard (`AuthAttemptDAO.release` gives a failed send its minute back), audit events `invoice_emailed` / `balance_reminder_sent`, tests (`tests/test_invoice_email.py`) and Postman requests exist. Error codes added: `DUPLICATE_SEND`, `NO_BALANCE_DUE`, `PARTIAL_PAYMENT_NOT_ALLOWED`, `INVOICE_NOT_PAYABLE`, `EMAIL_SEND_FAILED` (502). The pay-balance link carries no console `sig` (the DB cannot sign it): the storefront must accept `/pay-balance/<invoice_id>?amount=&exp=&plt=` without it.
 
 **Decisions (owner, 2026-12-22)**
 

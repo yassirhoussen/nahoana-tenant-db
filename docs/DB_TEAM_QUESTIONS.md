@@ -156,7 +156,7 @@ Read-only check of `alpha-bakery` and `beta-bakery` on the test function (2026-1
 
 ### R6 (invoice and balance-reminder email routes): answer 2026-12-22
 
-**Built, contract `V2-0.0.10`, not deployed yet** (the owner schedules the test deploy). Details, differences from the proposal and the link formats are in `docs/INVOICE_EMAIL_ROUTES_REQUEST.md`, section "Implementation". Two actions for you: the storefront must accept `/pay-balance/<invoice_id>?amount=&exp=&plt=` **without** a console `sig`, and the confirmation modal should say that sending retires earlier payment links.
+**Built and deployed to `test-nahoana-tenant-db` on 2026-12-22, contract `V2-0.0.10`** (prod not deployed; not yet tried with a real send on test: use a recipient SES accepts). Details, differences from the proposal and the link formats are in `docs/INVOICE_EMAIL_ROUTES_REQUEST.md`, section "Implementation". Two actions for you: the storefront must accept `/pay-balance/<invoice_id>?amount=&exp=&plt=` **without** a console `sig`, and the confirmation modal should say that sending retires earlier payment links.
 
 ## Requests: new endpoints and fields
 
