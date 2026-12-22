@@ -1,8 +1,8 @@
 # Questions for the DB team (nahoana-tenant-db)
 
-**Status: draft, not sent. DB team answers added 2026-12-21 under each question (drafts for the owner to confirm).** Compiled 2026-12-21 so all questions go in one message. Audience: the DB team. Contract reviewed: `API_CONTRACT_V2.md` V2-0.0.7 (DB commit `a09d4b1`, 2026-12-21).
+**Status (2026-12-22): answered, deployed to `test-nahoana-tenant-db`; prod not deployed. Contract `API_CONTRACT_V2.md` is now `V2-0.0.10` (this file was first written against V2-0.0.7).** Every question and request below carries a DB team answer; the owner still has to confirm the answers and fill the two open `[ ]` items at the end (fonts, replies to the branding proposals). What changed since the first draft: V2-0.0.8 (settings read, `period-report`, `market_id`, invoice search, `user-events`), V2-0.0.9 (`email.sender` readable by VIEWER and MANAGER), V2-0.0.10 (invoice and balance-reminder email routes, R6). Code: commit `6e5cb22` (routes, sender rule) and `46f1a03` (test-tenant setup), deployed 2026-12-22.
 
-Before sending, the owner fills the two `[ ]` items at the end (release date, branding replies). Nothing in this file contains keys, ARNs or URLs; environment details stay in `.deploy.env`.
+Before sending, the owner fills the two `[ ]` items at the end (fonts, branding replies). Nothing in this file contains keys, ARNs or URLs; environment details stay in `.deploy.env`.
 
 ## Context
 
@@ -14,7 +14,7 @@ We are moving the admin console to V2 as one shared Lambda serving all tenants a
 |---|---|
 | Can a staff session mint pay-link tokens? | Yes, MANAGER or above, or the tenant admin key (overview, pay-link flow step 1). |
 | Can a staff session add an `item_id: "discount"` line? | Yes, a signed-in staff session or the tenant admin key; never the storefront key or an order-view token. |
-| Pay-link and `discount` wording | Fixed in V2-0.0.7 (contract and `pay_link_management.md`). We pin V2-0.0.7. |
+| Pay-link and `discount` wording | Fixed in V2-0.0.7 (contract and `pay_link_management.md`). We pinned V2-0.0.7 at first; the current contract is V2-0.0.10. |
 | Is there an `include_options` parameter? | No, and none is needed: each item already carries `options[]` and `customization_groups[]` (see R4; please confirm on a tenant that has items). |
 | Where do gateway tokens live, and are they the refund tokens? | SSM SecureString, decision 2.15. **Updated 2026-12-21 by the owner:** the prefix is per environment, test `/nahoana-test-tenants/<tenant_id>/<gateway>` and prod `/nahoana-tenants/<tenant_id>/<gateway>` (see question 4), replacing `/nh/<env>/tenants/...`. Whether the token may refund is a gateway-side permission the DB cannot see: see question 4. |
 
@@ -36,7 +36,7 @@ V2 has no route that emails an invoice or a balance reminder. The console sends 
 - Is an email route planned?
 - If not, may the console keep sending them through SES using `settings.email.sender`, and does that require `sender_verified`?
 
-**DB team answer (2026-12-21).** No invoice or balance-reminder email route exists and none is scheduled. The nearest planned item is the payment-reminders job (`docs/FUTURE_RELEASES.md`), which belongs in a worker repo, not a send route. We would add `POST /api/invoices/<id>/send` if you want staff-sent mail to follow the tenant's sender settings, the `send_*` switches and the audit log; say so and we will size it. Until then the console may send through its own SES. The rule the DB applies: it sends **From** `settings.email.sender` only when `email.sender_verified` is true (set by an operator after the SES identity is checked); otherwise it uses the platform's shared sender. The console should apply the same rule, and its SES role must be allowed to send as that identity. It reads `email.sender` and `sender_verified` from the settings answer in question 3.
+**DB team answer (2026-12-22, replaces the 2026-12-21 one).** **Built (R6), contract `V2-0.0.10`, deployed to the test function.** `POST /api/invoices/<id>/send` and `POST /api/invoices/<id>/send-balance-reminder`; see R6 and `docs/INVOICE_EMAIL_ROUTES_REQUEST.md` (section "Implementation"). Owner rules that apply: customer mail **never** uses the platform's shared sender; every tenant has its own `settings.email.sender`, added to SES and verified **before the tenant is created** (provisioning refuses otherwise and records `sender_verified: true`); the only mail from the shared sender is staff sign-in mail (OTP, password reset, set-password). So the console no longer sends invoice mail itself: it calls the two routes. Until it switches, any interim send must come from `email.sender` only when `email.sender_verified` is true, never from a shared address; both fields are readable by VIEWER and MANAGER on `GET /api/tenants/current/settings` (question 3).
 
 ### 3. Reading tenant settings from a staff session (Phases 3 and 8) **blocking**
 `GET /api/tenants/current` returns `branding`, `features`, `locale`, `store`, `name`, `slug`, `status`, `config_version` and `support_access`. It does not return the sections the console needs to replace its environment variables:
@@ -61,7 +61,7 @@ How should a staff session read them? Options we can work with: add them to `ten
 | `email` (sender, `sender_verified`, orders and prep groups, confirmation flags) | no | read |
 | `urls`, `api_access`, `cache`, `limits` | no | read |
 
-`config_version` changes on **every** tenant save, and every response carries it as `X-Tenant-Config-Version`, so refetching on a change works as you describe. Contract V2-0.0.8, tests in `tests/test_staff_auth.py`. **Deployed to `test-nahoana-tenant-db` on 2026-12-21** (commit `acd0545`; checked live with alpha's key: 14 sections). Prod is not deployed.
+`config_version` changes on **every** tenant save, and every response carries it as `X-Tenant-Config-Version`, so refetching on a change works as you describe. Contract V2-0.0.8 (the `email.sender` rows: V2-0.0.9, deployed 2026-12-22), tests in `tests/test_staff_auth.py`. **Deployed to `test-nahoana-tenant-db` on 2026-12-21** (commit `acd0545`; checked live with alpha's key: 14 sections). Prod is not deployed.
 
 ### 4. Parameter Store access (Phase 8)
 The console will read `/nh/<env>/tenants/<tenant_id>/helcim` and `.../square` only at refund time, with a short in-memory cache keyed by tenant. Its Lambda role will get read-only `ssm:GetParameter` on `/nh/<env>/tenants/*` and `kms:Decrypt`.
@@ -171,9 +171,9 @@ These are gaps we found while mapping the console to V2. Please say which alread
 | R6 | **Invoice and balance-reminder email routes** (owner decision D7). Full write scope in `docs/INVOICE_EMAIL_ROUTES_REQUEST.md`: `POST /api/invoices/<id>/send` and `POST /api/invoices/<id>/send-balance-reminder`, MANAGER+, tenant sender rule, audit events, daily cap. | staff-sent mail follows the tenant's sender, switches and limits; removes mail code from the console | Phase 8 |
 | R5 | **Audit read for a tenant ADMIN (optional).** Audit events are SUPER_ADMIN only, and tenants have no SUPER_ADMIN. A tenant-scoped read of user-management events at ADMIN would let a tenant see who changed what. | tenants cannot review their own account changes | Phase 5 (nice to have) |
 
-### DB team answers to R1 to R5
+### DB team answers to R1 to R6
 
-All five are deployed to `test-nahoana-tenant-db` (2026-12-21, commit `acd0545`), contract `V2-0.0.8`. Prod is not deployed.
+R1 to R5 are deployed to `test-nahoana-tenant-db` (2026-12-21, commit `acd0545`), contract `V2-0.0.8`. R6 (answered under question 10, "R6 (invoice and balance-reminder email routes)") is built and deployed 2026-12-22, contract `V2-0.0.10`. Prod is not deployed.
 
 | # | Exists today? | Answer |
 |---|---|---|
