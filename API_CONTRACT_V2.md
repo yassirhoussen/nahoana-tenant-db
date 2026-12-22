@@ -1,6 +1,6 @@
 # API_CONTRACT_V2: nahoana-tenant-db
 
-**Document version: `V2-0.0.8`** (2026-12-21). Source of truth for the HTTP API of `nahoana-tenant-db`, for its two consumers: the shared admin console (`nahoana-tenant-admin`) and the storefront back end (`nahoana-core-front`).
+**Document version: `V2-0.0.10`** (2026-12-22). Source of truth for the HTTP API of `nahoana-tenant-db`, for its two consumers: the shared admin console (`nahoana-tenant-admin`) and the storefront back end (`nahoana-core-front`).
 
 How this document is made: everything under "Resource reference" (every route, who may call it, request bodies field by field, query parameters, the shape of a record, a recorded request and answer) is **generated from the code** by `scripts/build_contract.py`, and `tests/test_api_contract_v2.py` fails when the file is out of date. Only this overview, the per-resource notes (`docs/contract_v2/notes/`) and the appendix are hand-written. If you find a difference between this file and the running API, it is a bug in the code or in this file: report it with the `X-Request-Id` of the call.
 
@@ -18,6 +18,8 @@ Every change to the API or to this file adds one row below, in the same commit.
 
 | Version | Date | Author | Summary |
 |---|---|---|---|
+| V2-0.0.10 | 2026-12-22 | Romy Lai (yha) | **Staff-sent invoice mail.** New `POST /api/invoices/<id>/send` (the invoice, or a receipt once it is `Paid`, with a fresh "Pay now" order link when it can still be paid) and `POST /api/invoices/<id>/send-balance-reminder` (the next instalment or a chosen amount, the balance after it, a pay link; feature `partial_payment`). MANAGER or above, never the storefront key. Customer mail: counts against `limits.emails_per_day` (`429 RATE_LIMITED`), leaves from the tenant's own verified sender, French and English by `locale.locales`. Same invoice and recipient within a minute: `409 DUPLICATE_SEND`. New error codes `DUPLICATE_SEND`, `NO_BALANCE_DUE`, `PARTIAL_PAYMENT_NOT_ALLOWED`, `INVOICE_NOT_PAYABLE`, `EMAIL_SEND_FAILED` (502); new audit events `invoice_emailed`, `balance_reminder_sent`. A new link retires the earlier one. |
+| V2-0.0.9 | 2026-12-22 | Romy Lai (yha) | **`GET /api/tenants/current/settings` shows `email.sender` and `email.sender_verified` to a VIEWER and MANAGER** (the rest of `email` stays ADMIN), so the console can apply the sender rule when it sends invoice mail itself. |
 | V2-0.0.8 | 2026-12-21 | Romy Lai (yha) | **Answers to the console team's questions.** New `GET /api/tenants/current/settings` (operating sections, filtered by role). New `GET /api/stats/period-report` (fees by payment source, tax paid, payments by type, delivery orders, outstanding balances with age buckets, committed revenue). New `GET /api/audit/user-events` (ADMIN: account and sign-in events only). Orders carry `market_id` (create, delivery update, reads, list filter). `GET /api/invoices/list?q=` also matches the order number. Deployed to the test function; not to prod. Text fix: the page size maximum is the platform value (default 100), not a per-tenant setting. |
 | V2-0.0.7 | 2026-12-21 | Romy Lai (yha) | **Tenant branding is its own record, delivered with the tenant's information.** `GET /api/tenants/current` now answers `branding` (the six existing fields plus ten new console fields: `accent_color`, `surface_color`, `ink_color`, `sidebar_color`, `sidebar_ink_color`, `logo_dark_url`, `favicon_url`, `welcome_image_url`, `font`, `preset`), `public_mode` and `branding_customized`. `GET /api/tenants/public/<slug>` answers `public_mode` and the `branding` block only for a `full` tenant (`null` for `generic`, the default for new tenants). No route writes branding: only operators, with `scripts/tenant_branding.py`. Text fixes: pay-link tokens are minted by a staff session (MANAGER and above) or the tenant admin key, not the admin key alone; the `discount` order line is accepted from any staff session or the tenant admin key. |
 | V2-0.0.6 | 2026-12-18 | Romy Lai (yha) | **Every handler is now declared; no plain Quart blueprint is left.** `/api/users`, `/api/tenants`, `/api/audit` and `/api/platform/...` (tenants and audit) now declare their routes and request bodies, so the reference lists each body field with its type and limits and an operation id per route. **Changed:** a bad body on a users, sign-in or platform route is `400 VALIDATION_FAILED` with `data.errors[]` (it was a hand-written message such as "Field(s) not accepted by this route"); an empty body on an optional-body platform route (`suspend`, `offboard`, `enter`, key `revoke`) is still accepted. `/api/users` answers the same URLs, roles and success shapes; `GET /api/users/<field>/<value>` (field `user_id`) is new, the same view as `/id/<user_id>`; the bulk answers carry `errors[]` (and `etags`) always. Routes, roles and the platform and console key rules are unchanged. |
@@ -1189,7 +1191,7 @@ Answer:
 
 **Emails use `logo_url`, `login_hero_url`, `tagline` and the three original colours only**; the other fields are for the console and change nothing in an email. `public_mode` is a separate field, reported beside the `branding` block, not inside it.
 
-**Operating settings.** `GET /api/tenants/current/settings` (VIEWER and above, or the tenant admin key) answers `{config_version, settings: {...}}` with the operating sections the console reads instead of environment variables. A **VIEWER** (and MANAGER) reads `tax`, `delivery`, `partial_payment`, `inventory`, `links`, `board`, `prep_sheet`, `markets` and `payments` (gateways, Square environment and location id). An **ADMIN** session, and the tenant admin key, also read `email` (sender, `sender_verified`, groups, confirmation switches), `urls`, `api_access`, `cache` and `limits`. Never a secret: gateway tokens are in Parameter Store (test: `<test SSM prefix>/<tenant_id>/<gateway>`, prod: `<prod SSM prefix>/<tenant_id>/<gateway>`). `config_version` changes on every tenant save, so refetch when `X-Tenant-Config-Version` moves. Read only; settings are still written by operators.
+**Operating settings.** `GET /api/tenants/current/settings` (VIEWER and above, or the tenant admin key) answers `{config_version, settings: {...}}` with the operating sections the console reads instead of environment variables. A **VIEWER** (and MANAGER) reads only `sender` and `sender_verified` of `email` (which address mail is sent from; no groups or switches), plus `tax`, `delivery`, `partial_payment`, `inventory`, `links`, `board`, `prep_sheet`, `markets` and `payments` (gateways, Square environment and location id). An **ADMIN** session, and the tenant admin key, also read the whole `email` section (groups and confirmation switches too), `urls`, `api_access`, `cache` and `limits`. Never a secret: gateway tokens are in Parameter Store (test: `<test SSM prefix>/<tenant_id>/<gateway>`, prod: `<prod SSM prefix>/<tenant_id>/<gateway>`). `config_version` changes on every tenant save, so refetch when `X-Tenant-Config-Version` moves. Read only; settings are still written by operators.
 
 Mounted at `/api/tenants` (`/api/v1/tenants` is the same route).
 
@@ -8037,6 +8039,9 @@ Invoices are created from an order (`POST /api/invoices/create`) and carry a sna
 - `POST /api/invoices/<id>/reconcile-status` repairs an invoice whose `status` and `payment_stage` drifted from its own payments (for example after a partial failure): it recomputes each payment's stage oldest to newest, sets the invoice `Paid` only when the recomputed balance is `<= 0` and the status is not already terminal, and advances the order only forward to `Payment Received` when that just made the invoice `Paid`. It never moves an order backwards. Returns `changed: false` with no writes when nothing was out of step; safe to call repeatedly.
 - With the `partial_payment` feature on, an invoice read carries a `payment_schedule` (instalments, the next amount due, the minimum deposit, and, with `payment_due_dates`, due dates and overdue amounts); `null` when off or when the order does not allow partial payment.
 - Storefront reads need the order credential of the invoice's order.
+- **Staff-sent mail** (MANAGER or above; the tenant admin key may; never the storefront key; `403 TENANT_READ_ONLY` while suspended). Customer mail: it counts against `limits.emails_per_day` (`429 RATE_LIMITED` with `Retry-After`), leaves from the tenant's own verified `email.sender` (a tenant without one cannot send: `502 EMAIL_SEND_FAILED`), is written in the tenant's languages (`locale.locales`, French first when both) and is not governed by any `email.send_*` switch (a deliberate staff action). Body for both: `recipient_email` (optional; default the client's email; an invalid address is `400`; a client with no email and no `recipient_email` is `400`); an unknown field is `400`. The same invoice to the same recipient within a minute is `409 DUPLICATE_SEND`; a send that fails gives its minute back, so the retry goes through. **Sending mints a fresh link, which retires the earlier one** (single-live token): tell staff that earlier payment links stop working. A failed send is an error (`502 EMAIL_SEND_FAILED`), never a silent `200`.
+- `POST /api/invoices/<id>/send` emails the invoice (invoice number, lines with their customization choices, taxes, total). A `Paid` invoice reads as a receipt with its payments (non-refund, completed, oldest first) and no link. Otherwise, when the invoice is payable, has a balance and the tenant's `order_self_service_mode` is not `staff_only`, it carries a "Pay now" link to the storefront order page (`<shop>/order/<order_id>?t=<pay-scope link token>`, expiry `links.order_view_expiry_seconds`); no link for a cancelled, refunded or credited invoice. Answer `{sent_to, subject, pay_link_included, receipt}`. Audit event `invoice_emailed` (recipient domain only, `receipt` flag).
+- `POST /api/invoices/<id>/send-balance-reminder` emails the amount due now, the balance after it and a pay link (`<shop>/pay-balance/<invoice_id>?amount=<cents>&exp=<unix>&plt=<pay-link token>`, expiry `links.pay_link_expiry_seconds`; it carries no console signature). Body adds `amount` (optional; default the next instalment of the invoice's `payment_schedule`, else the balance; capped at the balance; the minimum-deposit and `intent_rule` rules of a pay-link intent apply: `422`). Needs feature `partial_payment` (`403 FEATURE_DISABLED`). Refusals: `409 NO_BALANCE_DUE` (nothing left to pay), `409 PARTIAL_PAYMENT_NOT_ALLOWED` (the order is not on a plan), `409 INVOICE_NOT_PAYABLE` (cancelled, refunded or credited). Answer `{sent_to, amount, balance_after, due_context: "installment" | "final", pay_link_expires_at}`; the wording is "next instalment" or "this completes your order". Audit event `balance_reminder_sent`.
 
 **Search.** `GET /api/invoices/list?q=` matches the invoice number, the client's name, the order's number and the order id (case-insensitive, partial).
 
@@ -8286,6 +8291,26 @@ Answer:
   "message": "Invoice resynced successfully"
 }
 ```
+
+### POST `/api/invoices/<invoice_id>/send`
+
+Email the invoice (a receipt once it is Paid) with a fresh Pay-now link when it can still be paid.
+
+- **Who can call it:** tenant admin key, or console key + staff bearer token (role >= MANAGER).
+- **Operation id:** `invoices.send`
+
+**Body (`SendInvoiceBody`)**
+
+| Field | Type | Required | Default | Rules |
+|---|---|---|---|---|
+| `recipient_email` | email | no |  | max 254 chars |
+
+### POST `/api/invoices/<invoice_id>/send-balance-reminder`
+
+Email a balance reminder: the amount due now, the balance after it, a pay link.
+
+- **Who can call it:** tenant admin key, or console key + staff bearer token (role >= MANAGER).
+- **Operation id:** `invoices.send_balance_reminder`
 
 ### POST `/api/invoices/create`
 
@@ -11765,6 +11790,11 @@ missing tables. Adding a tenant needs no table.
 | `USERNAME_TAKEN` |  |
 | `PASSWORD_TOO_WEAK` |  |
 | `RATE_LIMITED` |  |
+| `DUPLICATE_SEND` | the same invoice mail to the same recipient within a minute (409) |
+| `NO_BALANCE_DUE` | a balance reminder for an invoice with nothing left to pay (409) |
+| `PARTIAL_PAYMENT_NOT_ALLOWED` | a balance reminder for an order that is not on a partial-payment plan (409) |
+| `INVOICE_NOT_PAYABLE` | the order or invoice is cancelled, refunded or credited (409) |
+| `EMAIL_SEND_FAILED` | the mail could not be sent: nothing was delivered (502) |
 | `OUTSIDE_DELIVERY_AREA` | a delivery address farther than the tenant's max_distance_km |
 | `OPERATOR_REQUIRED` | setup-db without X-Platform-Operator |
 | `OPERATOR_FORBIDDEN` | a platform call whose bearer is not a Nahoana operator |

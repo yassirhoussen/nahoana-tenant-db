@@ -57,6 +57,8 @@ class AuditType:
     STORE_CREDIT_REDEEMED = "store_credit_redeemed"
     INVOICE_STATUS_CHANGED = "invoice_status_changed"
     INVOICE_RECONCILED = "invoice_reconciled"
+    INVOICE_EMAILED = "invoice_emailed"                   # staff sent the invoice (or its receipt) to the customer
+    BALANCE_REMINDER_SENT = "balance_reminder_sent"       # staff sent a balance reminder with a pay link
     # Orders
     ORDER_CANCELED = "order_canceled"
     ORDER_STATUS_ADVANCED = "order_status_advanced"

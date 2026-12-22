@@ -19,6 +19,10 @@ def build():
             req("Revenue (monthly)", "GET", "/api/stats/revenue", key="console_key", bearer=True, expect=200, query={"period": "monthly"}),
             req("Revenue by source", "GET", "/api/stats/revenue-by-source", key="console_key", bearer=True, expect=200),
             req("By market", "GET", "/api/stats/by-market", key="console_key", bearer=True, expect=200, query={"period": "monthly"}),
+            req("Period report (fees by source, tax paid, by payment type, delivery orders, outstanding, committed)", "GET", "/api/stats/period-report",
+                key="console_key", bearer=True, expect=200, query={"from": "2026-01-01", "to": "2026-12-31"},
+                desc="Window numbers for payments and orders dated from..to (at most 366 days); `outstanding` and `committed_revenue` are as of now."),
+            req("Period report: window missing (400)", "GET", "/api/stats/period-report", key="console_key", bearer=True, expect=400),
             req("Revenue: no period (400)", "GET", "/api/stats/revenue", key="console_key", bearer=True, expect=400),
         ),
         folder(

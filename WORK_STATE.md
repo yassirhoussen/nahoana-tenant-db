@@ -14,6 +14,16 @@ deployed to prod. The full suite is `for t in tests/test_*.py` with the scratchp
 
 ## Session log
 
+### 2026-12-22: staff-sent invoice mail (`docs/INVOICE_EMAIL_ROUTES_REQUEST.md`)
+- Built, not deployed, not committed: `POST /api/invoices/<id>/send` and `/send-balance-reminder` (MANAGER), contract `V2-0.0.10` (copied to `nahoana-tenant-admin`), Postman `invoices` regenerated, `tests/test_invoice_email.py`. Customer mail: `limits.emails_per_day`, own verified sender, `409 DUPLICATE_SEND`, fresh link retires the earlier one.
+- Open: tell the storefront team `/pay-balance/<invoice_id>?amount=&exp=&plt=` has no console `sig`; the console modal must warn that earlier links stop working.
+
+### 2026-12-22: customer-mail sender rule, settings read, Postman (`docs/CUSTOMER_MAIL_SENDER_RULE_REQUEST.md`)
+- Owner rule: customer mail never uses the shared sender; only staff sign-in mail does. `email.sender` is required and must be SES-verified **before** the tenant is created (`provision_tenant.py` refuses otherwise, `scripts/lib/ses_sender.py`). HOWTOs updated.
+- Deployed to test; alpha, beta and the three e2e tenants now have `ya.nahoana+<slug>@gmail.com` verified senders. Prod not deployed: every prod tenant needs a verified own sender first.
+- Contract `V2-0.0.9`: VIEWER and MANAGER read `email.sender` and `sender_verified`. Postman collections updated for V2-0.0.8 and V2-0.0.9 (tenants, stats, audit, orders, invoices). Standing rules: copy the contract to `nahoana-tenant-admin`, and every contract bump updates the Postman collections.
+- `docs/INVOICE_EMAIL_ROUTES_REQUEST.md`: reviewed, decisions recorded, **routes not built** (3 to 4 days, waits for the owner).
+
 ### 2026-12-21: answers to the console team (`docs/DB_TEAM_QUESTIONS.md`)
 - Built, committed (`acd0545`) and deployed to test (not prod): `GET /api/tenants/current/settings` (Q3), `GET /api/stats/period-report` (R2), `GET /api/audit/user-events` (R5), `market_id` on orders (R1), invoice `q` matches the order number (R3). Contract `V2-0.0.8`. SSM prefixes recorded outside git, in `deploy/ssm-parameters.local.md` (Q4); KMS key still the owner's call.
 - R4 data written live on `test-nahoana-tenant-db` for alpha and beta: one pick-your-own box item each, an item-level group (`Flavour Selection`) and an option-level group on Box of 12 (`Ribbon Colour` / `Box Finish`). Ids in `DB_TEAM_QUESTIONS.md`.

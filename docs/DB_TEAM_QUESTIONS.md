@@ -16,7 +16,7 @@ We are moving the admin console to V2 as one shared Lambda serving all tenants a
 | Can a staff session add an `item_id: "discount"` line? | Yes, a signed-in staff session or the tenant admin key; never the storefront key or an order-view token. |
 | Pay-link and `discount` wording | Fixed in V2-0.0.7 (contract and `pay_link_management.md`). We pin V2-0.0.7. |
 | Is there an `include_options` parameter? | No, and none is needed: each item already carries `options[]` and `customization_groups[]` (see R4; please confirm on a tenant that has items). |
-| Where do gateway tokens live, and are they the refund tokens? | SSM SecureString, decision 2.15. **Updated 2026-12-21 by the owner:** the prefix is per environment, test `<test SSM prefix>/<tenant_id>/<gateway>` and prod `<prod SSM prefix>/<tenant_id>/<gateway>` (see question 4), replacing `/nh/<env>/tenants/...`. Whether the token may refund is a gateway-side permission the DB cannot see: see question 4. |
+| Where do gateway tokens live, and are they the refund tokens? | SSM SecureString, decision 2.15. **Updated 2026-12-21 by the owner:** the prefix is per environment, test `/nahoana-test-tenants/<tenant_id>/<gateway>` and prod `/nahoana-tenants/<tenant_id>/<gateway>` (see question 4), replacing `/nh/<env>/tenants/...`. Whether the token may refund is a gateway-side permission the DB cannot see: see question 4. |
 
 If any of these is wrong, please say so.
 
@@ -69,14 +69,14 @@ The console will read `/nh/<env>/tenants/<tenant_id>/helcim` and `.../square` on
 - Who creates and rotates them? Is there an existing script we should use?
 - Do you want the console role limited further than the `tenants/*` prefix?
 
-**DB team answer (2026-12-21, updated with the owner's decision).** **Parameter prefixes (replacing `/nh/<env>/tenants/...`).** The real values are not in this file (it is committed); the owner sends them with the reply, from `deploy/ssm-parameters.local.md`.
+**DB team answer (2026-12-21, updated with the owner's decision).** **Parameter prefixes (replacing `/nh/<env>/tenants/...`):**
 
 | Environment | Parameter ARN prefix | Parameter name |
 |---|---|---|
-| test | `<test SSM prefix ARN>` | `<test SSM prefix>/<tenant_id>/helcim` and `.../square` |
-| prod | `<prod SSM prefix ARN>` | `<prod SSM prefix>/<tenant_id>/helcim` and `.../square` |
+| test | `arn:aws:ssm:<region>:<account>:parameter/nahoana-test-tenants` | `/nahoana-test-tenants/<tenant_id>/helcim` and `.../square` |
+| prod | `arn:aws:ssm:<region>:<account>:parameter/nahoana-tenants` | `/nahoana-tenants/<tenant_id>/helcim` and `.../square` |
 
-The console role gets read-only `ssm:GetParameter` on **its own environment's** prefix only (`<test SSM prefix ARN>/*` for test, `<prod SSM prefix ARN>/*` for prod, never both), plus `kms:Decrypt`. The `<tenant_id>/<gateway>` part of the name is our assumption from the old layout; tell us if you want it different. **KMS key:** none is chosen in this repo. **Owner decision still needed:** the account's default `aws/ssm` key, or a customer-managed key; with a customer-managed key, add the key ARN to `kms:Decrypt` with the condition `kms:ViaService = ssm.ca-central-1.amazonaws.com`. **Creation and rotation:** no script exists; an operator writes the SecureString by hand. We can add a small operator script (`put` and `rotate` per tenant and gateway) if you want one. **Refunds:** the DB never reads these parameters, so we cannot say whether the stored token may refund; that is a gateway-side permission (Helcim API token). If a refund-capable token must be separate from the storefront's, we would add a second name (for example `helcim_refund`).
+The console role gets read-only `ssm:GetParameter` on **its own environment's** prefix only (`.../parameter/nahoana-test-tenants/*` for test, `.../parameter/nahoana-tenants/*` for prod, never both), plus `kms:Decrypt`. The `<tenant_id>/<gateway>` part of the name is our assumption from the old layout; tell us if you want it different. **KMS key:** none is chosen in this repo. **Owner decision still needed:** the account's default `aws/ssm` key, or a customer-managed key; with a customer-managed key, add the key ARN to `kms:Decrypt` with the condition `kms:ViaService = ssm.ca-central-1.amazonaws.com`. **Creation and rotation:** no script exists; an operator writes the SecureString by hand. We can add a small operator script (`put` and `rotate` per tenant and gateway) if you want one. **Refunds:** the DB never reads these parameters, so we cannot say whether the stored token may refund; that is a gateway-side permission (Helcim API token). If a refund-capable token must be separate from the storefront's, we would add a second name (for example `helcim_refund`).
 
 ### 5. Test tenants (Phase 0)
 Some tenants already exist on `test-nahoana-tenant-db`. For isolation tests we need two with different settings.
@@ -140,6 +140,24 @@ Item and category records carry an `images` array of free-form JSON, and there i
 - **Dry run.** Yes, once the copy script exists (it does not yet): load a copy into a tenant on the test function and time it.
 - **Prod date.** Not ours to give: this is the owner's decision (also 10.Q1). The prod DB code and tables are not deployed; the checklist is `docs/PROD_GO_LIVE_CONFIGURATION.md`.
 
+### 10. Test-tenant setup we need from you (Phase 0, decision D11)
+Read-only check of `alpha-bakery` and `beta-bakery` on the test function (2026-12-21) shows both with `partial_payment` on and `inventory` and `store_credit` off, which is not what we agreed, and your tenant definition file says `inventory` on for both. Please:
+1. **Apply D11.** `alpha-bakery`: `partial_payment`, `inventory` and `store_credit` all on. `beta-bakery`: all three off. Tell us when it is done (`config_version` moves).
+2. **Enable a gateway with a sandbox token on one tenant** (for example `payments.gateways: ["helcim"]` on alpha, with a sandbox token at `/nahoana-test-tenants/alpha/helcim`), so we can test an online refund and confirm that the stored token is allowed to refund (decision D10).
+3. **A tenant in a different time zone.** alpha is America/Moncton and beta America/Halifax, which share an offset. Please point us to an e2e tenant in another zone (or set one), so date handling can be tested.
+4. **Create the operator tenant `nahoana` on the test function** (it is in your definition file but not live) so we can test the support-entry flow.
+
+**DB team answer (2026-12-22).** Nothing below has been changed on the test function yet: each item writes live test data, so we do it on the owner's go-ahead (one reply "go" covers 1, 3 and 4). What we found and propose:
+
+1. **D11 flags.** Your reading is right and so is the definition file's: `deploy/tenants/tenants.json` gives **alpha and beta the same features** (partial payment, inventory and the rest on, `store_credit` off), so it does not say D11 either. Two things to do: (a) set live `alpha-bakery` to `partial_payment`, `inventory`, `store_credit` all on, and `beta-bakery` all three off, with `scripts/tenant_settings.py` (each write moves `config_version`); (b) change the definition file the same way so a re-provision does not undo it. `store_credit` also needs its table to exist: `setup-db` already created it on the test function. We will confirm with the new `config_version` of each.
+2. **Gateway and sandbox token.** The DB only stores `payments.gateways` (and `square_environment`, `square_location_id`); **it never reads the gateway token and cannot tell whether a token may refund** (no DB code touches Parameter Store; that is the console's job, question 4, decision D10). So: we set `payments.gateways: ["helcim"]` on alpha when you say so, and the sandbox token must be created by whoever holds the account (`/nahoana-test-tenants/alpha/helcim`, a SecureString, encrypted as agreed in question 4). Whether that token may refund is checked on your side, against Helcim's sandbox. We do not need the token value and do not want it in any file or message.
+3. **Time zone.** All five live tenants besides beta are `America/Moncton`, including the three e2e tenants (their generator hard-codes it). Proposal: set **`e2e-brewery` to `America/Vancouver`** (a different offset, and a different date for evening orders). If you want a half-hour offset too, `America/St_Johns` on `e2e-clothing`. Both are tenant-settings writes (`locale.timezone`); the e2e generator will carry the new values so a re-provision keeps them. Say which you prefer. Note the e2e scenarios compare dates in the tenant's zone, so we will run them after the change.
+4. **Operator tenant `nahoana`.** Defined in the file (sender `ya.nahoana+nahoana@gmail.com`, verified in SES), not yet created on the test function. We create it with `scripts/provision_tenant.py` (the sender rule now refuses without a verified sender; it is verified), then create one SUPER_ADMIN user with the set-password email, so you can try `POST /api/platform/tenants/<id>/enter`. The operator tenant uses the same flags as alpha today; tell us if it should differ.
+
+### R6 (invoice and balance-reminder email routes): answer 2026-12-22
+
+**Built, contract `V2-0.0.10`, not deployed yet** (the owner schedules the test deploy). Details, differences from the proposal and the link formats are in `docs/INVOICE_EMAIL_ROUTES_REQUEST.md`, section "Implementation". Two actions for you: the storefront must accept `/pay-balance/<invoice_id>?amount=&exp=&plt=` **without** a console `sig`, and the confirmation modal should say that sending retires earlier payment links.
+
 ## Requests: new endpoints and fields
 
 These are gaps we found while mapping the console to V2. Please say which already exist, which you will build, and when. Ordered by how much they block.
@@ -150,6 +168,7 @@ These are gaps we found while mapping the console to V2. Please say which alread
 | R2 | **Report numbers the stats routes do not give.** The `stats` routes take only a `period`; the console needs a `from` and `to` window and these breakdowns, per period and tenant: **fees by `payment_source`** (sum of `charge_amount`), **tax paid**, **payments by `payment_type`**, **delivery order count**, **outstanding balances** (`balance_due` of Pending, Sent and Overdue invoices, with age buckets), and **committed revenue** (orders in Payment Received and In Preparation, at their real totals, not an estimate). If a route can return these, say which. | the console scans every invoice and payment in the range today; this does not scale with tenants | Phase 9 (bounded reports) |
 | R3 | **Invoice search by customer.** `GET /invoices/list?q=` searches `invoice_number` only, and `/invoices/search` is gone. Please let `q` also match `client_name` and `order_number`, or add a `client_name` filter. | staff search invoices by customer name | Phase 4 |
 | R4 | **Customization groups on item reads.** The items list returns `options[]`, but customization groups need one call per item. A declared `?include=customization_groups` (or a bulk read) would stop the console fanning out per item on order create and edit. `include_options` is rejected today. | catalogue load for the order form | Phase 4 (performance only) |
+| R6 | **Invoice and balance-reminder email routes** (owner decision D7). Full write scope in `docs/INVOICE_EMAIL_ROUTES_REQUEST.md`: `POST /api/invoices/<id>/send` and `POST /api/invoices/<id>/send-balance-reminder`, MANAGER+, tenant sender rule, audit events, daily cap. | staff-sent mail follows the tenant's sender, switches and limits; removes mail code from the console | Phase 8 |
 | R5 | **Audit read for a tenant ADMIN (optional).** Audit events are SUPER_ADMIN only, and tenants have no SUPER_ADMIN. A tenant-scoped read of user-management events at ADMIN would let a tenant see who changed what. | tenants cannot review their own account changes | Phase 5 (nice to have) |
 
 ### DB team answers to R1 to R5

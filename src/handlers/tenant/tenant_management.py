@@ -7,8 +7,8 @@ Tenant information for the shared admin console (Phase 4 record 4.18).
 - GET /api/tenants/current: the signed-in tenant's public settings subset
   (features, branding, locale, store), for a staff session or a tenant admin key.
 - GET /api/tenants/current/settings: the operating settings the console needs (tax, delivery, email, payments, ...),
-  sections filtered by the caller's role: VIEWER reads the business rules, ADMIN (or the tenant admin key) also the
-  email, urls, api_access, cache and limits sections. Never a secret: gateway tokens live in Parameter Store.
+  sections filtered by the caller's role: VIEWER reads the business rules and the two email sender fields
+  (`sender`, `sender_verified`), ADMIN (or the tenant admin key) the whole email section and urls, api_access, cache and limits. Never a secret: gateway tokens live in Parameter Store.
 
 Branding is its own record (src/models/tenant/tenant_branding.py), read through BrandingLogic; only Nahoana
 operators write it (scripts/tenant_branding.py), never the tenant.
@@ -28,6 +28,8 @@ tenant_management = NhBlueprint("tenant_management", __name__)
 # Readable by every signed-in role, and the sections only an ADMIN (or the tenant's own admin key) reads.
 SETTINGS_VIEWER = ("tax", "delivery", "partial_payment", "inventory", "links", "board", "prep_sheet", "markets", "payments")
 SETTINGS_ADMIN = ("email", "urls", "api_access", "cache", "limits")
+# Below ADMIN the `email` section is only these two fields: which address mail is sent From (no groups, no switches).
+EMAIL_SENDER_FIELDS = ("sender", "sender_verified")
 
 NOT_FOUND = "Workspace not found"
 
@@ -79,5 +81,8 @@ async def current_settings():
     is_admin = caller.at_least(UserRole.ADMIN) or (not caller.is_staff and caller.acts_as_admin)
     full = tenant.settings.to_dict()
     names = SETTINGS_VIEWER + (SETTINGS_ADMIN if is_admin else ())
-    data = {"config_version": tenant.config_version, "settings": {name: full.get(name, {}) for name in names}}
+    settings = {name: full.get(name, {}) for name in names}
+    if not is_admin:
+        settings["email"] = {k: v for k, v in full.get("email", {}).items() if k in EMAIL_SENDER_FIELDS}
+    data = {"config_version": tenant.config_version, "settings": settings}
     return await ok(data, "Workspace operating settings")

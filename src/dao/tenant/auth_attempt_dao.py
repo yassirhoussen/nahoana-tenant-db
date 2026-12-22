@@ -26,6 +26,13 @@ class AuthAttemptDAO(BaseDAO):
         return int(attrs["count"])
 
     @classmethod
+    def release(cls, scope, subject, window_seconds):
+        """Take back one `hit` in the current window (the action it guarded failed, so a retry must be allowed)."""
+        window = int(time.time()) // window_seconds
+        update_item(AuthAttempt, {"bucket": f"{scope}#{subject}#{window}"}, "ADD #c :minus",
+                    values={":minus": -1}, names={"#c": "count"}, return_values="NONE")
+
+    @classmethod
     def retry_after(cls, window_seconds):
         """Seconds until the current window ends."""
         return window_seconds - (int(time.time()) % window_seconds)

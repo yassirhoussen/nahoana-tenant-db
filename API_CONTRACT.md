@@ -2878,6 +2878,8 @@ Redeem store credit toward an invoice. **Atomic:** creates both a Payment record
 | GET | `/api/invoices/<field>/<value>` | MANAGER | no |  |  |
 | POST | `/api/invoices/<invoice_id>/reconcile-status` | SUPER_ADMIN | no |  |  |
 | POST | `/api/invoices/<invoice_id>/resync` | MANAGER | no |  |  |
+| POST | `/api/invoices/<invoice_id>/send` | MANAGER | no |  |  |
+| POST | `/api/invoices/<invoice_id>/send-balance-reminder` | MANAGER | no |  |  |
 | POST | `/api/invoices/create` | MANAGER | yes |  |  |
 | DELETE | `/api/invoices/delete/<invoice_id>` | MANAGER | no |  |  |
 | GET | `/api/invoices/generate/<order_id>` | MANAGER | no |  |  |

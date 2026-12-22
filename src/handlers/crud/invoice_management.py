@@ -33,7 +33,9 @@ from src.core.api.lookup import Lookup
 from src.core.api.request_args import iso_date_arg
 from src.core.api.request_schema import parse_body
 from src.core.api.response import ok
-from src.core.api.schema import Enum, Money, Schema, Str
+from src.core.api.schema import Email, Enum, Money, Schema, Str
+from src.business_logic.customer.invoice_email_logic import InvoiceEmailLogic
+from src.business_logic.tenant.features import Features
 from src.utils.utils import build_pagination
 from src.core.security.caller import Caller
 from src.business_logic.sales.payment_schedule import PaymentSchedule
@@ -53,6 +55,15 @@ class CreateInvoice(Schema):
     charge_type = Str(max_length=60, nullable=True)
     charge_amount = Money(min=0, nullable=True)
     payment_type = Str(max_length=60, nullable=True)
+
+
+class SendInvoiceBody(Schema):
+    recipient_email = Email(max_length=254)                  # default: the client's email
+
+
+class SendReminderBody(Schema):
+    recipient_email = Email(max_length=254)
+    amount = Money(min=0)                                    # default: the next instalment
 
 
 class StatusBody(Schema):
@@ -179,6 +190,23 @@ class InvoiceHandler(BaseHandler):
     @endpoint("/<invoice_id>/reconcile-status", methods=["POST"], role=UserRole.SUPER_ADMIN, operation="invoices.reconcile_status")
     async def reconcile_status(self, invoice_id):
         return await ok(InvoiceLogic.reconcile(self._load(invoice_id)), "Invoice reconciled")
+
+    # ----- mail to the customer (docs/INVOICE_EMAIL_ROUTES_REQUEST.md) ---------------------------------------
+
+    @endpoint("/<invoice_id>/send", methods=["POST"], role=UserRole.MANAGER, operation="invoices.send")
+    async def send(self, invoice_id):
+        """Email the invoice (a receipt once it is Paid) with a fresh Pay-now link when it can still be paid."""
+        data = await parse_body(SendInvoiceBody)
+        result = InvoiceEmailLogic.send_invoice(self._load(invoice_id), data.get("recipient_email"))
+        return await ok(result, "Invoice sent")
+
+    @endpoint("/<invoice_id>/send-balance-reminder", methods=["POST"], role=UserRole.MANAGER, operation="invoices.send_balance_reminder")
+    @Features.require_feature("partial_payment")
+    async def send_balance_reminder(self, invoice_id):
+        """Email a balance reminder: the amount due now, the balance after it, a pay link."""
+        data = await parse_body(SendReminderBody)
+        result = InvoiceEmailLogic.send_balance_reminder(self._load(invoice_id), data.get("recipient_email"), data.get("amount"))
+        return await ok(result, "Balance reminder sent")
 
     # ----- status -------------------------------------------------------------------------------------------
 

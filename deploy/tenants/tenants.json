@@ -67,6 +67,7 @@
           "default_price": "15.00"
         },
         "email": {
+          "sender": "ya.nahoana+alpha-bakery@gmail.com",
           "orders_group": "orders@alpha.example.test",
           "prep_group": "kitchen@alpha.example.test",
           "send_order_confirmation": true,
@@ -214,6 +215,7 @@
           "default_price": "15.00"
         },
         "email": {
+          "sender": "ya.nahoana+beta-bakery@gmail.com",
           "orders_group": "orders@beta.example.test",
           "prep_group": "kitchen@beta.example.test",
           "send_order_confirmation": true,
@@ -360,6 +362,7 @@
           "default_price": "15.00"
         },
         "email": {
+          "sender": "ya.nahoana+nahoana@gmail.com",
           "orders_group": "orders@nahoana.example.test",
           "prep_group": "kitchen@nahoana.example.test",
           "send_order_confirmation": true,

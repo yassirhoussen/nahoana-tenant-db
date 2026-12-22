@@ -246,10 +246,29 @@ def check_separate_emails():
     with tenant_scope(T["a"]):
         from_a, reply_a = resolve_sender()
         plain_a, html_a = generate_order_confirmation_email({"order": {}, "client": {}, "summary": {"items": []}})
-    with tenant_scope(T["b"]):
-        from_b, reply_b = resolve_sender()
+    from src.exceptions import SenderUnavailableError
+    with tenant_scope(T["b"]):                       # no own sender: customer mail is refused, never sent from the shared sender
+        try:
+            resolve_sender()
+        except SenderUnavailableError as e:
+            assert "never uses the shared sender" in str(e)
+        else:
+            raise AssertionError("customer mail must not fall back to the shared sender")
+        from_b, reply_b = resolve_sender(staff=True)  # staff sign-in mail does use it
+        own = T["b"].settings.email
+        own.sender, own.sender_verified = "orders@bluenose.test", False
+        try:
+            resolve_sender()
+        except SenderUnavailableError as e:
+            assert "not verified" in str(e)
+        else:
+            raise AssertionError("an unverified own sender must fail")
+        own.sender = None
     assert from_a == "Acme Bakery <orders@acme.test>" and reply_a == "hi@acme.test", from_a
     assert from_b == "Bluenose Cakes <noreply@platform.test>" and reply_b == "hello@bluenose.test", from_b
+    with tenant_scope(T["a"]):
+        staff_from, staff_reply = resolve_sender(staff=True)
+    assert staff_from == "Acme Bakery <noreply@platform.test>" and staff_reply == "hi@acme.test", "staff mail always leaves from the platform sender"
     assert "Acme Bakery" in html_a and "#aa0000" in html_a and "hi@acme.test" in html_a
     assert "Bluenose" not in html_a and "#0000bb" not in html_a
     print("PASS check_separate_emails")
@@ -309,13 +328,17 @@ def check_unverified_sender():
         stored = InquiryDAO.get(data["inquiry_id"])
     assert stored.internal_email_status == "failed" and stored.customer_email_status == "failed"
 
-    # Same request for A (verified own sender) and B (shared sender) sends.
-    for tid in ("a", "b"):
-        status, data = run(post(tid))
-        assert status == 201, (tid, status, data)
-        with tenant_scope(T[tid]):
-            stored = InquiryDAO.get(data["inquiry_id"])
-        assert stored.internal_email_status == "sent" and stored.customer_email_status == "sent", tid
+    # A (verified own sender) sends; B (no own sender: the shared sender is never used for customer mail) fails.
+    status, data = run(post("a"))
+    assert status == 201, (status, data)
+    with tenant_scope(T["a"]):
+        stored = InquiryDAO.get(data["inquiry_id"])
+    assert stored.internal_email_status == "sent" and stored.customer_email_status == "sent"
+    status, data = run(post("b"))
+    assert status == 201, (status, data)
+    with tenant_scope(T["b"]):
+        stored = InquiryDAO.get(data["inquiry_id"])
+    assert stored.internal_email_status == "failed" and stored.customer_email_status == "failed", "no own sender: nothing is sent"
     print("PASS check_unverified_sender")
 
 

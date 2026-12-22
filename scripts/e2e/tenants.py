@@ -47,7 +47,7 @@ def settings(*, tid, name, tagline, color, light, street, city, lat, lon, postal
                 "international_no_tax_confirmed": False},
         "delivery": {"base_price": "6.00", "per_km_price": "0.55", "max_distance_km": "50" if delivery else "0",
                      "free_delivery_threshold": "250.00", "default_price": "15.00"},
-        "email": {"orders_group": f"orders@{domain}", "prep_group": f"prep@{domain}", "send_order_confirmation": False,
+        "email": {"sender": f"ya.nahoana+e2e-{tid}@gmail.com", "orders_group": f"orders@{domain}", "prep_group": f"prep@{domain}", "send_order_confirmation": False,
                   "send_order_update": False, "custom_product_subject": "Custom Order Inquiry"},
         "urls": {"shop": f"https://shop.{domain}"},
         "locale": {"timezone": "America/Moncton", "locales": ["en-CA", "fr-CA"], "currency": "CAD", "country": "CA", "default_region": "NB"},

@@ -23,7 +23,15 @@ Re-running is safe: a tenant or user that already exists is skipped, a key alrea
    (`X-API-KEY: <X_API_KEY_PLATFORM>`). Idempotent. 21 tables (6 platform, 15 per tenant). The scripts refuse to
    run when a table is missing.
 3. **Provision the operator tenant `nahoana` and its first two operators, before any other tenant** (once per environment). Without an operator no `/api/platform/*` call works except `setup-db`. Steps: [HOWTO_PLATFORM_OPERATORS.md](HOWTO_PLATFORM_OPERATORS.md) section 8 (the `nahoana` entry in `tenants.json` has placeholder store details to replace first; the default master user `yha` becomes its first operator). Prod: also the TODO in `docs/PROD_GO_LIVE_CONFIGURATION.md` section 8A.
-4. Make sure the Lambda's env has the same `TABLE_PREFIX` as the env file you pass to the script
+4. **Before each tenant: its own sender must be added to SES and verified** (owner rule, 2026-12-22). Customer mail
+   (order confirmation, update, receipt, invoice, reminder) **never leaves from the platform's shared sender**; only
+   staff sign-in mail (OTP, password reset) uses it. So a tenant needs `settings.email.sender` (an address like
+   `orders@theirdomain.com`, or any address on a verified domain) already verified in SES. SES console: Verified
+   identities, Create identity, confirm the email or add the domain's DNS records, wait for `Verified`.
+   `provision_tenant.py` / `provision_all.py` **refuse to create a tenant** with no `email.sender`, or whose sender is
+   not a verified SES identity in this account and region: nothing is written, and a verified sender is recorded
+   (`sender_verified: true`) from the first moment. There is no switch to skip this.
+5. Make sure the Lambda's env has the same `TABLE_PREFIX` as the env file you pass to the script
    (`nh_test_` for test, `nh_` for prod). The script writes to the AWS account your shell is signed in to.
 
 ## Keys to prepare in advance
@@ -108,7 +116,7 @@ can't be set from a file.
 | `orders_group`, `prep_group` | Internal notification recipients (orders, kitchen). |
 | `send_order_confirmation`, `send_order_update` | true/false switches for those emails. |
 | `custom_product_subject` | Subject of custom-order inquiries. |
-| `sender` | The tenant's own From address. Needs `scripts/tenant_settings.py verify-sender`; until then the platform sender (`SES_SHARED_SENDER`) is used. |
+| `sender` | **Required.** The tenant's own From address for all customer mail, already verified in SES (Step 0, item 4): provisioning refuses an unverified one. Changing it later resets `sender_verified`; run `scripts/tenant_settings.py verify-sender` again. The shared platform sender is never used for customer mail. |
 
 **`urls`**: `shop` (http(s) URL of the storefront; used in email links).
 
@@ -254,7 +262,7 @@ new link.
 - Check: `GET {{base_url}}/api/categories/list` with the tenant's `admin` key returns 200 (Postman collection:
   `postman/nahoana-tenant-db.categories.collection.json`).
 - Incomplete settings: `python3 scripts/tenant_settings.py --env-file .env.test --tenant alpha validate`.
-- Sender: `... verify-sender` once the tenant's own `email.sender` is verified in SES.
+- Sender: already verified at creation. After changing `email.sender` later: `... verify-sender` (customer mail fails until it is verified again).
 - Limits: `... show` lists the tenant's `limits`; change them with `set`. A tenant created before limits were stored: `... fill-defaults`.
 - Settings edits: `tenant_settings.py set` writes only if the tenant is unchanged since it was read; on `changed since it was read` just run it again.
 - Rotation: `scripts/tenant_keys.py` (`issue`, then `revoke` the old key); keys older than 90 days are flagged `rotation_due` (the consumers' confirmation and enforcement are a future release, `docs/FUTURE_RELEASES.md`).
@@ -275,6 +283,7 @@ new link.
 
 | Symptom | Cause |
 |---|---|
+| `email.sender is required` / `is not a verified SES identity` | Add the tenant's sender (or its domain) to SES and wait for `Verified`, then put it in `settings.email.sender` and rerun. Nothing was written. |
 | `These tables don't exist` | Run `POST /api/platform/setup-db` first. |
 | `file not found` on a keys file | Path typo; the keys file is `tenants.keys.json` (a `.key.json` name also works). |
 | `No name given for new tenant` | A new tenant needs `name`. |

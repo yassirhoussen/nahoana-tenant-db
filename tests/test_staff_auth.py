@@ -533,7 +533,7 @@ def check_tenants_endpoints():
     assert "email" not in str(data.get("payments", "")) and "sender" not in data
     assert call("GET", "/api/tenants/current", KEYS["a"])[1]["data"]["tenant_id"] == "a", "a tenant admin key can read it too"
     status, body = staff("GET", "/api/tenants/current/settings", token)
-    assert status == 200 and body["data"]["config_version"] and "email" not in body["data"]["settings"] and "tax" in body["data"]["settings"], body
+    assert status == 200 and body["data"]["config_version"] and set(body["data"]["settings"]["email"]) <= {"sender", "sender_verified"} and "tax" in body["data"]["settings"], body
     assert "payments" in body["data"]["settings"] and "api_key" not in str(body)
     body = call("GET", "/api/tenants/current/settings", KEYS["a"])[1]
     assert {"email", "urls", "limits", "tax"} <= set(body["data"]["settings"]), "the tenant admin key reads every section"

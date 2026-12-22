@@ -332,6 +332,111 @@
           ]
         },
         {
+          "name": "Account and sign-in events only (ADMIN or SUPER_ADMIN bearer)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{console_key}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/audit/user-events?from={{audit_from}}&to={{audit_to}}&limit=20",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "audit",
+                "user-events"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "{{audit_from}}"
+                },
+                {
+                  "key": "to",
+                  "value": "{{audit_to}}"
+                },
+                {
+                  "key": "limit",
+                  "value": "20"
+                }
+              ]
+            },
+            "description": "No money, order or settings events. An `event_type` outside the user-management set is 400."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () { pm.expect([200]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "User events: not a user-management type (400)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-KEY",
+                "value": "{{console_key}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/audit/user-events?from={{audit_from}}&to={{audit_to}}&event_type=refund",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "audit",
+                "user-events"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "{{audit_from}}"
+                },
+                {
+                  "key": "to",
+                  "value": "{{audit_to}}"
+                },
+                {
+                  "key": "event_type",
+                  "value": "refund"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 400\", function () { pm.expect([400]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Not a SUPER_ADMIN or no session (401/403)",
           "request": {
             "method": "GET",

@@ -39,9 +39,8 @@ without it, the process env vars are used (plus .env in development):
 - validate: full check including required keys. Exit code 1 if incomplete.
 - verify-sender: asks SES whether email.sender (or its domain) is a verified
   identity in this account and records the answer in email.sender_verified.
-  Until it's true, the tenant's emails fail (they never fall back to
-  another sender). A tenant with no email.sender uses the shared platform
-  sender (SES_SHARED_SENDER) and needs no verification here.
+  Until it's true, the tenant's customer emails fail (they never fall back to
+  the shared platform sender, which only staff sign-in mail uses). email.sender is required.
 """
 import argparse
 import json
@@ -208,19 +207,14 @@ def cmd_validate(tenant, _args):
 
 
 def cmd_verify_sender(tenant, _args):
-    import boto3
+    from scripts.lib.ses_sender import sender_status
 
     sender = tenant.settings.email.sender
     if not sender:
-        print("No email.sender set: this tenant uses the shared platform sender "
-              f"({config.get('SES_SHARED_SENDER') or 'SES_SHARED_SENDER not configured'}).")
-        return
-    domain = sender.split("@", 1)[1]
-    ses = boto3.client("ses", region_name=config.get("AWS_REGION", "ca-central-1"))
-    attrs = ses.get_identity_verification_attributes(Identities=[sender, domain])["VerificationAttributes"]
-    statuses = {identity: attrs.get(identity, {}).get("VerificationStatus", "NotFound")
-                for identity in (sender, domain)}
-    verified = "Success" in statuses.values()
+        print("No email.sender set: customer mail never uses the shared sender, so this tenant cannot send any. "
+              "Add its sender to SES, then set email.sender and run verify-sender.")
+        sys.exit(1)
+    statuses, verified = sender_status(sender)
     tenant.settings.email.sender_verified = verified
     _save(tenant, tenant.settings)
     for identity, status in statuses.items():

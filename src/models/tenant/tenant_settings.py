@@ -359,14 +359,14 @@ class EmailSettings:
     """
     Sender, internal recipients and on/off switches for emails.
 
-    `sender` unset: emails go from the shared platform sender
-    (SES_SHARED_SENDER). Set: it's used only once `sender_verified` is true,
-    which only scripts/tenant_settings.py verify-sender sets, after checking
-    SES (owner decision 2.2, 2.D3).
+    `sender` is required: customer mail never goes from the shared platform sender (owner rule, 2026-12-22;
+    only staff sign-in mail does). It is used only once `sender_verified` is true: provision_tenant.py sets it
+    when it creates the tenant, after checking that the address is a verified SES identity; a later change of
+    `sender` resets it and scripts/tenant_settings.py verify-sender sets it again.
     """
 
     RULES = {
-        "sender": (check.optional(check.email), False),
+        "sender": (check.optional(check.email), True),   # required: customer mail never uses the shared sender
         "sender_verified": (check.boolean, False),
         "orders_group": (check.optional(check.email), False),  # internal order notifications; falls back to store.email
         "prep_group": (check.optional(check.email), False),    # kitchen prep emails; the feature is skipped when unset

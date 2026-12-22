@@ -48,7 +48,7 @@ Collect all of it **before** step 2; most is typed into the files in step 3.
 | Ships internationally (no tax) | C | `settings.tax.ships_internationally` | Needs the tenant's written confirmation (`international_no_tax_confirmed`). |
 | Timezone, languages (French/English), currency, country, default province | C | `settings.locale` | Defaults are UTC, `en-CA`, CAD, CA: **required in practice** for any tenant outside New Brunswick time and English. |
 | First staff user: username, email, first and last name, role | R | `users` | Usually the tenant's ADMIN. No password is chosen here (step 5). |
-| Its own sender address (e.g. `orders@theirdomain.com`) | C | `settings.email.sender` | Needs SES verification (step 7). Without it, emails go from the platform sender. |
+| Its own sender address (e.g. `orders@theirdomain.com`) | **R** | `settings.email.sender` | Added to SES and **verified before the tenant is created** (step 3). Customer mail never goes from the platform sender; provisioning refuses a tenant without a verified sender. |
 | Order and kitchen notification emails | O | `settings.email.orders_group`, `prep_group` | Default: the store contact email. |
 | Its own storefront URL | C | `settings.urls.shop` | Used in email links. Default: the shared storefront. |
 | Delivery pricing (base, per km, max distance, free-over, fallback fee) | O | `settings.delivery` | Defaults exist. |
@@ -67,11 +67,11 @@ Collect all of it **before** step 2; most is typed into the files in step 3.
 |---|---|---|---|---|
 | 1 | Decide `tenant_id`, `slug` and the order prefix | YOU | R | `tenant_id` can't be changed later. |
 | 2 | Generate the tenant's `admin` and `ecom` keys in advance (`echo "nk_admin_$(openssl rand -hex 128)"`) and put them in a password manager | YOU | O (recommended) | If skipped, step 4 generates them and records them in `tenants.keys.json`. |
-| 3 | Write the files: `tenants.json` (id, name, slug, settings), `tenants.keys.json` (secret, git-ignored), `tenants.users.json` | YOU | R | Required fields are in Part 1. |
+| 3 | **First add the tenant's sender to SES and verify it** (address or domain, wait for `Verified`), then write the files: `tenants.json` (id, name, slug, settings), `tenants.keys.json` (secret, git-ignored), `tenants.users.json` | YOU | R | Required fields are in Part 1. |
 | 4 | **Run** `scripts/provision_all.py --env-file <env> --tenants-file <the three files>` | SCRIPT | R | Checks everything first, then in one run: claims the slug, creates the tenant row and settings, stores the **hashes** of the keys, stores the default limits, creates the users, writes each user's **set-password link** to `.tenant-keys/<env>/<tenant_id>-set-password.txt` (valid 24 hours). Re-running skips what exists. Asks you to type the table prefix. |
 | 5 | Give the first admin their set-password link through a secure channel (or create the user with `tenant_users.py ... --send-email`) | YOU | R | After 24 hours the staff use "forgot password". |
 | 6 | Check completeness: `scripts/tenant_settings.py --tenant <id> validate`; fix with `set --file` | SCRIPT | R | Reports every missing required setting. |
-| 7 | Own email sender: set `email.sender`, verify the address or domain in SES, run `tenant_settings.py verify-sender` | AWS + SCRIPT | C | Until verified, its emails use the platform sender. |
+| 7 | Changing the sender later: set the new `email.sender`, verify it in SES, run `tenant_settings.py verify-sender` | AWS + SCRIPT | C | Until verified, the tenant's customer mail fails (it never uses the platform sender). The first sender is verified at creation (step 3). |
 | 8 | Online payments: store the gateway credentials as an SSM SecureString `<test SSM prefix>/<tenant_id>/<gateway>` (test) or `<prod SSM prefix>/<tenant_id>/<gateway>` (prod); set `payments` settings | AWS + SCRIPT | C | Only if the backend must read them (otherwise the storefront holds them). |
 | 9 | Hand over to the consumers: the **`ecom` key** and the API base URL to the storefront; the **slug** to the admin console (staff log in at `/t/<slug>`); the **`admin` key** only to the tenant's own tooling, if any | TENANT | R | The `ecom` key goes in the storefront's configuration, never in code. |
 | 10 | Load the catalogue (categories, items, discounts, markets) | TENANT (console) or SCRIPT `seed_from_csv.py` | R to sell | |

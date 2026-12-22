@@ -61,6 +61,11 @@ with open(ENV_FILE, "w") as fh:
 def provision(*extra):
     """Run the script's main(); returns (exit code, stdout + stderr)."""
     out = io.StringIO()
+    extra = list(extra)
+    if "--tenant-id" in extra and "--settings" not in extra and "--name" in extra:
+        # every new tenant needs its own verified sender (customer mail never uses the shared one): give the test tenants one
+        verify_in_ses("orders@tests.test")
+        extra += ["--settings", settings_file({"email": {"sender": "orders@tests.test"}})]
     argv = ["--env-file", ENV_FILE, "--keys-dir", KEYS_DIR, "--yes", *extra]
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
         code = provision_tenant.main(argv)
@@ -109,13 +114,33 @@ def check_tables_required():
     print("PASS tables_required (nothing written before setup-db)")
 
 
+def verify_in_ses(address):
+    """Add an identity to (moto's) SES: moto treats an email identity as verified at once."""
+    import boto3
+    boto3.client("ses", region_name="ca-central-1").verify_email_identity(EmailAddress=address)
+
+
+def check_sender_rule():
+    from src.dao.tenant.tenant_slug_dao import TenantSlugDAO
+    """Customer mail never uses the shared sender: a tenant needs its own, SES-verified sender before anything is written."""
+    base = ("--tenant-id", "nosender", "--name", "No Sender Bakery", "--settings")
+    code, out = provision(*base, settings_file({"store": {"name": "No Sender Bakery"}}))
+    assert code == 1 and "email.sender is required" in out and TenantDAO.get("nosender") is None, out
+    code, out = provision(*base, settings_file({"email": {"sender": "orders@unverified.test"}}))
+    assert code == 1 and "not a verified SES identity" in out and "NotFound" in out and TenantDAO.get("nosender") is None, out
+    assert TenantSlugDAO.get("nosender") is None, "nothing written, not even the slug claim"
+    print("PASS sender_rule (no sender and an unverified sender are refused before any write)")
+
+
 def check_new_tenant():
-    path = settings_file({"store": {"name": "Alpha Test Bakery"}, "tax": {"rate": "0.15"}})
+    verify_in_ses("orders@alpha.test")
+    path = settings_file({"store": {"name": "Alpha Test Bakery"}, "tax": {"rate": "0.15"}, "email": {"sender": "orders@alpha.test"}})
     code, out = provision("--tenant-id", "alpha", "--name", "Alpha Test Bakery", "--settings", path)
     assert code == 0, out
     tenant = TenantDAO.get("alpha")
     assert tenant.name == "Alpha Test Bakery" and tenant.is_active and not tenant.legacy_token_secret
     assert tenant.settings.store.name == "Alpha Test Bakery"
+    assert tenant.settings.email.sender == "orders@alpha.test" and tenant.settings.email.sender_verified is True, "verified at creation"
 
     keys_file = os.path.join(KEYS_DIR, "test", "alpha.txt")
     assert stat.S_IMODE(os.stat(keys_file).st_mode) == 0o600
@@ -292,9 +317,11 @@ def check_tenants_file():
 
     store = {"store": {"name": "S", "email": "a@b.test", "phone": "+1-506-555-0100", "address": {
         "street_name": "1 St", "city": "Moncton", "state": "NB", "postal_code": "E1C 0A1", "country": "Canada",
-        "latitude": 46.09, "longitude": -64.78}}}
+        "latitude": 46.09, "longitude": -64.78}}, "email": {"sender": "orders@tests.test"}}
+    sender = {"email": {"sender": "orders@tests.test"}}
+    verify_in_ses("orders@tests.test")
     good = [{"tenant_id": "batcha", "name": "Batch A", "settings": store},
-            {"tenant_id": "batchb", "name": "Batch B", "slug": "batch-bee", "issue_keys": "admin"}]
+            {"tenant_id": "batchb", "name": "Batch B", "slug": "batch-bee", "issue_keys": "admin", "settings": sender}]
     # the whole file is checked before anything is written
     for bad, text in (([{"tenant_id": "batchc", "name": "C"}, {"tenant_id": "Bad Id", "name": "x"}], "Bad Id"),
                       ([{"tenant_id": "batchc", "name": "C"}, {"tenant_id": "batchc", "name": "C2"}], "given twice with different values"),
@@ -322,7 +349,7 @@ def check_tenants_file():
     code, out = provision("--tenants-file", write(good))
     assert code == 0 and out.count("already exists, skipped") == 2, out
     # one failure doesn't stop the rest, and the exit code says so
-    code, out = provision("--tenants-file", write([{"tenant_id": "batchd", "name": "D", "slug": "batch-bee"}, {"tenant_id": "batche", "name": "E"}]))
+    code, out = provision("--tenants-file", write([{"tenant_id": "batchd", "name": "D", "slug": "batch-bee", "settings": sender}, {"tenant_id": "batche", "name": "E", "settings": sender}]))
     assert code == 1 and TenantDAO.get("batche") is not None and TenantDAO.get("batchd") is None, out
     assert "1 of 2 tenant(s) ok, 1 failed" in out
     print("PASS --tenants-file (checked whole before any write, inline settings, per-tenant keys, existing skipped, one failure doesn't stop the rest)")
@@ -338,7 +365,9 @@ def check_several_files_and_given_keys():
     def key(scope, seed):
         return f"nk_{scope}_{seed * 43}"[: len(f"nk_{scope}_") + 43]
 
-    tenants = write("m-tenants.json", [{"tenant_id": "mfa", "name": "Multi A"}, {"tenant_id": "mfb", "name": "Multi B", "slug": "multi-bee"}])
+    verify_in_ses("orders@tests.test")
+    sender = {"email": {"sender": "orders@tests.test"}}
+    tenants = write("m-tenants.json", [{"tenant_id": "mfa", "name": "Multi A", "settings": sender}, {"tenant_id": "mfb", "name": "Multi B", "slug": "multi-bee", "settings": sender}])
     keys = write("m-keys.json", [{"tenant_id": "mfa", "keys": {"admin": key("admin", "a"), "ecom": key("ecom", "b")}},
                                  {"tenant_id": "mfb", "keys": {"admin": key("admin", "c")}}])
     users = write("m-users.json", [{"tenant_id": "mfa", "users": [{"username": "owner", "email": "o@mfa.test", "role": "ADMIN"}]}])
@@ -365,7 +394,7 @@ def check_several_files_and_given_keys():
     assert sorted(scopes_b) == ["admin", "ecom"], "mfb's ecom key was not given: generated"
     assert TenantDAO.get("mfb").slug == "multi-bee"
     # a given key that already exists in the environment is refused, never overwritten
-    taken = write("m-taken.json", [{"tenant_id": "mfc", "name": "Multi C", "keys": {"admin": key("admin", "a")}}])
+    taken = write("m-taken.json", [{"tenant_id": "mfc", "name": "Multi C", "settings": sender, "keys": {"admin": key("admin", "a")}}])
     code, out = provision("--tenants-file", taken)
     assert code == 1 and "already exists" in out, out
     assert http_status(key("admin", "a")) == 200, "mfa's key still works and still belongs to mfa"
@@ -375,6 +404,7 @@ def check_several_files_and_given_keys():
 if __name__ == "__main__":
     check_tables_required()
     DbSetup.setup_all_tables()
+    check_sender_rule()
     check_new_tenant()
     check_existing_tenant()
     check_refusals()

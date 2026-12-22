@@ -68,8 +68,11 @@ def users_of(tid):
 
 def main():
     DbSetup.setup_all_tables()
-    tenants = write("tenants.json", [{"tenant_id": "gamma", "name": "Gamma", "slug": "gamma-co"},
-                                     {"tenant_id": "delta", "name": "Delta"}])
+    import boto3
+    boto3.client("ses", region_name="ca-central-1").verify_email_identity(EmailAddress="orders@tests.test")   # every tenant needs a verified sender
+    sender = {"email": {"sender": "orders@tests.test"}}
+    tenants = write("tenants.json", [{"tenant_id": "gamma", "name": "Gamma", "slug": "gamma-co", "settings": sender},
+                                     {"tenant_id": "delta", "name": "Delta", "settings": sender}])
     keys = os.path.join(TMP, "tenants.key.json")
     given = "nk_admin_" + "g" * 40
     with open(keys, "w") as fh:
@@ -103,7 +106,7 @@ def main():
     print("PASS second run changes nothing")
 
     # no keys file given: the default location is used, created when keys are generated
-    other = write("other.json", [{"tenant_id": "omega", "name": "Omega"}])
+    other = write("other.json", [{"tenant_id": "omega", "name": "Omega", "settings": sender}])
     target = os.path.join(TMP, "made.key.json")
     code, out = run(other, extra=("--keys-file", target))
     assert code == 0 and os.path.isfile(target), out
@@ -116,7 +119,7 @@ def main():
     print("PASS nameless new tenant refused before any write")
 
     # two steps: --keys-only records keys with no environment file and writes nothing to AWS; the deploy run then uses them
-    two = write("two.json", [{"tenant_id": "sigma", "name": "Sigma"}])
+    two = write("two.json", [{"tenant_id": "sigma", "name": "Sigma", "settings": sender}])
     two_keys = os.path.join(TMP, "two.keys.json")
     out = io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):

@@ -8,18 +8,21 @@ from src.services import metrics, rate_limit
 from src.utils.tenant_context import get_current_tenant_or_none
 
 
-def resolve_sender():
+def resolve_sender(staff=False):
     """
     (From header, reply-to address) for the current tenant's emails.
 
-    - The tenant's own sender (`settings.email.sender`) when set. It must be marked
-      verified (`settings.email.sender_verified`, set only by
-      `scripts/tenant_settings.py verify-sender` after checking SES); an
-      unverified own sender fails rather than silently falling back, since
-      setting one is an explicit choice.
-    - Otherwise the shared platform sender (`SES_SHARED_SENDER`).
-    - Display name: the tenant's store name. Reply-to: its contact email, so
-      customer replies reach the tenant even through the shared sender.
+    `staff=True` (a staff sign-in email: OTP, password reset, set-password) always uses the platform's
+    shared sender (Nahoana's SES identity), whatever the tenant's own `email.sender` says: staff must be
+    able to sign in even when the tenant's own sender is unset, unverified or broken. Customer emails
+    (the rest of this docstring) follow the tenant's own sender.
+
+    - Customer mail: the tenant's own sender (`settings.email.sender`), which must be marked verified
+      (`settings.email.sender_verified`: set when `scripts/provision_tenant.py` created the tenant after checking
+      SES, or later by `scripts/tenant_settings.py verify-sender`). **Never the shared platform sender** (owner
+      rule, 2026-12-22): no own sender, or an unverified one, fails the send.
+    - Staff mail: always the shared platform sender (`SES_SHARED_SENDER`).
+    - Display name: the tenant's store name. Reply-to: its contact email.
 
     Never another tenant's sender: every value comes from the current
     tenant's settings or the platform config.
@@ -28,15 +31,16 @@ def resolve_sender():
         settings = current_settings()
         store_name = settings.store.name
         reply_to = settings.store.email
-        own = settings.email.sender
-        if own:
-            if not settings.email.sender_verified:
-                raise SenderUnavailableError(f"own sender {own!r} is not verified in SES")
-            address = own
-        else:
+        if staff:
             address = config.get("SES_SHARED_SENDER")
             if not address:
-                raise SenderUnavailableError("no own sender and SES_SHARED_SENDER is not configured")
+                raise SenderUnavailableError("SES_SHARED_SENDER is not configured (staff sign-in mail)")
+        else:
+            address = settings.email.sender
+            if not address:
+                raise SenderUnavailableError("the tenant has no email.sender: customer mail never uses the shared sender")
+            if not settings.email.sender_verified:
+                raise SenderUnavailableError(f"own sender {address!r} is not verified in SES")
     except TenantSettingsError as e:
         raise SenderUnavailableError(str(e))
     return formataddr((store_name, address), charset="utf-8"), reply_to
@@ -67,7 +71,7 @@ class EmailService:
             order or payment request that triggered the email is unaffected.
         """
         try:
-            source, reply_to = resolve_sender()
+            source, reply_to = resolve_sender(staff=staff)
         except SenderUnavailableError as e:
             tenant = get_current_tenant_or_none()
             self.logger.error(

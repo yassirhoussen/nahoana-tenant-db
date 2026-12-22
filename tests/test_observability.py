@@ -47,6 +47,7 @@ def base(name, limits=None):
                   "address": {"street_name": "1 Main St", "city": "Moncton", "state": "NB", "postal_code": "E1C 1A1",
                               "country": "Canada", "latitude": "46.0878", "longitude": "-64.7782"}},
         "tax": {"rate": "0.15"},
+        "email": {"sender": f"orders@{name.lower()}.test", "sender_verified": True},     # required: customer mail never uses the shared sender
     }
     if limits:
         s["limits"] = limits
@@ -72,6 +73,8 @@ def setup():
         KEYS[(tid, "ecom")], _ = TenantApiKeyDAO.issue(tid, "ecom", label="test")
     ses = boto3.client("ses", region_name="ca-central-1")
     ses.verify_email_identity(EmailAddress="noreply@platform.test")
+    for name in ("busy", "calm", "free", "legacy"):
+        ses.verify_email_identity(EmailAddress=f"orders@{name}.test")
 
 
 def get(path, key, headers=None):

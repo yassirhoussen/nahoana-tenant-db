@@ -22,5 +22,10 @@ def build():
                 desc="`features` lists the switches, among them `multi_category` and `shared_customization_groups` (both off unless the tenant has them on).",
                 tests=["pm.test(\"features carry the two sharing switches\", function () { const f = pm.response.json().data.features; pm.expect(f).to.have.property(\"multi_category\"); pm.expect(f).to.have.property(\"shared_customization_groups\"); });"]),
             req("Current workspace, admin key", "GET", "/api/tenants/current", expect=200),
+            req("Operating settings (VIEWER sees the business rules, ADMIN also email, urls, limits)", "GET", "/api/tenants/current/settings",
+                key="console_key", bearer=True, expect=200,
+                desc="`{config_version, settings}`. Never a secret. Below ADMIN, `email` is only `sender` and `sender_verified`. Refetch when `X-Tenant-Config-Version` changes."),
+            req("Operating settings, admin key (every section)", "GET", "/api/tenants/current/settings", expect=200),
+            req("Operating settings: storefront key (403)", "GET", "/api/tenants/current/settings", key="ecom_key", expect=403),
         ),
     )

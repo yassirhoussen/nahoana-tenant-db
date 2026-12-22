@@ -285,6 +285,11 @@ class ErrorCode:
     USERNAME_TAKEN = "USERNAME_TAKEN"
     PASSWORD_TOO_WEAK = "PASSWORD_TOO_WEAK"
     RATE_LIMITED = "RATE_LIMITED"
+    DUPLICATE_SEND = "DUPLICATE_SEND"              # the same invoice mail to the same recipient within a minute (409)
+    NO_BALANCE_DUE = "NO_BALANCE_DUE"              # a balance reminder for an invoice with nothing left to pay (409)
+    PARTIAL_PAYMENT_NOT_ALLOWED = "PARTIAL_PAYMENT_NOT_ALLOWED"  # a balance reminder for an order that is not on a partial-payment plan (409)
+    INVOICE_NOT_PAYABLE = "INVOICE_NOT_PAYABLE"    # the order or invoice is cancelled, refunded or credited (409)
+    EMAIL_SEND_FAILED = "EMAIL_SEND_FAILED"        # the mail could not be sent: nothing was delivered (502)
     OUTSIDE_DELIVERY_AREA = "OUTSIDE_DELIVERY_AREA"  # a delivery address farther than the tenant's max_distance_km
     OPERATOR_REQUIRED = "OPERATOR_REQUIRED"          # setup-db without X-Platform-Operator
     OPERATOR_FORBIDDEN = "OPERATOR_FORBIDDEN"        # a platform call whose bearer is not a Nahoana operator

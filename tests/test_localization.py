@@ -59,6 +59,7 @@ def base(name, tax, locale):
                               "postal_code": "E1C 1A1", "country": "Canada",
                               "latitude": "46.0878", "longitude": "-64.7782"}},
         "tax": tax,
+        "email": {"sender": f"orders@{name.lower()}.test"},     # required: customer mail never uses the shared sender
         "delivery": {"base_price": "6.00", "per_km_price": "0", "max_distance_km": "5000"},
         "locale": locale,
     }

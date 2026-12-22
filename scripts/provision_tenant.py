@@ -159,6 +159,28 @@ def write_branding(tenant, branding):
     print(f"Branding written ({', '.join(changed) or 'defaults'}).")
 
 
+def require_verified_sender(settings):
+    """
+    The owner rule (2026-12-22): customer mail never leaves from the shared platform sender, so a tenant is created only
+    with its own `email.sender`, already added to SES and verified. Nothing is written when it isn't. A verified sender is
+    recorded on the tenant (`sender_verified`) from day one.
+    """
+    from scripts.lib.ses_sender import sender_status
+
+    sender = settings.email.sender
+    if not sender:
+        raise ProvisionError("email.sender is required: customer mail never uses the shared platform sender.\n"
+                             "Add the tenant's sender address (or its domain) to SES and verify it, then put it in the "
+                             "settings file as email.sender (docs/HOWTO/HOWTO_CREATE_TENANT.md, step 0).")
+    statuses, verified = sender_status(sender)
+    if not verified:
+        raise ProvisionError(f"email.sender {sender!r} is not a verified SES identity "
+                             f"({', '.join(f'{i}: {s}' for i, s in statuses.items())}).\n"
+                             "Verify it in SES first; nothing was written.")
+    settings.email.sender_verified = True
+    print(f"Sender {sender} is verified in SES.")
+
+
 def load_settings(path):
     """The settings file as a TenantSettings, after the same checks as tenant_settings.py set."""
     from src.models.tenant.tenant_settings import CacheSettings, TenantSettings
@@ -348,6 +370,7 @@ def run(args):
     if TenantSlugDAO.get(slug) is not None:
         raise ProvisionError(f"Slug {slug!r} is already used by a tenant. Choose another with --slug.")
     confirm(args, f"create tenant {args.tenant_id!r} ({args.name}, slug {slug!r}) and issue {', '.join(scopes)} key(s)")
+    require_verified_sender(settings)
 
     tenant = Tenant(tenant_id=args.tenant_id, name=args.name, settings=settings, slug=slug)
     if not TenantSlugDAO.claim(slug, args.tenant_id):
@@ -372,8 +395,6 @@ def run(args):
         for e in required:
             print(f"      {e}")
         print(f"    {ts} set --file <json>")
-    if settings.email.sender:
-        print(f"  - {ts} verify-sender")
     print(f"  - {ts} validate")
     print(f"  - configure each consumer with its key from {path}")
 
