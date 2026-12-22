@@ -1117,6 +1117,8 @@ Never copy it into Sweet Vanilla's repos (`sw-admin-console`, `sw-shop-front-lam
 
 Also add a revision-history row (version, date, author, one-line summary) to the `## Revision History` table at the top of `API_CONTRACT.md` before copying.
 
+**"Update all documents" rule (owner, 2026-12-22).** When the owner asks to update or document all changes, update **every related document** (the contract and its notes, the spec/request docs under `docs/`, `DB_TEAM_QUESTIONS.md`, HOWTOs, `WORK_STATE.md`, `TODO.md`, this file, Postman) and **update each document's header for history**: the status line or revision/history table at the top gets the date and a one-to-two sentence synopsis of what changed, so a reader can tell from the header alone whether the document is current. A stale status line ("not deployed", an old contract version) counts as a missed update. Documents in other repos are only copied, never committed (see the Postman rule above).
+
 ## Documentation Sync Rule
 
 Whenever `API_CONTRACT.md` — or any other doc in this repo (this file, `TODO.md`, files under `docs/`) — is updated, **this file (`CLAUDE.md`) must be updated in the same change** if the update affects anything CLAUDE.md documents (endpoints, config, architecture, flows, conventions). Don't let CLAUDE.md drift out of sync with the docs it's meant to summarize.
