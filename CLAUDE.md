@@ -1032,6 +1032,10 @@ and `MAX_PAY_LINK_TTL_SECONDS` (default 30 days). Both endpoints check
 returning `500` if not — there's no app-startup validation hook in this
 codebase to fail earlier than that.
 
+### Test tenants (test function)
+
+`alpha-bakery` (America/Moncton: `partial_payment`, `inventory`, `store_credit` on), `beta-bakery` (America/Halifax: all three off), `e2e-bakery` / `e2e-clothing` (Moncton), `e2e-brewery` (America/Vancouver), operator tenant `nahoana` (SUPER_ADMIN `nahoana-ops`). Definitions: `deploy/tenants/tenants.json`, `deploy/tenants/e2e.json`. When running `provision_tenant.py` against a test environment, export the env file into the shell first (`set -a; . ./.env.test; set +a`) and pass `--yes`: the script imports `src` before it reads `--env-file`.
+
 ### Invoice Email Routes
 
 `POST /api/invoices/<id>/send` and `POST /api/invoices/<id>/send-balance-reminder` (MANAGER or above; never the storefront key) email the customer from staff action ([spec](docs/INVOICE_EMAIL_ROUTES_REQUEST.md), contract `V2-0.0.10`). Logic in `src/business_logic/customer/invoice_email_logic.py` (`InvoiceEmailLogic`), templates in `src/email_template/invoice_email.py` (`Language`, so French/English per `locale.locales`). They are **customer mail**: counted against `limits.emails_per_day` (`429`), sent from the tenant's own verified sender (never the shared one), no `email.send_*` switch. Same invoice + recipient within a minute is `409 DUPLICATE_SEND` (`AuthAttemptDAO.hit`; a failed send calls `AuthAttemptDAO.release` so the retry is allowed). Sending mints a fresh link (order-view `pay` scope for `/send`, `PayLinkLogic.mint` for the reminder), which retires the earlier one. The reminder needs feature `partial_payment`; refusals `NO_BALANCE_DUE`, `PARTIAL_PAYMENT_NOT_ALLOWED`, `INVOICE_NOT_PAYABLE` (409), amount rules via `PaymentIntent.rule_violation` (422). A failed send is `502 EMAIL_SEND_FAILED`. Audit: `invoice_emailed`, `balance_reminder_sent`. The pay-balance URL has no console `sig`. Offline check: `python3 tests/test_invoice_email.py`.

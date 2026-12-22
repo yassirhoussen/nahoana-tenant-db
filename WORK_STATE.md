@@ -14,6 +14,11 @@ deployed to prod. The full suite is `for t in tests/test_*.py` with the scratchp
 
 ## Session log
 
+### 2026-12-22: test-tenant setup for the console (DB_TEAM_QUESTIONS question 10)
+- Done on `test-nahoana-tenant-db`: alpha `partial_payment`/`inventory`/`store_credit` on, beta all three off (D11; `deploy/tenants/tenants.json` agrees); `e2e-brewery` in `America/Vancouver` (`deploy/tenants/e2e.json`, `scripts/e2e/tenants.py` `timezone=`); operator tenant `nahoana` created with SUPER_ADMIN `nahoana-ops` (`ya.nahoana+ops@gmail.com`; its login code needs a deliverable address in SES sandbox).
+- Not done: Helcim gateway on alpha (needs a sandbox token in SSM from the account holder; the DB never reads gateway tokens).
+- Gotcha: `provision_tenant.py --env-file` imports `src` before loading the file, so it hits local DynamoDB; run it as `(set -a; . ./.env.test; set +a; python3 scripts/provision_tenant.py --env-file .env.test ... --yes)`. `tenant_users.py` takes `--yes` before the subcommand.
+
 ### 2026-12-22: staff-sent invoice mail (`docs/INVOICE_EMAIL_ROUTES_REQUEST.md`)
 - Built, not deployed, not committed: `POST /api/invoices/<id>/send` and `/send-balance-reminder` (MANAGER), contract `V2-0.0.10` (copied to `nahoana-tenant-admin`), Postman `invoices` regenerated, `tests/test_invoice_email.py`. Customer mail: `limits.emails_per_day`, own verified sender, `409 DUPLICATE_SEND`, fresh link retires the earlier one.
 - Open: tell the storefront team `/pay-balance/<invoice_id>?amount=&exp=&plt=` has no console `sig`; the console modal must warn that earlier links stop working.
