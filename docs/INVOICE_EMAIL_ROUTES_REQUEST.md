@@ -1,5 +1,13 @@
 # Invoice and balance-reminder email routes (request to the DB team)
 
+**Status: built and deployed to `test-nahoana-tenant-db` (2026-12-22); prod not deployed. Contract `V2-0.0.10`.** The proposal below is the console's original text; where the owner decided otherwise the "Decisions" table and the "Implementation" section win. Not yet exercised with a real send on test.
+
+| Date | Change |
+|---|---|
+| 2026-12-21 | Raised by the console; contract reviewed `V2-0.0.8`. |
+| 2026-12-22 | DB response and owner decisions (customer cap, own verified sender, `409 DUPLICATE_SEND`, link retires the earlier one, no `email.send_*` switch). `V2-0.0.9`: VIEWER and MANAGER read `email.sender`. |
+| 2026-12-22 | Both routes built, tested offline (`tests/test_invoice_email.py`), contract `V2-0.0.10`, Postman folder "4b", deployed to the test function. "Implementation" section added for the console team. Questions 1 to 4 answered; Interim and Acceptance updated. |
+
 Raised 2026-12-21 by the shared admin console (`nahoana-tenant-admin`). Contract reviewed: `API_CONTRACT_V2.md` V2-0.0.8. Decision D7 (owner): the DB owns staff-sent invoice mail. You offered `POST /api/invoices/<id>/send`; this is the write scope we ask for.
 
 ## Why
@@ -48,6 +56,8 @@ Both routes should be idempotent per minute for the same invoice and recipient (
 - Remove `mailer.sendInvoice`, `mailer.sendBalanceReminder`, `src/services/payLink.js` and `PAY_LINK_URL_SIGNING_SECRET`.
 
 ## Interim
+
+**Superseded 2026-12-22: the routes exist on the test function (not on prod).** The text below is only for a console that has not switched yet; the shared sender is no longer an option for customer mail.
 
 Until these routes exist, the console keeps sending through its own SES, applying your sender rule (`sender_verified` or the shared sender). That needs the console to read `email.sender`, which is ADMIN only on `GET /api/tenants/current/settings`; see the question below.
 
@@ -119,16 +129,16 @@ Both routes are built and tested offline; they reach the test function when the 
 
 **Code.** `InvoiceEmailLogic` (`src/business_logic/customer/invoice_email_logic.py`), templates `src/email_template/invoice_email.py`, handlers in `src/handlers/crud/invoice_management.py`, duplicate guard `AuthAttemptDAO.hit` / `release`, tests `tests/test_invoice_email.py` (success, receipt, no link, duplicate, cap, sender unverified, roles, storefront key, isolation), Postman folder "4b" in the invoices collection.
 
-## Questions
+## Questions (all answered, 2026-12-22)
 
-1. Which `email.send_*` switch, if any, governs these two mails?
-2. `email` settings are ADMIN only, but MANAGER sends these mails. Not an issue once the DB sends them. For the interim, may a MANAGER read `email.sender` and `email.sender_verified` (not the groups)?
-3. Template language: do you render by `locale.locales[0]`? We only ship English now.
-4. Estimated size, and a date for the test function.
+1. Which `email.send_*` switch, if any, governs these two mails? **None** (decision 5).
+2. `email` settings are ADMIN only, but MANAGER sends these mails. Not an issue once the DB sends them. For the interim, may a MANAGER read `email.sender` and `email.sender_verified` (not the groups)? **Yes**, `V2-0.0.9`.
+3. Template language: do you render by `locale.locales[0]`? We only ship English now. **No:** all of `locale.locales`, in order (French and English exist).
+4. Estimated size, and a date for the test function. **Done 2026-12-22** (about 3 to 4 working days as estimated; deployed to the test function the same day).
 
-## Acceptance
+## Acceptance (met offline by `tests/test_invoice_email.py` on 2026-12-22; a real send on test is still to do)
 
-- A MANAGER on tenant A sends an invoice and a reminder; the mail comes From tenant A's sender (or the shared sender when unverified), with A's logo and footer; tenant B is unaffected.
+- A MANAGER on tenant A sends an invoice and a reminder; the mail comes From tenant A's own verified sender (never the shared sender: an unverified or missing sender is `502 EMAIL_SEND_FAILED`), with A's logo and footer; tenant B is unaffected.
 - A VIEWER gets `403 ROLE_FORBIDDEN`; a suspended tenant gets `403 TENANT_READ_ONLY`; over the daily cap gets `429`.
 - A `Paid` invoice mail reads as a receipt with its payments; a `Cancelled` invoice carries no pay link.
 - The contract (`build_contract.py`, version bumped) lists both routes and their audit events.
