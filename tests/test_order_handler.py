@@ -419,6 +419,28 @@ def check_market_id():
     print("PASS market_id: stored, validated, returned, list filter")
 
 
+def check_list_index_paths():
+    """The list reads the narrowest index slice (client, status, created range) and gives the same answer as the scan."""
+    from unittest import mock as umock
+    from botocore.exceptions import ClientError
+    A = KEYS["a"]
+    cid, other = seed_client("a", "Ina", "Slice"), seed_client("a", "Ora", "Slice")
+    item = seed_item("a", "4.00", "Roll")
+    mine = new_order(A, cid, item)[0]
+    theirs = new_order(A, other, item)[0]
+    ids = lambda url: {o["order_id"] for o in call("GET", url, A)[1]["data"]}
+    today = date.today().isoformat()
+    assert ids(f"/api/orders/list?client_id={cid}") == {mine}, "client slice"
+    assert {mine, theirs} <= ids("/api/orders/list?status=Draft") | ids("/api/orders/list?status=Placed") | ids("/api/orders/list"), "status slice"
+    assert {mine, theirs} <= ids(f"/api/orders/list?from={today}&to={today}&limit=100"), "created range includes the whole last day"
+    assert ids("/api/orders/list?from=2000-01-01&to=2000-01-02") == set(), "created range excludes others"
+    missing = ClientError({"Error": {"Code": "ValidationException", "Message": "no such index"}}, "Query")
+    with umock.patch("src.core.base_dao.query_index_range", side_effect=missing), umock.patch("src.core.base_dao.query_by_gsi", side_effect=missing):
+        assert ids(f"/api/orders/list?client_id={cid}") == {mine}, "missing ClientIdIndex falls back"
+        assert {mine, theirs} <= ids(f"/api/orders/list?from={today}&to={today}&limit=100"), "missing CreatedAtIndex falls back"
+    print("PASS list index paths: client, created range, missing-index fallback")
+
+
 def check_delivery_date_index():
     """DeliveryDateIndex: a range Query over one tenant's orders, same set as the list filter, scan fallback."""
     from unittest import mock as umock
@@ -440,7 +462,7 @@ def check_delivery_date_index():
     url = "/api/orders/list?q=index&delivery_date_from=2031-03-01&delivery_date_to=2031-03-31"
     assert {o["order_id"] for o in call("GET", url, A)[1]["data"]} == {ids["2031-03-01"], ids["2031-03-15"]}
     missing = ClientError({"Error": {"Code": "ValidationException", "Message": "The table does not have the specified index"}}, "Query")
-    with umock.patch.object(OrderDAO, "find_by_delivery_date_range", side_effect=missing):
+    with umock.patch("src.core.base_dao.query_index_range", side_effect=missing):
         status, body = call("GET", url, A)
     assert status == 200 and {o["order_id"] for o in body["data"]} == {ids["2031-03-01"], ids["2031-03-15"]}, "scan fallback"
     print("PASS DeliveryDateIndex range query, tenant isolation, list filter, missing-index fallback")
@@ -500,5 +522,6 @@ if __name__ == "__main__":
     check_feature_gates_on_payload()
     check_lists_and_isolation()
     check_delivery_date_index()
+    check_list_index_paths()
     check_market_id()
     print("\nAll order handler checks passed.")

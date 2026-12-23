@@ -12,8 +12,13 @@ class OrderDAO(BaseDAO):
         a Query, not a scan. Same string comparison as the list filter, so the result is the same set.
         """
         cls.require_tenant_id()
-        from src.services.dynamodb_service import query_index_range
-        return query_index_range(cls.model_cls, "DeliveryDateIndex", low, high)
+        return cls.lookup_by_index_range("DeliveryDateIndex", low, high)
+
+    @classmethod
+    def find_by_created_range(cls, low=None, high=None):
+        """Orders created between two ISO strings, by CreatedAtIndex (a Query). The caller filters again for an exact day boundary."""
+        cls.require_tenant_id()
+        return cls.lookup_by_index_range("CreatedAtIndex", low, high)
 
     @classmethod
     def save(cls, obj):

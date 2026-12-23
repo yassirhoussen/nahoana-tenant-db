@@ -296,7 +296,7 @@ class ItemHandler(BaseHandler):
             category_id = value
             found = self.find_by(field, value, exact)
             if not found and CategoryDAO.get({"category_id": value}) is None:   # the console also passes a category NAME here
-                category = CategoryDAO.find_by_attribute("name", value)
+                category = CategoryDAO.lookup_by_index("NameIndex", "name", value)
                 if not category:
                     raise NotFound("Category not found")
                 category_id = category[0].category_id

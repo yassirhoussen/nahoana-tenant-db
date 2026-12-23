@@ -78,12 +78,12 @@ class ClientLogic(BaseLogic):
             secondaries.append({
                 "client": secondary.to_dict(), "match_reason": reason or "none", "safe_to_merge": reason is not None,
                 "order_count": len(OrderDAO.get_by_secondary_key("ClientIdIndex", "client_id", sid) or []),
-                "invoice_count": len(InvoiceDAO.find_by_attribute("client_id", sid) or []),
+                "invoice_count": len(InvoiceDAO.lookup_by_index("ClientIdIndex", "client_id", sid) or []),
             })
         return {
             "primary": primary.to_dict(),
             "primary_order_count": len(OrderDAO.get_by_secondary_key("ClientIdIndex", "client_id", primary_id) or []),
-            "primary_invoice_count": len(InvoiceDAO.find_by_attribute("client_id", primary_id) or []),
+            "primary_invoice_count": len(InvoiceDAO.lookup_by_index("ClientIdIndex", "client_id", primary_id) or []),
             "secondaries": secondaries, "all_safe": all_safe,
         }
 
@@ -109,7 +109,7 @@ class ClientLogic(BaseLogic):
             for secondary in secondaries:
                 sid = secondary.client_id
                 orders = OrderDAO.get_by_secondary_key("ClientIdIndex", "client_id", sid) or []
-                invoices = InvoiceDAO.find_by_attribute("client_id", sid) or []
+                invoices = InvoiceDAO.lookup_by_index("ClientIdIndex", "client_id", sid) or []
                 # Payments by order (old records predate Payment.client_id), then those with a client_id and no linked order.
                 payments, seen = [], set()
                 for order in orders:

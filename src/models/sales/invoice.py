@@ -151,7 +151,8 @@ class Invoice(BaseModel):
         {'AttributeName': 'order_id', 'AttributeType': 'S'},
         {'AttributeName': 'status', 'AttributeType': 'S'},
         {'AttributeName': 'invoice_number', 'AttributeType': 'S'},
-        {'AttributeName': 'refund_payment_id', 'AttributeType': 'S'}
+        {'AttributeName': 'refund_payment_id', 'AttributeType': 'S'},
+        {'AttributeName': 'client_id', 'AttributeType': 'S'},
     ]
     global_secondary_indexes = [
         {
@@ -180,6 +181,16 @@ class Invoice(BaseModel):
         {
             'IndexName': 'InvoiceNumberIndex',
             'KeySchema': [{'AttributeName': 'invoice_number', 'KeyType': 'HASH'}],
+            'Projection': {'ProjectionType': 'ALL'},
+            'ProvisionedThroughput': {
+                'ReadCapacityUnits': 1,
+                'WriteCapacityUnits': 1
+            }
+        },
+        {
+            # The invoices of one client (client merge and preview). Run scripts/add_gsi.py once per environment.
+            'IndexName': 'ClientIdIndex',
+            'KeySchema': [{'AttributeName': 'client_id', 'KeyType': 'HASH'}],
             'Projection': {'ProjectionType': 'ALL'},
             'ProvisionedThroughput': {
                 'ReadCapacityUnits': 1,

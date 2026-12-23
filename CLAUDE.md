@@ -259,7 +259,7 @@ Platform config only, from environment variables. **Business values (store, tax,
 | Variable | Default | Purpose |
 |---|---|---|
 | `DYNAMODB_HOST` | `http://localhost:8000` | DynamoDB endpoint for non-production runs. `config.py` reads `DYNAMODB_HOST`, falling back to the legacy lowercase `host`. |
-| `ANALYTICS_CACHE_TTL_SECONDS` | `60` | Seconds a `GET /api/stats/...` result is kept per tenant in a warm container (`src/handlers/flow/analytics.py`); `0` turns it off. A figure can be up to this old, and other containers keep their own copy. |
+| `ANALYTICS_CACHE_TTL_SECONDS` | `900` | Seconds a `GET /api/stats/...` result is kept per tenant in a warm container (`src/handlers/flow/analytics.py`); default 15 minutes because reports are not real-time (owner, 2026-12-22); `0` turns it off. A figure can be up to this old, and other containers keep their own copy. |
 | `X_API_KEY_CONSOLE` | _(none)_ | The shared admin console's key. On its own reaches only the public auth routes; every other call also needs a staff `Authorization: Bearer` token (see "Staff authentication"). Unset means no console access. Never given to a storefront or tenant script. |
 | `STAFF_*` (`STAFF_SESSION_MINUTES` 30, `STAFF_REFRESH_THRESHOLD_MINUTES` 10, `STAFF_ABSOLUTE_MAX_MINUTES` 240, `STAFF_CHALLENGE_MINUTES` 5, `STAFF_OTP_MAX_ATTEMPTS` 5, `STAFF_OTP_MAX_RESENDS` 3, `STAFF_LOGIN_MAX_FAILURES` 5, `STAFF_LOGIN_WINDOW_MINUTES` 15, `STAFF_LOGIN_LOCK_MINUTES` 15, `STAFF_IP_LIMIT` 50, `STAFF_IP_WINDOW_MINUTES` 15, `STAFF_RESET_LIMIT` 5, `STAFF_RESET_CODE_MINUTES` 30, `STAFF_RESET_CODE_MAX_FAILURES` 5, `STAFF_FORGOT_MIN_SECONDS` 1.0, `AUDIT_RETENTION_DAYS` 400, `AUDIT_MAX_WINDOW_DAYS` 30, `AUDIT_EXPORT_MAX_ROWS` 50000, `STAFF_PASSWORD_MIN_LENGTH` 12, `STAFF_PASSWORD_MAX_LENGTH` 128, `STAFF_SET_PASSWORD_LINK_MINUTES` 1440) | as listed | Staff session, lockout, rate-limit and password-rule numbers, grouped in `config["STAFF_AUTH"]`. |
 | `X_API_KEY_PLATFORM` | _(none)_ | Platform key — reaches only `/api/platform/*` (e.g. `POST /api/platform/setup-db`), and every call must also send `X-Platform-Operator: <name>`. Unset means no platform access. Tenant keys are not env vars: they live hashed in `TenantApiKeys`. |
@@ -457,6 +457,10 @@ scope and the two endpoints it unlocks).
   the order it points to, regardless of its scope.
 - `ORDER_LINK_TOKEN_SECRET` (no default, fails `500` if unset) and
   `MAX_ORDER_LINK_TTL_SECONDS` (default 7 days) — see Configuration table.
+
+### Read paths: indexes before scans (2026-12-22, branch `perf/dynamodb-reads`)
+
+A tenant table's "scan" is a Query on the tenant's whole partition: still every record billed and deserialized. Prefer an index. `BaseDAO.lookup_by_index(index, attr, value)` and `lookup_by_index_range(index, low, high)` Query it and, if the index is not on the live table yet (`ValidationException`), log `[missing_index]` and fall back to the filtered read, so code can be deployed before `scripts/add_gsi.py` runs (do run it, once per environment: `--model Order --index CreatedAtIndex`, `--model Invoice --index ClientIdIndex`). The orders list (`OrderHandler._candidates`) reads the narrowest slice: `?client_id` (`ClientIdIndex`), delivery-date range (`DeliveryDateIndex`), `?from`/`?to` (`CreatedAtIndex`), `?status` (`StatusIndex`), else the whole list; every filter is applied again to the slice. Also: order pricing loads discounts with `DiscountDAO.batch_get` (primary key), the category-by-name fallback uses `NameIndex`, client merge counts/moves invoices through `Invoice.ClientIdIndex`, stale-draft release reads `Orders.StatusIndex`, `low_stock` reads the cached item list. Not done: client email/phone index (email is matched case-insensitively and stored as typed), analytics rollups, `ProjectionExpression`.
 
 ### Order & Invoice Numbers
 

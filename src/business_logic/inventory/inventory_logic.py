@@ -131,7 +131,7 @@ class InventoryLogic(BaseLogic):
     def low_stock(cls) -> list:
         """Every tracked option with a threshold whose count is at or below it."""
         out = []
-        for item in ItemDAO.scan():
+        for item in ItemDAO.scan_cached():
             if item.status == "deleted":
                 continue
             for option in item.options:

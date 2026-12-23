@@ -18,7 +18,6 @@ What changes for a caller:
 """
 import logging
 
-from botocore.exceptions import ClientError
 
 from quart import request
 
@@ -155,22 +154,26 @@ class OrderHandler(BaseHandler):
         return await ok(data, "Orders retrieved", pagination=build_pagination(query.limit, query.cursor, next_cursor))
 
 
-    def _due_candidates(self, due_from, due_to):
+    def _candidates(self, query, start, end, due_from, due_to):
         """
-        The orders the list filters. With a delivery-date range and no cached whole list to filter in memory,
-        read only that range through DeliveryDateIndex instead of scanning every order. A table that does not
-        have the index yet (scripts/add_gsi.py not run) falls back to the scan.
+        The orders the list filters (every filter is applied again to them, so this only has to return a superset).
+        With a cached whole list there is nothing to save. Otherwise read the narrowest slice an index gives, and only
+        scan when no filter has one: ?client_id (ClientIdIndex), ?status (StatusIndex), a delivery-date range
+        (DeliveryDateIndex), a created-date range (CreatedAtIndex). A missing index falls back to the scan
+        (BaseDAO.lookup_by_index*; run scripts/add_gsi.py).
         """
-        if not (due_from or due_to) or self._cached_list() is not None:
+        if self._cached_list() is not None:
             return self.records()
-        try:
+        client_id, status = query.filters.get("client_id"), query.filters.get("status")
+        if client_id:
+            return OrderDAO.lookup_by_index("ClientIdIndex", "client_id", client_id)
+        if due_from or due_to:
             return OrderDAO.find_by_delivery_date_range(due_from, due_to)
-        except ClientError as e:
-            if e.response.get("Error", {}).get("Code") != "ValidationException":
-                raise
-            logger.warning("[missing_index] DeliveryDateIndex is not on %s: scanning (run scripts/add_gsi.py)",
-                           Order.get_table_name())
-            return self.records()
+        if start or end:
+            return OrderDAO.find_by_created_range(start, (end + "\uffff") if end else None)
+        if status:
+            return OrderDAO.lookup_by_index("StatusIndex", "status", status)
+        return self.records()
 
     async def list_records(self, query):
         start, end = iso_date_arg("from"), iso_date_arg("to")
@@ -186,7 +189,7 @@ class OrderHandler(BaseHandler):
             how = (o.delivery_method or "").lower()
             return not method or (how.startswith("pickup") if method == "pickup" else how == method)
 
-        records = [o for o in self._due_candidates(due_from, due_to) if keep(o)]
+        records = [o for o in self._candidates(query, start, end, due_from, due_to) if keep(o)]
         if query.q:                                          # the id or number (the standard search) or the client's name
             names = OrderService.client_names(records)
             wanted, query.q = query.q, ""

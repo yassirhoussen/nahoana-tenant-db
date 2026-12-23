@@ -110,6 +110,8 @@ applies them (`deploy/iam/README.md`).
   (`aws dynamodb update-continuous-backups --table-name <t> --point-in-time-recovery-specification PointInTimeRecoveryEnabled=true`).
   **Needed.** Phase 7 is meant to automate this; until then it is manual.
 - **Deletion protection**: recommended on every `nh_*` table (`update-table --deletion-protection-enabled`).
+- **Indexes added after the first release** (branch `perf/dynamodb-reads`, 2026-12-22): a table created by a newer `setup-db` has them; a table that already exists needs `python3 scripts/add_gsi.py --env-file <file> --model Order --index CreatedAtIndex` and `--model Invoice --index ClientIdIndex` (once per environment, before or after the deploy: the code falls back to a filtered read and logs `[missing_index]` until they are ACTIVE). Orders also use `StatusIndex`, `ClientIdIndex`, `DeliveryDateIndex`, which already exist.
+- **`ANALYTICS_CACHE_TTL_SECONDS`** defaults to 900 (reports are at most 15 minutes old); set `0` for fresh figures.
 - Nothing to do for Sweet Vanilla's tables: they are unprefixed and unreachable from this backend (the prefix guard
   and the role's `nh_*` resource scope).
 - Existing users: none on prod, so **do not run** `scripts/backfill_user_claims.py` (it is only for environments that

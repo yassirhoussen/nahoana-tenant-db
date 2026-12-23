@@ -168,6 +168,7 @@ class Order(BaseModel):
         {"AttributeName": "order_number", "AttributeType": "S"},
         {"AttributeName": "status", "AttributeType": "S"},
         {"AttributeName": "delivery_date", "AttributeType": "S"},
+        {"AttributeName": "created_at", "AttributeType": "S"},
     ]
     global_secondary_indexes = [
         {
@@ -194,6 +195,14 @@ class Order(BaseModel):
             # An order without a delivery_date is not in the index, which matches the filter (it never matches a range).
             "IndexName": "DeliveryDateIndex",
             "KeySchema": [{"AttributeName": "delivery_date", "KeyType": "HASH"}],
+            "Projection": {"ProjectionType": "ALL"},
+            "ProvisionedThroughput": {"ReadCapacityUnits": 1, "WriteCapacityUnits": 1},
+        },
+        {
+            # Orders created in a date range (the list's from / to filter, the dashboard windows). Physically
+            # tenant_id + created_at, so a range is one Query on one tenant. Run scripts/add_gsi.py once per environment.
+            "IndexName": "CreatedAtIndex",
+            "KeySchema": [{"AttributeName": "created_at", "KeyType": "HASH"}],
             "Projection": {"ProjectionType": "ALL"},
             "ProvisionedThroughput": {"ReadCapacityUnits": 1, "WriteCapacityUnits": 1},
         },

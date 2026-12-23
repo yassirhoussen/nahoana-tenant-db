@@ -32,11 +32,11 @@ from src.business_logic.reporting.analytics_logic import AnalyticsLogic
 
 analytics = NhBlueprint("analytics", __name__)
 
-# Report results are kept per tenant for ANALYTICS_CACHE_TTL_SECONDS (default 60, 0 = off): every report reads whole
-# tables, and a figure a minute old is fine for a dashboard. Keyed by route, query string and (for the dashboard) the
+# Report results are kept per tenant for ANALYTICS_CACHE_TTL_SECONDS (default 900 = 15 minutes, 0 = off): every report reads whole
+# tables, and the reports are not real-time (owner, 2026-12-22). Keyed by route, query string and (for the dashboard) the
 # role's view; the tenant is the cache owner, so one tenant's figures are never served to another. Other warm
 # containers keep their own copy, so a figure can be up to the TTL old anywhere.
-_reports = TTLCache(default_ttl=60, max_entries=500, max_per_owner=100)
+_reports = TTLCache(default_ttl=900, max_entries=500, max_per_owner=100)
 
 
 def _report(compute):

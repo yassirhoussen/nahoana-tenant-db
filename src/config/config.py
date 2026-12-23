@@ -119,6 +119,8 @@ def _load_ecom_allowed_routes():
     return {r for r in routes if not ecom_route_never_allowed(*r)}
 
 
+_DEFAULT_ANALYTICS_TTL = 900   # seconds a /api/stats result is kept: 15 minutes, reports are not real-time (owner, 2026-12-22)
+
 config = {
     "DYNAMODB_HOST": os.environ.get("DYNAMODB_HOST") or os.environ.get("host") or "http://localhost:8000",
     "ENVIRONMENT": os.getenv("ENVIRONMENT", "development"),
@@ -181,7 +183,7 @@ config = {
     # MAX_ENTRIES bounds the whole cache; MAX_ENTRIES_PER_OWNER bounds one
     # tenant (or the platform tables), so one tenant can't evict the others.
     # Seconds a report result (GET /api/stats/...) is kept per tenant in a warm container; 0 turns it off.
-    "ANALYTICS_CACHE_TTL_SECONDS": int(os.getenv("ANALYTICS_CACHE_TTL_SECONDS", 60)),
+    "ANALYTICS_CACHE_TTL_SECONDS": int(os.getenv("ANALYTICS_CACHE_TTL_SECONDS", _DEFAULT_ANALYTICS_TTL)),
     "CACHE": {
         "TTL_SECONDS": int(os.getenv("CACHE_TTL_SECONDS", 60)),
         "MAX_ENTRIES": int(os.getenv("CACHE_MAX_ENTRIES", 5000)),
