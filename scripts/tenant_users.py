@@ -15,6 +15,17 @@ can log in yet), so an operator does it here:
 
     python3 scripts/tenant_users.py --env-file .env.test --tenant-id alpha list
 
+    # change one user's email (same rules as the console: unique in the tenant, case ignored;
+    # the user's sessions are not touched)
+    python3 scripts/tenant_users.py --env-file .env.test --tenant-id alpha update-email \\
+        --username owner --email new-owner@alpha.example
+
+    # set one user's password. Asked twice on the terminal (hidden); never a command-line
+    # argument, so it stays out of shell history. With no terminal, read from the env var
+    # NAHOANA_NEW_PASSWORD. Same password rules as the console; ends the user's sessions,
+    # clears a lockout and any pending reset code.
+    python3 scripts/tenant_users.py --env-file .env.test --tenant-id alpha update-password --username owner
+
     # every tenant's users from tenant file(s): one file, or several (entries for a tenant are merged).
     # Tenants must already exist (provision_tenant.py); a user that already exists is skipped.
     python3 scripts/tenant_users.py --env-file .env.test from-files deploy/tenants/tenants.users.json
@@ -63,11 +74,16 @@ def parse_args(argv=None):
     create.add_argument("--mfa", help="email or none (SUPER_ADMIN always needs a code)")
     create.add_argument("--send-email", action="store_true", help="also email the set-password link")
     sub.add_parser("list", help="list the tenant's users")
+    upd_email = sub.add_parser("update-email", help="change one user's email")
+    upd_email.add_argument("--username", required=True)
+    upd_email.add_argument("--email", required=True, help="the new email")
+    upd_pw = sub.add_parser("update-password", help="set one user's password (asked on the terminal, never an argument)")
+    upd_pw.add_argument("--username", required=True)
     files = sub.add_parser("from-files", help="create the users listed in tenant file(s), for every tenant in them")
     files.add_argument("files", nargs="+", metavar="FILE", help="tenant JSON file(s); only their `users` are used")
     args = parser.parse_args(argv)
     if args.command != "from-files" and not args.tenant_id:
-        parser.error("--tenant-id is required for create and list")
+        parser.error("--tenant-id is required for create, list, update-email and update-password")
     if args.command == "from-files" and args.tenant_id:
         parser.error("from-files takes its tenants from the files: don't pass --tenant-id")
     return args
@@ -225,13 +241,86 @@ def run_list(args):
     print(f"{len(users)} user(s) in tenant {args.tenant_id!r}.")
 
 
+def user_or_refuse(username):
+    """The tenant's non-deleted user with this username (call inside tenant_scope)."""
+    user = UserLogic.user_by_username(username)
+    if user is None:
+        raise UsersError(f"No user {username!r} in this tenant.")
+    return user
+
+
+def run_update_email(args):
+    from src.exceptions import UserRuleError
+    from src.utils.tenant_context import tenant_scope
+
+    from src.core.model_helpers.validators import is_valid_email
+
+    if not is_valid_email(args.email.strip()):
+        raise UsersError(f"{args.email!r} is not a valid email address.")
+    tenant = tenant_or_refuse(args.tenant_id)
+    with tenant_scope(tenant):
+        user = user_or_refuse(args.username)
+        confirm(args, f"change the email of {user.username!r} from <{user.email}> to <{args.email.strip().lower()}> "
+                      f"in tenant {args.tenant_id!r}")
+        try:
+            UserLogic.apply_update(user, {"email": args.email}, actor=None)
+        except UserRuleError as e:
+            raise UsersError(f"{e.message}" + (f" ({e.error_code})" if e.error_code else "")) from e
+    print(f"Email of {user.username!r} ({user.user_id}) is now {user.email}.")
+
+
+def read_new_password():
+    """Twice on the terminal (hidden), or NAHOANA_NEW_PASSWORD when there is no terminal. Never argv."""
+    if sys.stdin.isatty():
+        import getpass
+
+        first = getpass.getpass("New password: ")
+        if getpass.getpass("Repeat it: ") != first:
+            raise UsersError("The two passwords differ: nothing written.")
+        return first
+    value = os.environ.get("NAHOANA_NEW_PASSWORD")
+    if not value:
+        raise UsersError("No terminal to ask on: set the env var NAHOANA_NEW_PASSWORD.")
+    return value
+
+
+def run_update_password(args):
+    from werkzeug.security import generate_password_hash
+
+    from src.business_logic.tenant.auth_logic import AuthLogic
+    from src.core.security.password_rules import check_password
+    from src.dao.tenant.staff_session_dao import StaffSessionDAO
+    from src.dao.tenant.user_dao import UserDAO
+    from src.services import audit
+    from src.services.audit import AuditType
+    from src.utils.tenant_context import tenant_scope
+
+    tenant = tenant_or_refuse(args.tenant_id)
+    with tenant_scope(tenant):
+        user = user_or_refuse(args.username)
+        confirm(args, f"set a new password for {user.username!r} <{user.email}> in tenant {args.tenant_id!r}")
+        password = read_new_password()
+        reasons = check_password(password, user.username, user.email)
+        if reasons:
+            raise UsersError("The password breaks the rules: " + ", ".join(reasons))
+        user.password_hash = generate_password_hash(password)
+        user.clear_reset_code()
+        user.clear_otp()
+        event = audit.build(AuditType.PASSWORD_CHANGED, actor=None, target_type="user", target_id=user.user_id)
+        UserDAO.save_with(user, audit.op(event))
+        AuthLogic.reset_login_failures(user)
+        StaffSessionDAO.revoke_all_for_user(user.tenant_id, user.user_id)
+    print(f"Password of {user.username!r} ({user.user_id}) changed; its sessions are ended and any lockout cleared.")
+
+
 def main(argv=None):
     args = parse_args(argv)
     try:
         load_env(args.env_file)
         if args.command == "from-files":
             return 1 if run_from_files(args) else 0
-        {"create": run_create, "list": run_list}[args.command](args)
+        {"create": run_create, "list": run_list, "update-email": run_update_email,
+         "update-password": run_update_password}[args.command](args)
     except UsersError as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 1

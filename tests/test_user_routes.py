@@ -279,6 +279,13 @@ def check_password_flows():
     assert len(FakeEmail.sent) == sent_before + 1, "nothing sent for an unknown username"
     assert known == unknown and known[0] == 200 and known[1]["data"] is None, (known, unknown)
     assert user["user_id"] not in str(known)
+    # The account's email address works in place of the username, with the same answer.
+    by_email = call("POST", "/api/users/forgot-password", "a", {"username": "PW@Example.com"})
+    assert len(FakeEmail.sent) == sent_before + 2 and FakeEmail.sent[-1]["to"] == "pw@example.com", "email accepted"
+    assert by_email == known
+    unknown_email = call("POST", "/api/users/forgot-password", "a", {"username": "nobody@example.com"})
+    assert len(FakeEmail.sent) == sent_before + 2 and unknown_email == known, "unknown email looks the same"
+    sent_before += 1
     assert call("POST", "/api/users/forgot-password", "a", {})[0] == 400
     ghost_workspace = call("POST", "/api/users/forgot-password", "a", {"tenant_slug": "nope", "username": "pwuser"})
     assert ghost_workspace == known and len(FakeEmail.sent) == sent_before + 1, "unknown workspace looks the same"

@@ -156,6 +156,41 @@ def check_create_first_admin():
     print("PASS tenant_users (first ADMIN link in a 0600 file, works end to end, rules, list, confirmation)")
 
 
+def check_update_email_and_password():
+    # alpha has "owner" and "nahoana-ops" from check_create_first_admin; beta has no "owner".
+    code, out = users_cmd("--tenant-id", "alpha", "update-email", "--username", "owner", "--email", "New.Owner@Alpha.Example.test")
+    assert code == 0 and "new.owner@alpha.example.test" in out, out
+    with tenant_scope(TenantDAO.get("alpha")):
+        assert UserLogic.user_by_email("new.owner@alpha.example.test").username == "owner"
+        assert UserLogic.user_by_email("owner@alpha.example.test") is None, "the old email is released"
+    code, out = users_cmd("--tenant-id", "alpha", "update-email", "--username", "owner", "--email", "ops@nahoana.test")
+    assert code == 1 and "EMAIL_TAKEN" in out, out
+    code, out = users_cmd("--tenant-id", "alpha", "update-email", "--username", "owner", "--email", "not-an-email")
+    assert code == 1, out
+    code, out = users_cmd("--tenant-id", "alpha", "update-email", "--username", "ghost", "--email", "g@a.test")
+    assert code == 1 and "No user" in out, out
+    code, out = users_cmd("--tenant-id", "beta", "update-email", "--username", "owner", "--email", "o@b.test")
+    assert code == 1 and "No user" in out, "another tenant's users are out of reach"
+
+    # update-password: no terminal here, so it reads NAHOANA_NEW_PASSWORD; never an argument.
+    code, out = users_cmd("--tenant-id", "alpha", "update-password", "--username", "owner")
+    assert code == 1 and "NAHOANA_NEW_PASSWORD" in out, out
+    os.environ["NAHOANA_NEW_PASSWORD"] = "123"
+    code, out = users_cmd("--tenant-id", "alpha", "update-password", "--username", "owner")
+    assert code == 1 and "rules" in out, out
+    os.environ["NAHOANA_NEW_PASSWORD"] = "Another-horse-2"
+    try:
+        code, out = users_cmd("--tenant-id", "alpha", "update-password", "--username", "owner")
+    finally:
+        del os.environ["NAHOANA_NEW_PASSWORD"]
+    assert code == 0 and "Another-horse-2" not in out, out
+    status, body = console("POST", "/api/users/login", {"tenant_slug": "alpha", "username": "owner", "password": "Another-horse-2"})
+    assert status == 200 and body["data"]["access_token"]
+    status, _ = console("POST", "/api/users/login", {"tenant_slug": "alpha", "username": "owner", "password": "Correct-horse-1"})
+    assert status != 200, "the old password no longer works"
+    print("PASS tenant_users update-email / update-password")
+
+
 def legacy_user(tenant, username, email, created):
     with tenant_scope(TenantDAO.get(tenant)):
         user = User(username=username, email=email, password_hash="x", role="VIEWER")
@@ -247,6 +282,7 @@ def check_from_files():
 if __name__ == "__main__":
     setup()
     check_create_first_admin()
+    check_update_email_and_password()
     check_backfill()
     check_from_files()
     print("\nAll user script checks passed.")

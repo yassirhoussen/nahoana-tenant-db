@@ -363,15 +363,16 @@ class AuthLogic(BaseLogic):
 
     @classmethod
     def forgot_password(cls, slug, username, ip):
-        """Email a reset code to the account with this workspace + username, if it is active and has
-        an email. Always the same outcome to the caller (the handler also evens out the timing)."""
+        """Email a reset code to the account with this workspace + username (or workspace + email: the
+        `username` value may hold the account's email address), if it is active and has an email. Always the same outcome to the caller (the handler also evens out the timing)."""
         cls.limit_ip(ip)
         cls.limit_username(slug, username)
         tenant = cls.resolve_tenant(slug)
         if tenant is None:
             cls._audit_refusal(AuditType.PASSWORD_FORGOT_REQUESTED, None, slug, username, "unknown_or_unavailable_workspace")
             return
-        user = UserLogic.user_by_username(username)
+        # A username never contains "@" (USERNAME_PATTERN), so a typed email address is told apart by it.
+        user = UserLogic.user_by_email(username) if "@" in (username or "") else UserLogic.user_by_username(username)
         if user is None or not user.is_active or not user.email:
             reason = "unknown_user" if user is None else ("inactive_user" if not user.is_active else "no_email")
             cls._audit_refusal(AuditType.PASSWORD_FORGOT_REQUESTED, tenant, slug, username, reason, user)
