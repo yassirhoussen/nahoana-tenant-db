@@ -15,7 +15,7 @@ deployed to prod. The full suite is `for t in tests/test_*.py` with the scratchp
 ## Session log
 
 ### 2026-12-22: forgot-password accepts the email (contract V2-0.0.11)
-- `AuthLogic.forgot_password` looks the account up by email when the typed `username` contains `@` (usernames can't), else by username; same generic answer and limits. Why: the console form kept being filled with the email. Test in `tests/test_user_routes.py`. Not deployed yet. Also this day: `ADMIN_URL` set on the test lambda only (it is unset by default: links fall back to `http://localhost:4000/`).
+- `AuthLogic.forgot_password` looks the account up by email when the typed `username` contains `@` (usernames can't), else by username; same generic answer and limits. Why: the console form kept being filled with the email. Test in `tests/test_user_routes.py`. `reset-password` takes the email too (V2-0.0.12): the console reuses the typed value on the reset form, so the reset failed with the generic 400. Also this day: `ADMIN_URL` set on the test lambda only (it is unset by default: links fall back to `http://localhost:4000/`).
 ### 2026-12-22: `tenant_users.py` update-email and update-password
 - New subcommands: `update-email --username --email` (same rules as the console: unique per tenant, format checked, claim moved, audit entry) and `update-password --username` (hidden prompt twice, or `NAHOANA_NEW_PASSWORD` with no terminal; never an argument; password rules checked; ends sessions, clears lockout and pending reset code; audit `password_changed`). Test: `tests/test_user_scripts.py`. `CLAUDE.md` commands updated. Used once to set `alpha-admin`'s email on the test tables (`nh_test_`) to a real inbox for forgot-password.
 ### 2026-12-22: docs archive

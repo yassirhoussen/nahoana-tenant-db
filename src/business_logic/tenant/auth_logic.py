@@ -399,7 +399,8 @@ class AuthLogic(BaseLogic):
         if tenant is None:
             cls._audit_refusal(AuditType.PASSWORD_RESET, None, slug, username, "unknown_or_unavailable_workspace")
             raise generic
-        user = UserLogic.user_by_username(username)
+        # The console carries what was typed on the forgot-password form (it may be the email) into this one.
+        user = UserLogic.user_by_email(username) if "@" in (username or "") else UserLogic.user_by_username(username)
         if user is None or not user.is_active:
             cls._audit_refusal(AuditType.PASSWORD_RESET, tenant, slug, username,
                            "unknown_user" if user is None else "inactive_user", user)

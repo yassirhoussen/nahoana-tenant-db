@@ -6,7 +6,7 @@
 | `POST /api/users/verify-otp` | `challenge_token`, `otp` |
 | `POST /api/users/resend-otp` | `challenge_token` |
 | `POST /api/users/forgot-password` | `tenant_slug`, `username` (may also hold the account's **email address**: a value with `@` is looked up by email, since a username never contains one). Always answers the same generic message, whether or not the account exists. The code is emailed (valid 30 minutes, 5 wrong tries kill it) |
-| `POST /api/users/reset-password` | `tenant_slug`, `username`, `reset_code`, `new_password` (and optionally `confirm_password`) |
+| `POST /api/users/reset-password` | `tenant_slug`, `username` (or the account's email, as in forgot-password), `reset_code`, `new_password` (and optionally `confirm_password`) |
 | `POST /api/users/update-password` | `current_password`, `new_password`. The new one may not equal the current one (`PASSWORD_TOO_WEAK`, reason `same_as_current`) |
 | `POST /api/users/create` | `username` (3 to 64 characters: letters, digits, `.` `_` `-`), `email`, `firstname` or `first_name`, `lastname` or `last_name`, `phone`, `role` (default `VIEWER`), `status`, `mfa`, `client_id`. No password: a set-password link is emailed. An email that belongs to a deleted account reactivates it (`200` instead of `201`). `EMAIL_TAKEN` / `USERNAME_TAKEN` are `409` |
 | `PUT /api/users/update/<user_id>` | profile only: `firstname`/`first_name`, `lastname`/`last_name`, `email`, `phone` |

@@ -314,6 +314,12 @@ def check_password_flows():
                 {"username": "pwuser", "reset_code": code, "new_password": "Again-3-long-pw"})[0] == 400, "single use"
     status, body = call("POST", "/api/users/login", "a", {"username": "pwuser", "password": "New-pass-2-long"})
     assert status == 200 and body["data"]["access_token"], (status, body)
+    # The console passes the typed value (an email) from the forgot form to the reset form: it works there too.
+    call("POST", "/api/users/forgot-password", "a", {"username": "PW@example.com"})
+    code2 = code_from_mail(r"code is:\s*(\S+)")
+    assert call("POST", "/api/users/reset-password", "a",
+                {"username": "pw@example.com", "reset_code": code2, "new_password": "By-email-4-long"})[0] == 200
+    assert call("POST", "/api/users/login", "a", {"username": "pwuser", "password": "By-email-4-long"})[0] == 200
     print("PASS password flows (no email enumeration, hashed single-use code, tenant-scoped)")
 
 
