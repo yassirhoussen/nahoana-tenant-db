@@ -419,6 +419,21 @@ def check_market_id():
     print("PASS market_id: stored, validated, returned, list filter")
 
 
+def check_console_order_total_ignored():
+    """The console sends `order_total` on create: accepted and ignored, the order is still created and priced server-side."""
+    A = KEYS["a"]
+    cid, item = seed_client("a", "Tia", "Total"), seed_item("a", "7.00", "Loaf")
+    status, body = call("POST", "/api/orders/create", A, {
+        "client_id": cid, "delivery_method": "Pickup", "delivery_date": "2029-05-01", "order_total": "999.99",
+        "orderItems": [{"item_id": item, "quantity": 2, "price": "0.01"}], "delivery_note": ""})
+    assert status == 201 and body["data"]["order_id"], body
+    owed = float(total(A, body["data"]["order_id"])["total_after_charge"])
+    assert 14.0 <= owed < 100, owed                                           # 2 x 7.00 (+ tax), never the payload's 999.99
+    status, body = call("POST", "/api/orders/create", A, {"client_id": cid, "orderItems": [{"item_id": item, "quantity": 1}], "bogus": 1})
+    assert status == 400, "a truly unknown field is still refused"
+    print("PASS console create with order_total: created, priced server-side; unknown fields still 400")
+
+
 def check_delivery_date_index():
     """DeliveryDateIndex: a range Query over one tenant's orders, same set as the list filter, scan fallback."""
     from unittest import mock as umock
@@ -499,6 +514,7 @@ if __name__ == "__main__":
     check_address_items_partial()
     check_feature_gates_on_payload()
     check_lists_and_isolation()
+    check_console_order_total_ignored()
     check_delivery_date_index()
     check_market_id()
     print("\nAll order handler checks passed.")

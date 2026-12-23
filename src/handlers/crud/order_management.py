@@ -64,6 +64,9 @@ class CreateOrder(OrderBody):
     order_status = Str(max_length=40)
     allow_partial_payment = Bool()
     source = Str(max_length=40)
+    # The admin console (and sw-db-lambda's callers) send the total they computed. It is accepted and never read:
+    # prices and the total are derived server-side. Refusing it made every console create a 400 (found on test, 2026-12-23).
+    order_total = Raw(nullable=True)
 
 
 class UpdateOrder(OrderBody):
