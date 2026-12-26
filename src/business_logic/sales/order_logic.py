@@ -501,7 +501,7 @@ class OrderLogic(BaseLogic):
             discount_ids = list(order.discount_ids or [])
             discounts = []
             if discount_ids:
-                discounts = DiscountDAO.find_by_attribute("discount_id", discount_ids)
+                discounts = [d for d in DiscountDAO.batch_get(discount_ids) if d]
             lines = []
 
             # Pre-compute catalogue subtotal for order-scope discount proration.

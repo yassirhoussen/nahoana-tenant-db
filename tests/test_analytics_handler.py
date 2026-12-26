@@ -31,6 +31,7 @@ mock.start()
 from src.business_logic.tenant.db_setup import DbSetup  # noqa: E402
 from quart_app import app  # noqa: E402
 from src.config.config import config  # noqa: E402
+config["ANALYTICS_CACHE_TTL_SECONDS"] = 0      # default is 900 s; the checks read fresh figures, check_report_cache turns it on
 from src.core import base_dao  # noqa: E402
 from src.dao.tenant.tenant_api_key_dao import TenantApiKeyDAO  # noqa: E402
 from src.dao.tenant.tenant_dao import TenantDAO  # noqa: E402
@@ -169,18 +170,18 @@ def check_report_cache():
     """Report results are kept per tenant for ANALYTICS_CACHE_TTL_SECONDS; 0 turns it off."""
     from src.config.config import config
     A, B = KEYS["a"], KEYS["b"]
+    assert config["ANALYTICS_CACHE_TTL_SECONDS"] == 0
+    from src.config.config import _DEFAULT_ANALYTICS_TTL
+    assert _DEFAULT_ANALYTICS_TTL == 900, "reports are cached for 15 minutes by default"
+    config["ANALYTICS_CACHE_TTL_SECONDS"] = _DEFAULT_ANALYTICS_TTL
     cid, item = seed_client("a", "Cora", "Cache"), seed_item("a", "5.00", "Tart")
     total = lambda key: call("GET", "/api/stats/dashboard", key)[1]["data"]["total_orders"]
     before = total(A)
     new_order(A, cid, item)
     assert total(A) == before, "second read inside the TTL is the cached figure"
     assert total(B) != before + 1, "another tenant never reads A's cached figure"
-    old = config["ANALYTICS_CACHE_TTL_SECONDS"]
     config["ANALYTICS_CACHE_TTL_SECONDS"] = 0
-    try:
-        assert total(A) == before + 1, "TTL 0 reads fresh"
-    finally:
-        config["ANALYTICS_CACHE_TTL_SECONDS"] = old
+    assert total(A) == before + 1, "TTL 0 reads fresh"
     print("PASS report cache: kept per tenant inside the TTL, off at 0")
 
 

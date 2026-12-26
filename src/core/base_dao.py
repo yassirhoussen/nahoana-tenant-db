@@ -1,6 +1,7 @@
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime
+from botocore.exceptions import ClientError
 from src.services.dynamodb_service import (
     read_back,
     get_item_by_key,
@@ -14,6 +15,7 @@ from src.services.dynamodb_service import (
     query_by_gsi,
     get_table,
     query_by_gsi_2,
+    query_index_range,
     check_tenant_items,
     table_key,
 )
@@ -442,6 +444,40 @@ class BaseDAO:
         cls.require_tenant_id()
         return query_by_gsi_2(cls.model_cls, index_name, **key_conditions)
     
+    @classmethod
+    def lookup_by_index(cls, index_name, attr_name, value):
+        """
+        Records whose `attr_name` equals `value`, read through `index_name` (a Query). A table that does not have the
+        index yet (scripts/add_gsi.py not run in this environment) falls back to the filtered read, so deploying the
+        code before the index exists is safe, only slower.
+        """
+        cls.require_tenant_id()
+        try:
+            return query_by_gsi(cls.model_cls, index_name, attr_name, value)
+        except ClientError as e:
+            if e.response.get("Error", {}).get("Code") != "ValidationException":
+                raise
+            logger.warning("[missing_index] %s is not on %s: filtered read (run scripts/add_gsi.py)",
+                           index_name, cls.model_cls.get_table_name())
+            return scan_by_attribute(cls.model_cls, attr_name, value)
+
+    @classmethod
+    def lookup_by_index_range(cls, index_name, low=None, high=None, fallback=None):
+        """
+        Records whose index attribute is between `low` and `high` (either may be None), a Query on the tenant's
+        partition. `fallback` is a callable returning a superset (the caller filters again) used when the index is
+        missing on the live table.
+        """
+        cls.require_tenant_id()
+        try:
+            return query_index_range(cls.model_cls, index_name, low, high)
+        except ClientError as e:
+            if e.response.get("Error", {}).get("Code") != "ValidationException":
+                raise
+            logger.warning("[missing_index] %s is not on %s: scanning (run scripts/add_gsi.py)",
+                           index_name, cls.model_cls.get_table_name())
+            return fallback() if fallback else cls.scan()
+
     @classmethod
     def find_by_attribute(cls, attr_name, attr_values):
         """

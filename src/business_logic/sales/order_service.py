@@ -425,9 +425,7 @@ class OrderService(BaseLogic):
         days = older_than_days if older_than_days is not None else current_settings().inventory.draft_hold_days
         cutoff = datetime.now() - timedelta(days=days)
         released, failed = [], []
-        for order in OrderDAO.scan():
-            if order.status != OrderStatus.DRAFT:
-                continue
+        for order in OrderDAO.lookup_by_index("StatusIndex", "status", OrderStatus.DRAFT):
             touched = order.updated_at
             if isinstance(touched, str):
                 try:
